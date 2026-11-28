@@ -108,6 +108,8 @@ test.describe('pi settings · tools', () => {
       await agent.newSession()
       await win.getByTestId('rail-settings').click()
       await win.getByText('Models', { exact: true }).first().click()
+      // Provider cards start closed.
+      await win.getByTestId('provider-header-mock').click()
       await win.locator('.settings-model-entry').getByText('scripted', { exact: true }).click()
       // Advanced fields live in the entry editor's "Advanced settings" drawer.
       await win.getByTestId('model-advanced-toggle-scripted').click()

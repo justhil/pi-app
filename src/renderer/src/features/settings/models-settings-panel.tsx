@@ -74,9 +74,9 @@ export function ModelsSettingsPanel() {
     const keys = Object.keys(cfg.providers || {}).sort((a, b) => a.localeCompare(b))
     setExpanded((prev) => {
       const next = { ...prev }
-      // Cards open on demand (the chips above jump to one); a lone provider opens by itself.
+      // Cards start closed, even a lone one; the chips above jump to a provider.
       keys.forEach((k) => {
-        if (next[k] === undefined) next[k] = keys.length === 1
+        if (next[k] === undefined) next[k] = false
       })
       return next
     })

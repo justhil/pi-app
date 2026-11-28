@@ -262,8 +262,8 @@ export function MobileSettingsPanel() {
             {groups.map((g) => {
               const on = g.projects.filter((p) => isOn(p.path)).length
               const all = on === g.projects.length
-              // Temporary chats start folded: usually many, rarely what the phone should see.
-              const open = projectQuery.trim() !== '' || (openGroups[g.key] ?? !g.temporary)
+              // Every group starts folded (a search opens them); the header shows how many are on.
+              const open = projectQuery.trim() !== '' || (openGroups[g.key] ?? false)
               return (
                 <div key={g.key} className="settings-row block py-1.5">
                   <div className="flex items-center gap-2">

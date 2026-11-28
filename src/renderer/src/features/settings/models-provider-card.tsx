@@ -172,6 +172,8 @@ export function ModelsProviderCard({
       <button
         type="button"
         className="settings-provider-header interactive-row flex w-full items-center gap-3 px-3 py-2.5 text-left"
+        aria-expanded={open}
+        data-testid={`provider-header-${pid}`}
         onClick={onToggleOpen}
       >
         <ChevronRight className="settings-chevron h-3 w-3 shrink-0 text-muted-foreground" strokeWidth={2} data-open={open} />
