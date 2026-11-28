@@ -1,61 +1,83 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Check, AlertCircle, Loader2, Copy, FolderOpen } from '@renderer/components/icons'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { SettingRow } from './settings-page-shared'
-import { btnOutline } from './settings-controls'
 import { type PiInfo, type PiSettingsSnapshot } from './pi-settings-shared'
+
+/** One-line path: full value on hover, icon actions to copy it and show it in the file manager. */
+function PathValue({ path, status }: { path: string; status?: ReactNode }) {
+  const { t } = useTranslation()
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="flex min-w-0 max-w-[420px] items-center gap-1.5">
+      {status}
+      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground-secondary" title={path}>
+        {path}
+      </span>
+      {path ? (
+        <>
+          <button
+            type="button"
+            className="workbench-icon shrink-0"
+            title={copied ? t('settings:copied') : t('settings:pi.pathCopy')}
+            aria-label={t('settings:pi.pathCopy')}
+            onClick={() => void navigator.clipboard.writeText(path).then(() => setCopied(true)).catch(() => {})}
+          >
+            {copied ? <Check className="h-3.5 w-3.5 text-[var(--success-semantic)]" /> : <Copy className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            className="workbench-icon shrink-0"
+            title={t('settings:pi.reveal')}
+            aria-label={t('settings:pi.reveal')}
+            onClick={() => void ipcClient.invoke('shell.showItemInFolder', { path })}
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+          </button>
+        </>
+      ) : null}
+    </div>
+  )
+}
 
 function PiPathRow() {
   const { t } = useTranslation()
   const [path, setPath] = useState('')
   const [ok, setOk] = useState<boolean | null>(null)
   const [error, setError] = useState(false)
-  const [copied, setCopied] = useState(false)
   useEffect(() => {
     void ipcClient.invoke('desktop.whichPi', {}).then((res) => {
       setOk(res?.ok === true)
       setPath(String(res?.path || ''))
     }).catch(() => setError(true))
   }, [])
+  const status = ok === null && !error
+    ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-foreground-secondary" />
+    : ok
+      ? <Check className="h-3.5 w-3.5 shrink-0 text-[var(--success-semantic)]" />
+      : <AlertCircle className="h-3.5 w-3.5 shrink-0 text-foreground-secondary" />
   return (
     <SettingRow label={t('settings:pi.pathTitle')} description={t('settings:pi.pathDesc')}>
-      <div className="flex w-full max-w-[340px] flex-col gap-2">
-        <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground" title={path} role="status">
-          {ok === null && !error ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : ok ? <Check className="h-3.5 w-3.5 shrink-0 text-[var(--success-semantic)]" /> : <AlertCircle className="h-3.5 w-3.5 shrink-0" />}
-          <span className="min-w-0 truncate font-mono">{error ? t('common:operationFailed') : ok === null ? t('common:loading') : ok ? path : t('settings:pi.pathMissing')}</span>
+      {ok && path ? (
+        <PathValue path={path} status={status} />
+      ) : (
+        <span className="flex items-center gap-1.5 text-[12px] text-foreground-secondary" role="status">
+          {status}
+          {error ? t('common:operationFailed') : ok === null ? t('common:loading') : t('settings:pi.pathMissing')}
         </span>
-        {path ? <div className="flex flex-wrap gap-2">
-          <button type="button" className={`${btnOutline} inline-flex items-center gap-1.5`} onClick={() => { void navigator.clipboard.writeText(path).then(() => setCopied(true)).catch(() => setError(true)) }}>
-            <Copy className="h-3.5 w-3.5" />{copied ? t('settings:copied') : t('settings:pi.pathCopy')}
-          </button>
-          <button type="button" className={`${btnOutline} inline-flex items-center gap-1.5`} onClick={() => void ipcClient.invoke('shell.showItemInFolder', { path })}>
-            <FolderOpen className="h-3.5 w-3.5" />{t('settings:pi.reveal')}
-          </button>
-        </div> : null}
-      </div>
+      )}
     </SettingRow>
   )
 }
 
 export function PiSettingsEnvAuthRows({ info, ui }: { info: PiInfo | null; ui: PiSettingsSnapshot }) {
   const { t } = useTranslation()
-  const reveal = (path?: string | null) => {
-    if (!path) return
-    void ipcClient.invoke('shell.showItemInFolder', { path })
-  }
   return (
     <>
       <PiPathRow />
       <SettingRow label={t('settings:pi.agentDir')} description={t('settings:pi.agentDirDesc')}>
-        <div className="flex max-w-[280px] items-center gap-2">
-          <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={info?.agentDir}>
-            {info?.agentDir || '~/.pi/agent'}
-          </span>
-          <button type="button" className={btnOutline} onClick={() => reveal(info?.agentDir)}>
-            {t('settings:pi.reveal')}
-          </button>
-        </div>
+        <PathValue path={info?.agentDir || '~/.pi/agent'} />
       </SettingRow>
       <SettingRow label={t('settings:pi.auth')} description={t('settings:pi.providerDesc')}>
         {(info?.authProviders?.length ?? 0) > 0 || info?.authStatus === 'configured' ? (
@@ -78,16 +100,11 @@ export function PiSettingsEnvAuthRows({ info, ui }: { info: PiInfo | null; ui: P
         )}
       </SettingRow>
       <SettingRow label={t('settings:pi.sessionDir')} description={t('settings:pi.sessionDirDesc')}>
-        <div className="flex max-w-[280px] items-center gap-2">
-          <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
-            {String(ui?.sessionDir || t('settings:pi.sessionDirDefault'))}
-          </span>
-          {ui?.sessionDir ? (
-            <button type="button" className={btnOutline} onClick={() => reveal(String(ui.sessionDir))}>
-              {t('settings:pi.reveal')}
-            </button>
-          ) : null}
-        </div>
+        {ui?.sessionDir ? (
+          <PathValue path={String(ui.sessionDir)} />
+        ) : (
+          <span className="text-[12px] text-foreground-secondary">{t('settings:pi.sessionDirDefault')}</span>
+        )}
       </SettingRow>
     </>
   )

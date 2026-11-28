@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { ipcClient, onAppEvent } from '@renderer/lib/ipc-client'
@@ -13,10 +13,10 @@ import {
   type PiSettingsSnapshot,
   type SdkStatus,
 } from './pi-settings-shared'
-import { SettingsSection } from './settings-page-shared'
+import { SettingsSearchContext, SettingsSection } from './settings-page-shared'
 import { SettingsPageHeader } from './settings-shell'
 import { PiSettingsSdkSection } from './pi-settings-sdk-section'
-import { PiSettingsFormSections } from './pi-settings-form-sections'
+import { PiSettingsFormSections, type PiSettingsGroup } from './pi-settings-form-sections'
 import { PiSettingsEnvAuthRows } from './pi-settings-env-auth-rows'
 import { SessionWorkersSection } from './session-workers-section'
 import { savePiSettingsDraft } from './save-pi-settings'
@@ -42,7 +42,16 @@ export function changedPiSettings(
   return patch
 }
 
+const PI_TABS = ['env', 'conversation', 'request', 'tools'] as const
+type PiTab = (typeof PI_TABS)[number]
+// Survives leaving and re-entering the page within one window.
+let lastPiTab: PiTab = 'env'
+
 export function PiSettingsPanel() {
+  const searching = useContext(SettingsSearchContext).trim().length > 0
+  const [tab, setTab] = useState<PiTab>(lastPiTab)
+  // While searching, every tab shows so matching rows can be found.
+  const show = (key: PiTab) => searching || tab === key
   const { t } = useTranslation()
   const [info, setInfo] = useState<PiInfo | null>(null)
   const [settings, setSettings] = useState<PiSettingsSnapshot | null>(null)
@@ -239,7 +248,27 @@ export function PiSettingsPanel() {
 
   return (
     <div className="space-y-8">
-      <SettingsPageHeader title={t('settings:pi.title')} description={t('settings:pi.description')} />
+      <div>
+        <SettingsPageHeader title={t('settings:pi.title')} description={t('settings:pi.description')} />
+        {!searching ? (
+          <div role="tablist" aria-label={t('settings:pi.title')} className="settings-tabs">
+            {PI_TABS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={tab === key}
+                onClick={() => {
+                  lastPiTab = key
+                  setTab(key)
+                }}
+              >
+                {t(`settings:pi.tabs.${key}`)}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
       {loadError && (
         <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
@@ -247,6 +276,8 @@ export function PiSettingsPanel() {
         </div>
       )}
 
+      {show('env') ? (
+      <>
       <SettingsSection title={t('settings:pi.sectionEnvAuth')}>
         <PiSettingsSdkSection
           info={info}
@@ -267,6 +298,8 @@ export function PiSettingsPanel() {
       </SettingsSection>
 
       <SessionWorkersSection />
+      </>
+      ) : null}
 
       {ui && (
         <PiSettingsFormSections
@@ -274,6 +307,7 @@ export function PiSettingsPanel() {
           formEpoch={formEpoch}
           runtimeVersion={runtimeVersion}
           queuePatch={queuePatch}
+          show={(group: PiSettingsGroup) => show(group)}
         />
       )}
     </div>
