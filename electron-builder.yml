@@ -37,12 +37,7 @@ extraFiles:
   - from: build/icon.ico
     to: resources/build/icon.ico
 
-# 可选：运行 scripts/fetch-codex-asr 后放入 resources/codex-asr；缺失时回退 PATH 中的 codex-asr
 extraResources:
-  - from: resources/codex-asr
-    to: codex-asr
-    filter:
-      - "**/*"
   # pi Chrome extension (loaded unpacked by the user for "My Chrome")
   - from: resources/chrome-extension
     to: chrome-extension

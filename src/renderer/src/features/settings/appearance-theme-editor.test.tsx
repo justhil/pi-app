@@ -66,12 +66,6 @@ function baseDraft(): SettingsDraft {
     rightPanelCatalog: [],
     rightPanelPrefs: {},
     rightPanelOrder: [],
-    asrConfig: {
-      provider: 'codex-asr-builtin',
-      language: 'auto',
-      timeoutMs: 120000,
-      builtinServePort: 18788,
-    },
     agentRuntime: { mode: 'host', distro: null },
   }
 }

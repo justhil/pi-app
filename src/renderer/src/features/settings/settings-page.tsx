@@ -4,7 +4,7 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { ExtensionConfigSubpage } from '@renderer/features/extension-ui/extension-config-subpage'
 import { ModelsSettingsPanel } from '@renderer/features/settings/models-settings-panel'
-import { SlidersHorizontal, Palette, Cpu, Puzzle, Zap, MessageSquareText, Mic,
+import { SlidersHorizontal, Palette, Cpu, Puzzle, Zap, MessageSquareText,
   Bot, Cable, ChevronLeft, LayoutPanelLeft, Boxes, Search, X, Plug, Network, Smartphone, Terminal, type AppIconComponent, Activity } from '@renderer/components/icons'
 import { SkillsSettingsPanel } from '@renderer/features/settings/skills-settings-panel'
 import { McpSettingsPanel } from '@renderer/features/settings/mcp-settings-panel'
@@ -17,7 +17,6 @@ import {
   SettingsNavItem,
 } from '@renderer/features/settings/settings-shell'
 import { RightPanelsSettings } from '@renderer/features/settings/right-panels-settings'
-import { VoiceSettingsPanel } from '@renderer/features/settings/voice-settings-panel'
 import { MobileSettingsPanel } from '@renderer/features/settings/mobile-settings-panel'
 import { UsageSettingsPanel } from '@renderer/features/settings/usage-settings-panel'
 import { SshSettingsPage } from '@renderer/features/settings/ssh-settings-page'
@@ -31,7 +30,7 @@ import { PurgeSettingsPanel } from '@renderer/features/settings/purge-settings-p
 import { SettingsSearchContext } from './settings-page-shared'
 import { AdaptersSettings } from '@renderer/features/settings/settings-adapters-panel'
 
-type SettingsPage = 'general' | 'appearance' | 'rightPanels' | 'pi' | 'purge' | 'models' | 'skills' | 'prompts' | 'extensions' | 'mcp' | 'routing' | 'adapters' | 'voice' | 'mobile' | 'ssh' | 'usage'
+type SettingsPage = 'general' | 'appearance' | 'rightPanels' | 'pi' | 'purge' | 'models' | 'skills' | 'prompts' | 'extensions' | 'mcp' | 'routing' | 'adapters' | 'mobile' | 'ssh' | 'usage'
 
 type NavGroup = { key: string; labelKey: string; pages: { key: SettingsPage; icon: AppIconComponent }[] }
 
@@ -63,7 +62,6 @@ const NAV_GROUPS: NavGroup[] = [
       { key: 'purge', icon: Bot },
       { key: 'models', icon: Boxes },
       { key: 'routing', icon: Network },
-      { key: 'voice', icon: Mic },
     ],
   },
   {
@@ -79,7 +77,7 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ]
 
-const WIDE_PAGES: SettingsPage[] = ['appearance', 'rightPanels', 'pi', 'purge', 'models', 'skills', 'prompts', 'extensions', 'mcp', 'routing', 'adapters', 'voice', 'usage']
+const WIDE_PAGES: SettingsPage[] = ['appearance', 'rightPanels', 'pi', 'purge', 'models', 'skills', 'prompts', 'extensions', 'mcp', 'routing', 'adapters', 'usage']
 
 export function SettingsPage() {
   const { t } = useTranslation()
@@ -195,7 +193,6 @@ export function SettingsPage() {
             {page === 'mcp' && <McpSettingsPanel />}
             {page === 'routing' && <ModelRoutingPanel />}
             {page === 'adapters' && <AdaptersSettings />}
-            {page === 'voice' && <VoiceSettingsPanel />}
             {page === 'mobile' && <MobileSettingsPanel />}
             {page === 'ssh' && <SshSettingsPage />}
             {page === 'usage' && <UsageSettingsPanel />}

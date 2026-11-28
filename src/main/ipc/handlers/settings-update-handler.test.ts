@@ -25,11 +25,6 @@ vi.mock('../../github-release-check', () => ({
 vi.mock('../../config-store', () => ({
   configStore: { get: vi.fn(), getAll: vi.fn(() => ({})), set: vi.fn() },
 }))
-vi.mock('../../asr-config-store', () => ({
-  asrConfigForSettingsResponse: vi.fn((value) => value),
-  loadAsrConfig: vi.fn(() => ({})),
-  saveAsrConfig: vi.fn(),
-}))
 vi.mock('../../../extension-compat/adapter-loader', () => ({ invalidateAdapterCatalog: vi.fn() }))
 vi.mock('../../worker-manager', () => ({ workerManager: { hasActiveTurns: false, stop: vi.fn() } }))
 vi.mock('../../sdk-manager', () => ({ invalidateSdkManagerCaches: vi.fn() }))

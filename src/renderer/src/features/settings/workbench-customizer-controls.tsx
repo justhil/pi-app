@@ -591,30 +591,8 @@ export function WorkbenchComposerControls({
           })}
         </div>
 
-        {/* Auxiliary Switches: Voice Mic & Live TPS */}
+        {/* Auxiliary Switch: Live TPS */}
         <div className={cn('mt-1 grid gap-2', compact ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2')}>
-          <div
-            onMouseEnter={() => highlightPiSlot('composer-voice-wrap')}
-            onMouseLeave={() => highlightPiSlot(null)}
-            className="flex items-center justify-between gap-3 rounded-lg border border-border/65 bg-background/60 px-3 py-2"
-          >
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium text-foreground">
-                {t('settings:appearance.workbench.composerVoiceLabel')}
-              </div>
-              {!compact && (
-                <div className="text-[11px] text-muted-foreground/75">
-                  {t('settings:appearance.workbench.composerVoiceDesc')}
-                </div>
-              )}
-            </div>
-            <Switch
-              checked={ui.composerVoiceVisible}
-              aria-label={t('settings:appearance.workbench.composerVoiceLabel')}
-              onCheckedChange={(composerVoiceVisible) => onUiChange({ composerVoiceVisible })}
-            />
-          </div>
-
           <div
             onMouseEnter={() => highlightPiSlot('composer-metrics')}
             onMouseLeave={() => highlightPiSlot(null)}

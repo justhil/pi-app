@@ -19,7 +19,6 @@ import { registerAdapterPanelHandlers } from './ipc/handlers/adapter-panels'
 import { registerSkillsResourceHandlers } from './ipc/handlers/skills-resources'
 import { registerReviewHandlers } from './ipc/handlers/review'
 import { registerCommandsSlashHandlers } from './ipc/handlers/commands-slash'
-import { registerAsrHandlers } from './ipc/handlers/asr'
 import { registerPiSdkHandlers } from './ipc/handlers/pi-sdk'
 import { registerWslHandlers } from './ipc/handlers/wsl'
 import { registerSshHandlers } from './ipc/handlers/ssh'
@@ -56,7 +55,6 @@ export function registerAllHandlers(): void {
   registerSkillsResourceHandlers()
   registerReviewHandlers()
   registerCommandsSlashHandlers()
-  registerAsrHandlers()
   registerPiSdkHandlers()
   registerMcpHandlers()
   registerModelRouterHandlers()

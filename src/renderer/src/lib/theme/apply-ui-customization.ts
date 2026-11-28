@@ -33,7 +33,6 @@ export function applyUiCustomizationToDocument(raw: UiCustomization | unknown): 
   setOrRemoveDataAttr(root, 'data-composer-model-strip', cfg.composerModelStripMode, d.composerModelStripMode)
   setOrRemoveDataAttr(root, 'data-composer-metrics', cfg.composerMetricsMode, d.composerMetricsMode)
   setOrRemoveDataAttr(root, 'data-composer-tps', cfg.composerShowTps ? 'visible' : 'hidden', 'visible')
-  setOrRemoveDataAttr(root, 'data-composer-voice', cfg.composerVoiceVisible ? 'visible' : 'hidden', 'visible')
   setOrRemoveDataAttr(root, 'data-composer-context-position', cfg.composerContextPosition, d.composerContextPosition)
   setOrRemoveDataAttr(root, 'data-composer-context-style', cfg.composerContextStyle, d.composerContextStyle)
   setOrRemoveDataAttr(root, 'data-composer-context-swapped', cfg.composerContextSwapped ? 'swapped' : 'normal', 'normal')

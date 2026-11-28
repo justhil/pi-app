@@ -202,12 +202,6 @@ async function performGracefulShutdown(): Promise<void> {
     disposeCompletionNotifications()
     shutdownTerminals()
   }
-  try {
-    const asr = await import('./asr/codex-asr-manager')
-    asr.stopBuiltinCodexAsrServe()
-  } catch {
-    /* optional */
-  }
 }
 
 setRunningTerminalsProbe(runningTerminalCount)

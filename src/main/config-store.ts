@@ -1,5 +1,4 @@
 import Store from 'electron-store'
-import type { AsrConfig } from '@shared/asr-types'
 import type { BackgroundSettings } from '@shared/background'
 import type { CustomCssOverride, CustomTheme } from '@shared/custom-theme'
 import { defaultAgentPurgeConfig } from '@shared/agent-purge'
@@ -17,7 +16,6 @@ import {
 import { projectDisplayNameKey, uniqueWorkspacePaths, workspacePathsEqual } from '@shared/workspace-path'
 import { sshDistroHost } from '@shared/wsl-path'
 import { bindSshPersistence } from './ssh/ssh-config'
-import { bindSecretStoreBacking } from './secret-store'
 import { nextRecentProjects, workspaceRealPathsEqual } from './recent-projects'
 import { defaultAppLanguage } from './default-language'
 
@@ -104,8 +102,6 @@ export interface StoreSchema {
   >
   /** 从侧栏列表中移除/隐藏的 Git worktree 路径 */
   hiddenWorktrees: string[]
-  /** 语音输入 ASR 配置 */
-  asrConfig: AsrConfig
   /** Agent 运行时：host = Windows 宿主，wsl = 在 WSL 发行版内运行 */
   agentRuntime: { mode: 'host' | 'wsl'; distro: string | null }
   /** Built-in browser: address-bar search engine. */
@@ -190,12 +186,6 @@ const store = new Store<StoreSchema>({
     pinnedSessions: [],
     pinnedSessionMeta: {},
     hiddenWorktrees: [],
-    asrConfig: {
-      provider: 'codex-asr-builtin',
-      language: 'auto',
-      timeoutMs: 120000,
-      builtinServePort: 18788,
-    } as AsrConfig,
     agentRuntime: { mode: 'host', distro: null },
     browserSearchEngine: 'bing',
     browserDownloader: 'auto',
@@ -209,14 +199,11 @@ const store = new Store<StoreSchema>({
   },
 })
 
-bindSecretStoreBacking({
-  get: (k) => store.get(k as keyof StoreSchema),
-  set: (k, v) => store.set(k as keyof StoreSchema, v as StoreSchema[keyof StoreSchema]),
-  delete: (k) => {
-    const s = store as { delete?: (key: string) => void }
-    if (typeof s.delete === 'function') s.delete(k)
-  },
-})
+// Voice input was removed: drop its leftover settings and the encrypted Codex token.
+for (const legacyKey of ['asrConfig', 'codexAccessTokenEnc'] as const) {
+  const legacy = store as unknown as { has: (k: string) => boolean; delete: (k: string) => void }
+  if (legacy.has(legacyKey)) legacy.delete(legacyKey)
+}
 
 export const configStore = {
   get<K extends keyof StoreSchema>(key: K): StoreSchema[K] {

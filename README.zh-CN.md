@@ -190,15 +190,6 @@ pi install npm:<包名>      # 或：pi install git:github.com/<owner>/<repo>
 确认 `~/.pi/agent/settings.json` 的 `packages` 中已启用该包，然后新开一个会话。「设置 → 扩展」显示当前 Worker 加载了哪些工具，「设置 → 适配器」里是各适配器的桌面端选项。要覆盖或新增适配器，把 `.json` 适配器文件放进 `~/.pi/desktop/adapters/`（项目内的 `<项目>/.pi/desktop/adapters/` 优先级更高），写法见[适配器编写指南](./doc/adapter-authoring-guide.md)。
 
 <details>
-<summary>语音输入</summary>
-
-输入框里的麦克风会把语音转写成文字。默认使用内置服务：用你的 Codex / ChatGPT 登录直接调用 ChatGPT 的转写接口，不需要 OpenAI API Key，也不用启动本地进程。在「设置 → 语音」粘贴 `access_token`，或从 `~/.codex/auth.json`（`codex login` 后生成）导入，再点「验证登录」。
-
-「高级」里也可以改用本地 [codex-asr](https://github.com/Wangnov/codex-asr) CLI 或自建的 `codex-asr serve` 地址。不配置语音不影响打字输入。
-
-</details>
-
-<details>
 <summary>常见问题</summary>
 
 | 问题 | 处理 |
@@ -206,7 +197,6 @@ pi install npm:<包名>      # 或：pi install git:github.com/<owner>/<repo>
 | 设置里能看到扩展，对话里却没有 | 在 `packages` 中启用后新开一个会话。 |
 | 第一次切到很长的会话较慢 | 先加载最近的消息，其余在滚动或发送时再加载。 |
 | 误关了扩展弹窗 | 点时间线卡片上的「继续」。 |
-| 语音提示登录无效 | token 已过期，重新 `codex login` 后再导入。 |
 | 改源码后窗口白屏 | 删除 `node_modules/.vite`，重新 `npm run dev`。 |
 
 </details>

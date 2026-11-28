@@ -211,7 +211,6 @@ test.describe('Russian locale layout', () => {
         'Промпты': 'prompts',
         'Runtime': 'runtime',
         'Скиллы': 'skills',
-        'Голос': 'voice',
         'Мобильные': 'mobile',
         'Расширения': 'extensions',
         'Правые панели': 'right-panels',

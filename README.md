@@ -190,15 +190,6 @@ pi install npm:<package>      # or: pi install git:github.com/<owner>/<repo>
 then make sure the package is enabled in `~/.pi/agent/settings.json` → `packages` and start a new session. **Settings → Extensions** shows what the current worker loaded; **Settings → Adapters** holds each adapter's desktop options. To override or add an adapter, put a `.json` adapter file in `~/.pi/desktop/adapters/` (or `<project>/.pi/desktop/adapters/`, which takes precedence) — see the [authoring guide](./doc/adapter-authoring-guide.md).
 
 <details>
-<summary>Voice input</summary>
-
-The mic button in the composer transcribes speech into the input. By default it uses the built-in service, which calls ChatGPT's transcription endpoint with your Codex / ChatGPT sign-in — no OpenAI API key and no local process. In **Settings → Voice**, paste an `access_token` or import it from `~/.codex/auth.json` (written by `codex login`), then **Verify login**.
-
-Under *Advanced* you can use a local [codex-asr](https://github.com/Wangnov/codex-asr) CLI or your own `codex-asr serve` URL instead. Typing always works without voice.
-
-</details>
-
-<details>
 <summary>FAQ</summary>
 
 | Problem | Try |
@@ -206,7 +197,6 @@ Under *Advanced* you can use a local [codex-asr](https://github.com/Wangnov/code
 | An extension is listed in Settings but missing in chat | Enable it in `packages`, then start a new session. |
 | The first switch to a long session is slow | Only the latest messages load first; the rest loads on scroll or when you send. |
 | Closed an extension dialog by accident | Use **Continue** on its timeline card. |
-| Voice says the login is invalid | The token expired — run `codex login` again and re-import. |
 | Blank window after changing source | Delete `node_modules/.vite` and rerun `npm run dev`. |
 
 </details>

@@ -410,13 +410,6 @@ export function AppearanceComposerSections({ ui, onUiChange }: UiProps) {
           />
         </SettingRow>
         <SwitchRow
-          slot="composer-voice-wrap"
-          label={t(`${W}.composerVoiceLabel`)}
-          description={t(`${W}.composerVoiceDesc`)}
-          checked={ui.composerVoiceVisible}
-          onChange={(composerVoiceVisible) => onUiChange({ composerVoiceVisible })}
-        />
-        <SwitchRow
           slot="composer-metrics"
           label={t(`${W}.composerTpsLabel`)}
           checked={ui.composerShowTps}
