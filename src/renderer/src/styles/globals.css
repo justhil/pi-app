@@ -3690,6 +3690,21 @@
   color: color-mix(in srgb, var(--warning-semantic) 85%, var(--text-primary));
 }
 /* Model thinking bindings (Settings → Models): grouped by provider, hairline rows, no nested boxes. */
+/* The block's header toggles it; it bleeds into the row padding so the hover fill reaches the card edge feel. */
+.model-bindings-head {
+  display: flex;
+  width: calc(100% + 16px);
+  align-items: center;
+  gap: 10px;
+  margin: -6px -8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  text-align: left;
+  transition: background-color var(--motion-fast) ease;
+}
+.model-bindings-head:hover { background: color-mix(in srgb, var(--bg-hover) 55%, transparent); }
+.model-bindings-head:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+.model-bindings-head[aria-expanded='true'] + * { margin-top: 18px; }
 .model-binding-table { display: flex; flex-direction: column; gap: 10px; }
 .model-binding-group-head {
   display: flex;
@@ -3763,14 +3778,6 @@
 .model-binding-row:hover .model-binding-remove,
 .model-binding-remove:focus-visible { opacity: 1; }
 .model-binding-remove:hover { background: var(--bg-hover); color: hsl(var(--destructive)); }
-.model-binding-more {
-  align-self: flex-start;
-  padding: 2px 8px;
-  border-radius: 6px;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.model-binding-more:hover { background: var(--bg-hover); color: var(--text-primary); }
 @media (hover: none) { .model-binding-remove { opacity: 1; } }
 /* Settings → Models → built-in providers: "configured / all" switch in the section header. */
 .sdk-provider-filter {

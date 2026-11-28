@@ -1447,8 +1447,6 @@
     "bindingsTitle": "Уровень размышлений для каждой модели",
     "bindingsDesc": "Переход на такую модель меняет и уровень.",
     "bindingsCount": "привязок: {{count}}",
-    "bindingsShowAll": "Показать все ({{count}})",
-    "bindingsShowLess": "Свернуть",
     "bindingsEmpty": "Например привяжите \"max\" к сильной рассуждающей модели, а \"low\" — к быстрой.",
     "bindingMissing": "Недоступна",
     "bindingLevel": "Уровень размышлений для {{model}}",

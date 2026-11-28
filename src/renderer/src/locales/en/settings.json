@@ -1446,8 +1446,6 @@
     "bindingsTitle": "Thinking level per model",
     "bindingsDesc": "Switching to one of these models also switches the level.",
     "bindingsCount": "{{count}} bindings",
-    "bindingsShowAll": "Show all {{count}}",
-    "bindingsShowLess": "Show less",
     "bindingsEmpty": "E.g. bind \"max\" to a strong reasoning model and \"low\" to a fast one.",
     "bindingMissing": "Unavailable",
     "bindingLevel": "Thinking level for {{model}}",

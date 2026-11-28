@@ -1444,8 +1444,6 @@
     "bindingsTitle": "按模型绑定思考等级",
     "bindingsDesc": "切换到这些模型时自动换成对应等级。",
     "bindingsCount": "{{count}} 个绑定",
-    "bindingsShowAll": "展开全部 {{count}} 个",
-    "bindingsShowLess": "收起",
     "bindingsEmpty": "例如给强推理模型绑定「最高」，给快速模型绑定「低」。",
     "bindingMissing": "当前不可用",
     "bindingLevel": "{{model}} 的思考等级",
