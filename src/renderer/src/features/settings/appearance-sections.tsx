@@ -21,7 +21,9 @@ import {
   type ComposerToolbarItemId,
   type UiCustomization,
 } from '@shared/ui-customization'
-import { SettingRow, SettingsSection } from './settings-page-shared'
+import { Seg, SettingRow, SettingsSection } from './settings-page-shared'
+
+export { Seg }
 import { btnCompact } from './settings-controls'
 import {
   SHELL_LAYOUT_PRESETS,
@@ -34,29 +36,6 @@ import {
 } from './workbench-customizer-controls'
 
 type UiProps = { ui: UiCustomization; onUiChange: (patch: Partial<UiCustomization>) => void }
-
-/** One choice out of a few, as a joined segmented control. */
-export function Seg<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T
-  options: readonly { id: T; label: ReactNode; title?: string }[]
-  onChange: (next: T) => void
-  label?: string
-}) {
-  return (
-    <div className="settings-seg" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button key={o.id} type="button" title={o.title} aria-pressed={o.id === value} onClick={() => onChange(o.id)}>
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
 
 /** Slider with its value on the right; double-click resets. */
 function Range({

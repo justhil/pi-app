@@ -4,8 +4,8 @@ import { Mic, ExternalLink, Search, KeyRound } from '@renderer/components/icons'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { useSettingsDraft } from '@renderer/features/settings/settings-draft-context'
 import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
-import { SettingRow, SettingsSection } from '@renderer/features/settings/settings-page-shared'
-import { btnDanger, btnOutline, inputCls, selectCls } from '@renderer/features/settings/settings-controls'
+import { SettingRow, SettingsSection, Seg } from '@renderer/features/settings/settings-page-shared'
+import { btnDanger, btnOutline, inputCls } from '@renderer/features/settings/settings-controls'
 import { cn } from '@renderer/lib/utils'
 
 type CodexProbe = {
@@ -214,15 +214,11 @@ export function VoiceSettingsPanel() {
       {useBuiltin && (
         <SettingsSection title={t('settings:voice.language')} description={t('settings:voice.builtinRuntimeHint')}>
           <SettingRow label={t('settings:voice.language')}>
-            <select
-              className={selectCls}
+            <Seg
               value={cfg.language || 'auto'}
-              onChange={(e) => setAsrConfig({ language: e.target.value as 'auto' | 'zh' | 'en' })}
-            >
-              <option value="auto">{t('settings:voice.languageAuto')}</option>
-              <option value="zh">{t('settings:voice.langZh')}</option>
-              <option value="en">{t('settings:voice.langEn')}</option>
-            </select>
+              options={[{ id: 'auto', label: t('settings:voice.languageAuto') }, { id: 'zh', label: t('settings:voice.langZh') }, { id: 'en', label: t('settings:voice.langEn') }]}
+              onChange={(v) => setAsrConfig({ language: v as 'auto' | 'zh' | 'en' })}
+            />
           </SettingRow>
           <SettingRow label={t('settings:voice.testConnection')}>
             <div className="flex flex-col items-start gap-1 sm:items-end">
@@ -263,14 +259,11 @@ export function VoiceSettingsPanel() {
         {showAdvanced ? (
           <>
             <SettingRow label={t('settings:voice.provider')}>
-              <select
-                className={selectCls}
+              <Seg
                 value={cfg.provider === 'codex-asr-builtin' || cfg.provider === 'none' ? 'codex-asr-cli' : cfg.provider}
-                onChange={(e) => setAsrConfig({ provider: e.target.value as typeof cfg.provider })}
-              >
-                <option value="codex-asr-cli">{t('settings:voice.providerCli')}</option>
-                <option value="codex-asr-serve">{t('settings:voice.providerServe')}</option>
-              </select>
+                options={[{ id: 'codex-asr-cli', label: t('settings:voice.providerCli') }, { id: 'codex-asr-serve', label: t('settings:voice.providerServe') }]}
+                onChange={(v) => setAsrConfig({ provider: v as typeof cfg.provider })}
+              />
             </SettingRow>
             {cfg.provider === 'codex-asr-cli' && (
               <SettingRow label={t('settings:voice.cliBinaryPath')} description={t('settings:voice.cliBinaryPathDesc')}>

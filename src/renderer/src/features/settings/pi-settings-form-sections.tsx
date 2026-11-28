@@ -2,7 +2,7 @@ import { NumberInput } from '@renderer/components/ui/number-input'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
-import { SettingRow, SettingsSection, Toggle } from './settings-page-shared'
+import { SettingRow, SettingsSection, Toggle, Seg } from './settings-page-shared'
 import { inputCls, selectCls } from './settings-controls'
 import { type PiSettingsSnapshot } from './pi-settings-shared'
 import { CompactionOverridesControl, ThinkingBudgetsControl } from './pi-settings-model-rows'
@@ -99,26 +99,20 @@ export function PiSettingsFormSections({
       {show('conversation') ? (
       <SettingsSection title={t('settings:pi.sectionConversation')} description={t('settings:pi.sectionConversationDesc')}>
         <SettingRow label={t('settings:pi.steeringMode')} description={t('settings:pi.steeringModeDesc')} settingKey="steeringMode">
-          <select
-            className={selectCls}
+          <Seg
             value={String(ui?.steeringMode || 'one-at-a-time')}
             disabled={!ui}
-            onChange={(e) => queuePatch({ steeringMode: e.target.value })}
-          >
-            <option value="one-at-a-time">{t('settings:pi.queueOneAtATime')}</option>
-            <option value="all">{t('settings:pi.queueAll')}</option>
-          </select>
+            options={[{ id: 'one-at-a-time', label: t('settings:pi.queueOneAtATime') }, { id: 'all', label: t('settings:pi.queueAll') }]}
+            onChange={(v) => queuePatch({ steeringMode: v })}
+          />
         </SettingRow>
         <SettingRow label={t('settings:pi.followUpMode')} description={t('settings:pi.followUpModeDesc')} settingKey="followUpMode">
-          <select
-            className={selectCls}
+          <Seg
             value={String(ui?.followUpMode || 'one-at-a-time')}
             disabled={!ui}
-            onChange={(e) => queuePatch({ followUpMode: e.target.value })}
-          >
-            <option value="one-at-a-time">{t('settings:pi.queueOneAtATime')}</option>
-            <option value="all">{t('settings:pi.queueAll')}</option>
-          </select>
+            options={[{ id: 'one-at-a-time', label: t('settings:pi.queueOneAtATime') }, { id: 'all', label: t('settings:pi.queueAll') }]}
+            onChange={(v) => queuePatch({ followUpMode: v })}
+          />
         </SettingRow>
         <SettingRow label={t('settings:pi.hideThinking')} description={t('settings:pi.hideThinkingDesc')} settingKey="hideThinkingBlock">
           <Toggle on={!!ui?.hideThinkingBlock} disabled={!ui} onChange={(v) => queuePatch({ hideThinkingBlock: v })} />
@@ -191,16 +185,12 @@ export function PiSettingsFormSections({
           settingKey="cacheWarming"
           badge={needs('0.86.0')}
         >
-          <select
-            className={selectCls}
+          <Seg
             value={String(ui?.cacheWarming || 'streaming')}
             disabled={!ui}
-            onChange={(e) => queuePatch({ cacheWarming: e.target.value })}
-          >
-            <option value="streaming">{t('settings:pi.cacheWarmingStreaming')}</option>
-            <option value="idle">{t('settings:pi.cacheWarmingIdle')}</option>
-            <option value="off">{t('settings:pi.cacheWarmingOff')}</option>
-          </select>
+            options={[{ id: 'streaming', label: t('settings:pi.cacheWarmingStreaming') }, { id: 'idle', label: t('settings:pi.cacheWarmingIdle') }, { id: 'off', label: t('settings:pi.cacheWarmingOff') }]}
+            onChange={(v) => queuePatch({ cacheWarming: v })}
+          />
         </SettingRow>
       </SettingsSection>
       ) : null}
@@ -324,15 +314,12 @@ export function PiSettingsFormSections({
         {enabledTools.has('codemode') ? (
           <>
           <SettingRow label={t('settings:pi.codemodeMode')} description={t('settings:pi.codemodeModeDesc')} settingKey="codemode.mode">
-            <select
-              className={selectCls}
+            <Seg
               value={String(ui?.codemodeMode || 'on')}
               disabled={!ui}
-              onChange={(e) => queuePatch({ codemodeMode: e.target.value })}
-            >
-              <option value="on">{t('settings:pi.codemodeModeOn')}</option>
-              <option value="only">{t('settings:pi.codemodeModeOnly')}</option>
-            </select>
+              options={[{ id: 'on', label: t('settings:pi.codemodeModeOn') }, { id: 'only', label: t('settings:pi.codemodeModeOnly') }]}
+              onChange={(v) => queuePatch({ codemodeMode: v })}
+            />
           </SettingRow>
           <SettingRow label={t('settings:pi.codemodeBudget')} description={t('settings:pi.codemodeBudgetDesc')} settingKey="codemode.inlineBudget">
             <NumberField
@@ -408,16 +395,12 @@ export function PiSettingsFormSections({
       {show('conversation') ? (
       <SettingsSection title={t('settings:pi.sectionTrust')} description={t('settings:pi.sectionTrustDesc')}>
         <SettingRow label={t('settings:pi.defaultProjectTrust')} description={t('settings:pi.defaultProjectTrustDesc')} settingKey="defaultProjectTrust">
-          <select
-            className={selectCls}
+          <Seg
             value={String(ui?.defaultProjectTrust || 'ask')}
             disabled={!ui}
-            onChange={(e) => queuePatch({ defaultProjectTrust: e.target.value })}
-          >
-            <option value="ask">{t('settings:pi.trustAsk')}</option>
-            <option value="always">{t('settings:pi.trustAlways')}</option>
-            <option value="never">{t('settings:pi.trustNever')}</option>
-          </select>
+            options={[{ id: 'ask', label: t('settings:pi.trustAsk') }, { id: 'always', label: t('settings:pi.trustAlways') }, { id: 'never', label: t('settings:pi.trustNever') }]}
+            onChange={(v) => queuePatch({ defaultProjectTrust: v })}
+          />
         </SettingRow>
         <SettingRow label={t('settings:pi.skillCommands')} description={t('settings:pi.skillCommandsDesc')} settingKey="enableSkillCommands">
           <Toggle
