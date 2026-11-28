@@ -1779,6 +1779,13 @@
     "noProjects": "No projects opened yet."
   },
   "purge": {
+    "tabs": {
+      "persona": "Persona",
+      "strategy": "Strategy",
+      "advanced": "Advanced"
+    },
+    "advancedSectionDesc": "Options that change message wrapping and the output channel; they affect caching and stability and rarely need changes.",
+    "advancedSection": "Advanced channels",
     "title": "Persona Injection (Agent Purge)",
     "description": "Manage persona prompts for per-session injection. Off by default on new chats; can be toggled or switched anytime in the toolbar (switching mid-chat resets prompt cache) without modifying global configuration.",
     "defaultsSection": "Default injection policy",
@@ -1832,13 +1839,13 @@
     "strategyPresetLabel": "Default bypass intensity",
     "strategyPresetDesc": "Light keeps full Prompt Cache; Medium adds tail confirmation + virtual tool prose unwrapping; Strong disables native thinking and wraps history in tool calls (OpenAI-completions only; other APIs fall back to Medium + Tool CoT).",
     "thinkingGuidanceLabel": "Default chain-of-thought steering",
-    "primerEnabledLabel": "Turn-1 example Q&A (switching mid-chat resets cache)",
+    "primerEnabledLabel": "Turn-1 example Q&A",
     "primerEnabledDesc": "Seeds a fixed Q&A example after the system prompt. When virtual tool output is enabled, automatically converts the example into a real purge_reply tool-call demonstration.",
     "scrubHistoryLabel": "Clean prior refusals in memory",
     "scrubHistoryDesc": "Rewrites past text-only refusal replies and compaction filter residue in RAM before send without altering the .jsonl file on disk.",
     "historyModeLabel": "Default history wrapping",
     "historyModeDesc": "Tail Push leaves only the last turn uncached; Full Tool Tunnel caches normally when set from Turn 1, while toggling mid-chat rebuilds cache.",
-    "toolOutputRelayLabel": "Output prose via virtual tool & unwrap (switching mid-chat resets cache)",
+    "toolOutputRelayLabel": "Output prose via virtual tool & unwrap",
     "toolOutputRelayDesc": "Routes final prose into virtual tool purge_reply and streams clean text back to the UI, bypassing output stream filters while keeping real workspace tools untouched.",
     "autoRetryLabel": "Auto-escalate once on refusal, empty reply, or policy block",
     "autoRetryDesc": "If blocked inside the first 180 chars, retries once using Tool CoT + Push/Tunnel (never auto-enables keyword substitution).",
