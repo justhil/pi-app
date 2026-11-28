@@ -29,7 +29,8 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
   // Most built-in providers are never signed in to: list the configured ones, keep the rest one click away.
   const configuredCount = providerIds.filter((pid) => !!authOf(pid)?.supported && !!authOf(pid)?.configured).length
   const hiddenCount = providerIds.length - configuredCount
-  const collapsed = !query.trim() && !showAll && configuredCount > 0 && hiddenCount > 0
+  const canFilter = configuredCount > 0 && hiddenCount > 0
+  const collapsed = !query.trim() && !showAll && canFilter
   const visible = collapsed ? ordered.slice(0, configuredCount) : ordered
 
   return (
@@ -41,6 +42,17 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
             {t('models.sdkProvidersDescription', { count: providerIds.length })}
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+        {canFilter ? (
+          <div className="sdk-provider-filter" role="group" aria-label={t('models.sdkProvidersTitle')}>
+            <button type="button" aria-pressed={!showAll} onClick={() => setShowAll(false)}>
+              {t('models.sdkFilterConfigured', { count: configuredCount })}
+            </button>
+            <button type="button" aria-pressed={showAll} onClick={() => setShowAll(true)}>
+              {t('models.sdkFilterAll', { count: providerIds.length })}
+            </button>
+          </div>
+        ) : null}
         {providerIds.length > 5 ? (
           <div className="relative w-48">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground/60" />
@@ -52,6 +64,7 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
             />
           </div>
         ) : null}
+        </div>
       </div>
 
       {providerIds.length === 0 ? (
@@ -73,7 +86,7 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
               : t('models.authUnavailable')
 
             return (
-              <details key={providerId} className="group" data-sdk-provider={providerId}>
+              <details key={providerId} className="group settings-flush" data-sdk-provider={providerId}>
                 <summary className="flex cursor-pointer list-none items-center gap-2.5 px-4 py-2 hover:bg-[var(--bg-hover)]/40">
                   <ChevronRight className="h-3 w-3 shrink-0 text-foreground-secondary transition-transform group-open:rotate-90" strokeWidth={2} />
                   <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', configured ? 'bg-emerald-500/80' : 'bg-foreground/15')} />
@@ -85,7 +98,7 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
                     {authDetail}
                   </span>
                 </summary>
-                <ul className="grid max-h-[min(260px,40vh)] gap-x-4 gap-y-0.5 overflow-y-auto px-4 pb-3 pl-[2.6rem] sm:grid-cols-2">
+                <ul className="grid max-h-[min(260px,40vh)] gap-x-4 gap-y-0.5 overflow-y-auto px-4 pb-3 pl-[54px] sm:grid-cols-2">
                   {models.map((model) => (
                     <li key={model.id} className="truncate font-mono text-[11.5px] text-foreground-secondary" title={model.id}>
                       {model.id}
@@ -95,19 +108,16 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
               </details>
             )
           })}
-          {configuredCount > 0 && hiddenCount > 0 && !query.trim() ? (
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 px-4 py-2 text-left text-[12px] text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)]/40 hover:text-foreground"
-              aria-expanded={showAll}
-              onClick={() => setShowAll((v) => !v)}
-            >
-              <ChevronRight className={cn('h-3 w-3 shrink-0 transition-transform', showAll && 'rotate-90')} strokeWidth={2} />
-              {showAll ? t('models.sdkShowConfigured') : t('models.sdkShowAll', { count: providerIds.length, hidden: hiddenCount })}
-            </button>
-          ) : null}
         </div>
       )}
+      {/* With the full list open, collapsing is reachable from anywhere in it, not only from the header. */}
+      {showAll && canFilter && !query.trim() ? (
+        <div className="sdk-provider-float">
+          <button type="button" onClick={() => setShowAll(false)}>
+            {t('models.sdkCollapse', { count: configuredCount })}
+          </button>
+        </div>
+      ) : null}
     </section>
   )
 }

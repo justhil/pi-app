@@ -3772,6 +3772,51 @@
 }
 .model-binding-more:hover { background: var(--bg-hover); color: var(--text-primary); }
 @media (hover: none) { .model-binding-remove { opacity: 1; } }
+/* Settings → Models → built-in providers: "configured / all" switch in the section header. */
+.sdk-provider-filter {
+  display: inline-flex;
+  height: 28px;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--border-base) 65%, transparent);
+  border-radius: 7px;
+  background: var(--bg-base);
+}
+.sdk-provider-filter > button {
+  padding: 0 9px;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.sdk-provider-filter > button:hover { color: var(--text-primary); }
+.sdk-provider-filter > button[aria-pressed='true'] { background: var(--bg-hover); color: var(--text-primary); }
+.sdk-provider-filter > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -1px; }
+/* Sticks to the bottom of the settings scroller while the long list is on screen. */
+.sdk-provider-float {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  margin-top: 10px;
+  pointer-events: none;
+}
+.sdk-provider-float > button {
+  pointer-events: auto;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--border-base) 80%, transparent);
+  border-radius: 999px;
+  background: var(--bg-base);
+  box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.35);
+  color: var(--text-primary);
+  font-size: 12px;
+  transition: background-color var(--motion-fast) ease;
+}
+.sdk-provider-float > button:hover { background: var(--bg-hover); }
+.sdk-provider-float > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 /* Settings → Runtime: pi version tiles. */
 .pi-runtime-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .pi-runtime-tile {
