@@ -58,12 +58,22 @@ test.describe('browser downloads', () => {
     const agent = await launchAgentApp(await listen(model), { config: { browserAria2Path: aria2c, browserDownloadConnections: 8 } })
     const { win, app, home } = agent
     try {
-      await win.locator('[data-right-panel-toggle]').click()
-      await win.evaluate(() => {
-        const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { setState: (s: object) => void } } }).__piE2E
-        useUIStore.setState({ activePanel: 'browser', rightPanelWidth: 560 })
-      })
+      // The app opens on the home page, which has no right panel: start a conversation first.
+      await agent.newSession()
+      // The browser panel is off in the default panel prefs; the persisted prefs load after start-up,
+      // so re-apply until the address bar shows.
       const address = win.getByRole('combobox', { name: /Address bar/ })
+      await expect
+        .poll(async () => {
+          await win.evaluate(() => {
+            const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { getState: () => Record<string, unknown>; setState: (s: object) => void } } }).__piE2E
+            const prefs = { ...(useUIStore.getState().rightPanelPrefs as object), browser: true }
+            useUIStore.setState({ rightPanelPrefs: prefs, activePanel: 'browser', rightPanelCollapsed: false, rightPanelExpandedOnNarrow: true, rightPanelWidth: 560 })
+          })
+          await win.waitForTimeout(300)
+          return address.count()
+        }, { timeout: 30_000 })
+        .toBe(1)
       await address.fill(`${base}/`)
       await address.press('Enter')
       await win.waitForTimeout(1200)
@@ -114,12 +124,22 @@ test.describe('browser downloads', () => {
     const agent = await launchAgentApp(await listen(model), { config: { browserAria2Path: '/nonexistent/aria2c' } })
     const { win, app } = agent
     try {
-      await win.locator('[data-right-panel-toggle]').click()
-      await win.evaluate(() => {
-        const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { setState: (s: object) => void } } }).__piE2E
-        useUIStore.setState({ activePanel: 'browser', rightPanelWidth: 560 })
-      })
+      // The app opens on the home page, which has no right panel: start a conversation first.
+      await agent.newSession()
+      // The browser panel is off in the default panel prefs; the persisted prefs load after start-up,
+      // so re-apply until the address bar shows.
       const address = win.getByRole('combobox', { name: /Address bar/ })
+      await expect
+        .poll(async () => {
+          await win.evaluate(() => {
+            const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { getState: () => Record<string, unknown>; setState: (s: object) => void } } }).__piE2E
+            const prefs = { ...(useUIStore.getState().rightPanelPrefs as object), browser: true }
+            useUIStore.setState({ rightPanelPrefs: prefs, activePanel: 'browser', rightPanelCollapsed: false, rightPanelExpandedOnNarrow: true, rightPanelWidth: 560 })
+          })
+          await win.waitForTimeout(300)
+          return address.count()
+        }, { timeout: 30_000 })
+        .toBe(1)
       await address.fill(`${base}/`)
       await address.press('Enter')
       await win.waitForTimeout(1200)

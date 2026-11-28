@@ -26,6 +26,8 @@ test.describe('themes', () => {
       expect(await rootVar(win, '--font-display')).toMatch(/serif$/)
       await shot('settings')
 
+      // Presets show one variant at a time; the Light / Dark switch picks which.
+      await win.getByRole('group', { name: 'Preset' }).getByRole('button', { name: 'Dark', exact: true }).click()
       const dark = win.getByRole('heading', { name: 'Dark theme' }).locator('xpath=ancestor::section[1]')
       await dark.getByRole('radio', { name: 'Claude' }).click()
       await win.getByRole('button', { name: 'Save', exact: true }).click()
@@ -37,7 +39,7 @@ test.describe('themes', () => {
 
       await win.getByTestId('rail-settings').click()
       await win.getByText('Appearance', { exact: true }).first().click()
-      await win.getByRole('button', { name: 'Dark', exact: true }).click()
+      await win.getByRole('group', { name: 'Interface theme' }).first().getByRole('button', { name: 'Dark', exact: true }).click()
       await win.getByRole('button', { name: 'Save', exact: true }).click()
       await win.getByRole('button', { name: 'Back', exact: true }).click()
       await expect.poll(() => rootVar(win, '--chat-bg')).toBe('#262624')

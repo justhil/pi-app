@@ -16,8 +16,11 @@ test('a conversation finishing in the background lands in the inbox and is read 
     await agent.newSession()
     await agent.send('slow job')
     await win.waitForTimeout(1000)
-    await row('other chat').click()
-    await expect(win.getByText('ok other chat').first()).toBeVisible()
+    // A sidebar press in the ~300 ms after a reply lands can be dropped; retry until it takes effect.
+    await expect(async () => {
+      await row('other chat').click()
+      await expect(win.getByText('ok other chat').first()).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout: 20_000 })
 
     // The background run settles (5s) and the controller files it after its 2s grace delay.
     await win.waitForTimeout(9000)

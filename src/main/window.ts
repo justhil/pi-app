@@ -11,6 +11,7 @@ import { configStore } from './config-store'
 import { customThemeRendererArgument } from './custom-theme-startup'
 import { workerManager } from './worker-manager'
 import { installWindowCloseGuard } from './window-close-guard'
+import { keepInBackground } from './e2e-background'
 
 const MIN_W = 900
 const MIN_H = 600
@@ -100,6 +101,7 @@ export function createWindow(closeToTray = false): BrowserWindow {
   })
 
   installWindowCloseGuard(mainWindow, closeToTray)
+  keepInBackground(mainWindow)
 
   mainWindow.on('ready-to-show', () => {
     if (isE2eTestMode()) {

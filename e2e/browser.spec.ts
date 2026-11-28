@@ -162,6 +162,8 @@ test.describe('built-in browser panel', () => {
           return v.webContents.executeJavaScript('document.body.innerText')
         })
         expect(echoed).toContain('Google Chrome')
+        // The address bar swaps in the full URL on focus; focus first so fill's select-all sticks.
+        await address.focus()
         await address.fill(`${base}/a`)
         await address.press('Enter')
         await expect.poll(async () => (await viewState(app))[0]?.url).toBe(`${base}/a`)
@@ -195,6 +197,7 @@ test.describe('built-in browser panel', () => {
       })
 
       // Navigate, then go back with the toolbar button.
+      await address.focus()
       await address.fill(`${base}/b`)
       await address.press('Enter')
       await expect.poll(async () => (await viewState(app))[0]?.url).toBe(`${base}/b`)
@@ -203,7 +206,7 @@ test.describe('built-in browser panel', () => {
 
       // Expand into the chat column: the view grows with its placeholder.
       const before = (await viewState(app))[0].bounds.width
-      await window.getByRole('button', { name: /^(Expand|展开)$/ }).click()
+      await window.getByRole('button', { name: /^(Expand over chat|铺满对话区)$/ }).click()
       await expect.poll(async () => (await viewState(app))[0].bounds.width).toBeGreaterThan(before + 100)
       await window.keyboard.press('Escape')
       await expect.poll(async () => (await viewState(app))[0].bounds.width).toBeLessThan(before + 5)

@@ -20,6 +20,7 @@ import { notificationHostPageHtml } from './notification-host-page'
 import { completionNotificationWindowOptions } from './completion-notification-window-options'
 import { systemNotificationSilent } from './completion-system-notification'
 import { traceAudio } from './audio-trace'
+import { isE2eBackground, keepInBackground, parkOffscreen } from './e2e-background'
 
 type DeliveryMode = 'auto' | 'custom' | 'system'
 
@@ -64,7 +65,9 @@ function placeHost(): boolean {
   const area = workArea()
   const bounds = notificationHostBounds(area, visibleCards().length || 1)
   host.setBounds(bounds)
-  return notificationBoundsLookLegal(host.getBounds(), area)
+  const legal = notificationBoundsLookLegal(host.getBounds(), area)
+  parkOffscreen(host)
+  return legal
 }
 
 function scheduleExpire(): void {
@@ -157,6 +160,7 @@ async function createHost(): Promise<boolean> {
       completionNotificationWindowOptions(join(__dirname, '../preload/notification.cjs')),
     )
     host.setMenu(null)
+    keepInBackground(host)
     host.on('closed', () => {
       host = null
       hostReady = false
@@ -173,7 +177,7 @@ async function createHost(): Promise<boolean> {
 }
 
 function showSystemCard(card: CompletionCard): void {
-  if (!Notification.isSupported()) return
+  if (!Notification.isSupported() || isE2eBackground()) return
   const n = new Notification({
     title: card.copy.title,
     body: card.copy.body,

@@ -11,6 +11,12 @@ test('a running session shows its new tool calls and reply after switching away 
   const agent = await launchAgentApp(await listen(model))
   const { win } = agent
   const row = (text: string) => win.locator('.sidebar-session-row').filter({ hasText: text }).first()
+  // A sidebar press in the ~300 ms after a reply lands can be dropped; retry until it takes effect.
+  const open = (text: string, shows: string) =>
+    expect(async () => {
+      await row(text).click()
+      await expect(win.getByText(shows).first()).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout: 20_000 })
   try {
     await agent.newSession()
     await agent.send('first A')
@@ -19,14 +25,12 @@ test('a running session shows its new tool calls and reply after switching away 
     await agent.send('first B')
     await expect(win.getByText('ok first B').first()).toBeVisible({ timeout: 30_000 })
 
-    await row('first A').click()
-    await expect(win.getByText('ok first A').first()).toBeVisible()
+    await open('first A', 'ok first A')
     await agent.send('go long')
     await win.waitForTimeout(1000)
-    await row('first B').click()
-    await expect(win.getByText('ok first B').first()).toBeVisible()
+    await open('first B', 'ok first B')
     await win.waitForTimeout(5000)
-    await row('first A').click()
+    await open('first A', 'go long')
 
     await expect(win.getByText('final answer after the tool').first()).toBeVisible({ timeout: 30_000 })
     if (process.env.SHOT) await win.screenshot({ path: process.env.SHOT })
