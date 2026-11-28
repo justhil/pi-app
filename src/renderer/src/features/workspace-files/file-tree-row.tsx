@@ -73,27 +73,19 @@ export function FileTreeRow({
       style={{ marginLeft: depth > 0 ? 0 : undefined }}
     >
       {isDirectory ? (
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={name}
-          className="chrome-icon-btn flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
-          onClick={(e) => {
-            e.stopPropagation()
-            onToggle?.()
-          }}
-        >
+        // The whole row toggles the folder, so the chevron is a plain marker, not a second hover box.
+        <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center text-foreground-secondary">
           <ChevronRight
             className={cn('chevron-expand h-3 w-3 shrink-0', open && 'rotate-90')}
             data-open={open ? 'true' : 'false'}
           />
-        </button>
+        </span>
       ) : (
-        <span className="w-5 shrink-0" aria-hidden />
+        // Same 24px column as a folder's chevron, so file and folder names line up.
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center" aria-hidden>
+          <Icon className={cn('h-[15px] w-[15px] shrink-0 stroke-[1.75]', iconClass)} />
+        </span>
       )}
-      {!isDirectory ? (
-        <Icon className={cn('h-[16px] w-[16px] shrink-0 stroke-[1.75]', iconClass)} />
-      ) : null}
       <span
         className={cn(
           'min-w-0 flex-1 truncate text-[13px] leading-[24px]',
