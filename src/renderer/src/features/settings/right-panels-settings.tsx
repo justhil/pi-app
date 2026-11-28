@@ -172,13 +172,14 @@ export function RightPanelsSettings() {
             )
           })}
           {overIndex === orderedItems.length && dragId && (
-            <li className="relative h-0 list-none">
+            <li className="relative h-0 list-none !border-t-0">
               <div className="absolute -top-px left-3 right-3 h-0.5 rounded-full bg-[var(--brand)]" />
             </li>
           )}
           {orderedItems.length > 0 && (
+            // Drop zone after the last panel: no divider, or it draws a stray line above the card edge.
             <li
-              className="h-1 list-none"
+              className="h-1 list-none !border-t-0"
               onDragOver={(e) => {
                 e.preventDefault()
                 setOverIndex(orderedItems.length)
