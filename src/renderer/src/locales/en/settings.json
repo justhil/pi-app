@@ -1762,6 +1762,9 @@
     "allowAllProjectsActive": "All {{count}} known projects and host folder browsing are open to paired phones. Turn off to restore per-project whitelisting.",
     "projectSearch": "Search projects",
     "temporaryChats": "Temporary chats",
+    "otherProjects": "Other",
+    "selectAll": "Select all",
+    "selectNone": "Select none",
     "noProjects": "No projects opened yet."
   },
   "purge": {

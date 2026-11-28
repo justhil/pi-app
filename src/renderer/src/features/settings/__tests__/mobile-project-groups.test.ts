@@ -22,4 +22,31 @@ describe('projectGroups', () => {
     expect(shortenHome('C:\\Users\\me\\code')).toBe('~\\code')
     expect(projectGroups(['C:\\Users\\me\\code\\app'])[0].label).toBe('~\\code')
   })
+
+  it('names a drive root with its backslash and keeps it with the folders right under it', () => {
+    const groups = projectGroups(['E:\\', 'E:\\chat', 'E:\\notes'])
+    expect(groups.map((g) => g.label)).toEqual(['E:\\'])
+    expect(groups[0].projects).toEqual([
+      { path: 'E:\\chat', name: 'chat' },
+      { path: 'E:\\', name: 'E:\\' },
+      { path: 'E:\\notes', name: 'notes' },
+    ])
+  })
+
+  it('folds folders that are alone in their parent into one group, with the parent as hint', () => {
+    const groups = projectGroups(['E:\\work\\a', 'E:\\work\\b', 'D:\\test', 'E:\\tools\\pi', 'E:\\'], {}, '临时对话', '其他')
+    expect(groups.map((g) => g.label)).toEqual(['E:\\work', '其他'])
+    expect(groups[1]).toMatchObject({
+      other: true,
+      projects: [
+        { path: 'E:\\', name: 'E:\\', hint: undefined },
+        { path: 'E:\\tools\\pi', name: 'pi', hint: 'E:\\tools' },
+        { path: 'D:\\test', name: 'test', hint: 'D:\\' },
+      ],
+    })
+  })
+
+  it('keeps a lone single-folder group as is', () => {
+    expect(projectGroups(['/a/x', '/a/y', '/b/z'], {}, 'T', 'Other').map((g) => g.label)).toEqual(['/a', '/b'])
+  })
 })

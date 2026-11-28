@@ -5,6 +5,7 @@ import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
 import { SettingRow, SettingsSection, Toggle } from '@renderer/features/settings/settings-page-shared'
 import { btnCompact, numberInputCls, selectCls } from '@renderer/features/settings/settings-controls'
 import { cn } from '@renderer/lib/utils'
+import { ChevronRight } from '@renderer/components/icons'
 import { projectGroups } from '@renderer/features/settings/mobile-project-groups'
 
 type Device = {
@@ -106,7 +107,7 @@ export function MobileSettingsPanel() {
   const groups = useMemo(() => {
     const q = projectQuery.trim().toLowerCase()
     const list = (status?.trustedProjects ?? []).filter((p) => !q || p.toLowerCase().includes(q))
-    return projectGroups(list, status?.projectInfo ?? {}, t('settings:mobile.temporaryChats'))
+    return projectGroups(list, status?.projectInfo ?? {}, t('settings:mobile.temporaryChats'), t('settings:mobile.otherProjects'))
   }, [status?.trustedProjects, status?.projectInfo, projectQuery, t])
 
   if (!status) return <div className="text-[12.5px] text-foreground-secondary">{t('settings:mobile.loading')}</div>
@@ -260,34 +261,43 @@ export function MobileSettingsPanel() {
             )}
             {groups.map((g) => {
               const on = g.projects.filter((p) => isOn(p.path)).length
+              const all = on === g.projects.length
               // Temporary chats start folded: usually many, rarely what the phone should see.
               const open = projectQuery.trim() !== '' || (openGroups[g.key] ?? !g.temporary)
               return (
-                <div key={g.key} className="settings-row block py-1">
+                <div key={g.key} className="settings-row block py-1.5">
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
+                      aria-expanded={open}
                       className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-[12.5px] text-foreground-secondary hover:text-foreground"
                       onClick={() => setOpenGroups((m) => ({ ...m, [g.key]: !open }))}
                       title={g.label}
                     >
-                      <span className={cn('inline-block text-[10px] transition-transform', open && 'rotate-90')}>▸</span>
-                      <span className={cn('truncate text-[12px]', !g.temporary && 'font-mono')}>{g.label}</span>
+                      <ChevronRight className="chevron-expand h-3 w-3 shrink-0" data-open={open ? 'true' : 'false'} />
+                      <span className={cn('truncate text-[12px]', !g.temporary && !g.other && 'font-mono')}>{g.label}</span>
                       <span className="shrink-0 tabular-nums text-foreground-tertiary">
                         {on}/{g.projects.length}
                       </span>
                     </button>
-                    <Toggle
-                      on={on === g.projects.length}
+                    {/* A text action, so it does not read as one more project switch. */}
+                    <button
+                      type="button"
                       disabled={busy}
-                      onChange={(v) => setGroupProjects(g.projects.map((p) => p.path), v)}
-                    />
+                      className="shrink-0 rounded-md px-2 py-1 text-[12px] text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground disabled:opacity-40"
+                      onClick={() => setGroupProjects(g.projects.map((p) => p.path), !all)}
+                    >
+                      {all ? t('settings:mobile.selectNone') : t('settings:mobile.selectAll')}
+                    </button>
                   </div>
                   {open && (
-                    <div className="ml-4 mt-0.5 grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+                    <div className="mt-0.5 flex flex-col pb-1">
                       {g.projects.map((p) => (
-                        <label key={p.path} className="flex cursor-pointer items-center justify-between gap-3 py-1 text-[13px]" title={p.path}>
-                          <span className="truncate">{p.name}</span>
+                        <label key={p.path} className="flex cursor-pointer items-center gap-3 py-1.5 pl-[18px] text-[13px]" title={p.path}>
+                          <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                            <span className="truncate">{p.name}</span>
+                            {p.hint ? <span className="min-w-0 truncate font-mono text-[11px] text-foreground-tertiary">{p.hint}</span> : null}
+                          </span>
                           <Toggle on={isOn(p.path)} disabled={busy} onChange={(v) => toggleProject(p.path, v)} />
                         </label>
                       ))}
