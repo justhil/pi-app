@@ -3800,6 +3800,64 @@
 .sdk-provider-filter > button:hover { color: var(--text-primary); }
 .sdk-provider-filter > button[aria-pressed='true'] { background: var(--bg-hover); color: var(--text-primary); }
 .sdk-provider-filter > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -1px; }
+/* Joined segmented control used by setting rows (one choice out of a few). */
+.settings-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--border-base) 65%, transparent);
+  border-radius: 8px;
+  background: var(--bg-base);
+}
+.settings-seg > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.settings-seg > button:hover { color: var(--text-primary); }
+.settings-seg > button[aria-pressed='true'] { background: var(--bg-active); color: var(--text-primary); font-weight: 500; }
+.settings-seg > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -1px; }
+/* Page-level tabs (Appearance): one group of settings at a time. */
+.settings-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid var(--shell-hairline);
+}
+.settings-tabs > button {
+  position: relative;
+  padding: 7px 12px 9px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  transition: color var(--motion-fast) ease;
+}
+.settings-tabs > button:hover { color: var(--text-primary); }
+.settings-tabs > button[aria-selected='true'] { color: var(--text-primary); font-weight: 500; }
+.settings-tabs > button[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--brand);
+}
+.settings-tabs > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; border-radius: 6px; }
+/* Slider inside a setting row: fixed track width with the value on its right. */
+.settings-range { display: inline-flex; align-items: center; gap: 10px; }
+.settings-range > input[type='range'] { width: 180px; accent-color: var(--brand); }
+.settings-range > span { min-width: 46px; text-align: right; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; color: var(--text-secondary); }
 /* Sticks to the bottom of the settings scroller while the long list is on screen. */
 .sdk-provider-float {
   position: sticky;

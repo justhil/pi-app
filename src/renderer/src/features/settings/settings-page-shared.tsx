@@ -50,6 +50,7 @@ export function SettingRow({
   settingKey,
   badge,
   className,
+  hoverSlot,
   children,
 }: {
   label: string
@@ -59,6 +60,8 @@ export function SettingRow({
   /** Small trailing tag after the label (e.g. "pi ≥ 0.86"). */
   badge?: ReactNode
   className?: string
+  /** `data-pi-slot` of the UI part this row changes; a page can highlight it on hover. */
+  hoverSlot?: string | null
   children: ReactNode
 }) {
   const query = useContext(SettingsSearchContext).trim().toLocaleLowerCase()
@@ -67,7 +70,7 @@ export function SettingRow({
   const matches = !query || sectionMatches || `${label} ${description || ''} ${settingKey || ''} ${optionText(children)}`.toLocaleLowerCase().includes(query)
   if (!matches) return null
   return (
-    <div className={cn('settings-row flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between', className)}>
+    <div data-hover-slot={hoverSlot ?? undefined} className={cn('settings-row flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between', className)}>
       <div className="min-w-0 flex-1">
         <div id={labelId} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px] font-medium leading-5 text-foreground">
           <span>{label}</span>

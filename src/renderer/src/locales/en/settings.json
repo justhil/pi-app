@@ -397,15 +397,15 @@
     "timelineToolAutoExpandMaxDesc": "Tools expanded at once while running, 0 keeps them collapsed.",
     "title": "Appearance",
     "description": "Themes, shell chrome, optical materials, and layout.",
-    "jump": {
-      "label": "Jump to section",
-      "base": "Basics",
-      "shell": "Shell & Panels",
-      "themes": "Theme & FX",
-      "background": "Wallpaper",
+    "tabs": {
+      "theme": "Theme",
+      "layout": "Layout",
       "composer": "Composer",
-      "timeline": "Timeline"
+      "timeline": "Timeline",
+      "advanced": "Advanced"
     },
+    "layoutCustom": "Custom mix right now; pick a preset to reset it in one click.",
+    "columnLimited": "Limited",
     "livePreviewTitle": "Live workbench preview",
     "livePreviewPrompt": "Tune workbench theme & corners",
     "livePreviewReply": "Frame tone, optical glass & syntax synced",

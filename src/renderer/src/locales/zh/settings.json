@@ -397,15 +397,15 @@
     "timelineToolAutoExpandMaxDesc": "运行中同时展开详情的工具数，0 为始终折叠。",
     "title": "外观",
     "description": "主题、壳层布局、光学材质与界面细节。",
-    "jump": {
-      "label": "外观分区跳转",
-      "base": "基础",
-      "shell": "壳层与面板",
-      "themes": "主题与材质",
-      "background": "背景壁纸",
+    "tabs": {
+      "theme": "主题",
+      "layout": "布局",
       "composer": "输入框",
-      "timeline": "时间线"
+      "timeline": "时间线",
+      "advanced": "高级"
     },
+    "layoutCustom": "当前是自定义组合，选一个预设可一键恢复。",
+    "columnLimited": "限制宽度",
     "livePreviewTitle": "实时效果预览",
     "livePreviewPrompt": "帮我调整工作台主题与圆角",
     "livePreviewReply": "已同步外框色调、光学材质与代码高亮",

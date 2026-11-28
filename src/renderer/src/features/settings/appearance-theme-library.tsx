@@ -132,14 +132,6 @@ export function AppearanceThemeLibrary({
       .catch(() => {})
   }
 
-  const openLiveStudio = () => {
-    window.dispatchEvent(
-      new CustomEvent('pi-desktop:open-live-theme-studio', {
-        detail: { theme },
-      }),
-    )
-  }
-
   const syncSnippets = (next: CssSnippetItem[]) => {
     setSnippets(next)
     injectCssSnippets(next)
@@ -197,16 +189,6 @@ export function AppearanceThemeLibrary({
       <SettingsSection
         title={t('settings:appearance.libraryTitle')}
         description={t('settings:appearance.libraryDesc')}
-        action={
-          <button
-            type="button"
-            onClick={openLiveStudio}
-            className={btnCompact}
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]" />
-            <span>{t('settings:appearance.openLiveStudio')}</span>
-          </button>
-        }
       >
         <div className="settings-row flex flex-wrap items-center gap-2">
           <input
