@@ -18,7 +18,7 @@ test.describe('themes', () => {
       await agent.send('Sketch the parser')
       await expect(win.locator('.prose-chat h2')).toHaveText('Plan', { timeout: 30_000 })
 
-      await win.locator('button:has-text("Settings")').first().click()
+      await win.getByTestId('rail-settings').click()
       await win.getByText('Appearance', { exact: true }).first().click()
       const light = win.getByRole('heading', { name: 'Light theme' }).locator('xpath=ancestor::section[1]')
       await light.getByRole('radio', { name: 'Claude' }).click()
@@ -35,7 +35,7 @@ test.describe('themes', () => {
       expect(await win.locator('.prose-chat h2').evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/serif/i)
       await shot('light')
 
-      await win.locator('button:has-text("Settings")').first().click()
+      await win.getByTestId('rail-settings').click()
       await win.getByText('Appearance', { exact: true }).first().click()
       await win.getByRole('button', { name: 'Dark', exact: true }).click()
       await win.getByRole('button', { name: 'Save', exact: true }).click()

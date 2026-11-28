@@ -22,7 +22,7 @@ test.describe('model routing', () => {
       fs.writeFileSync(modelsFile, JSON.stringify(config))
 
       await agent.newSession()
-      await win.locator('button:has-text("Settings")').first().click()
+      await win.getByTestId('rail-settings').click()
       await win.getByText('Model routing', { exact: true }).first().click()
       await win.getByRole('button', { name: 'New router' }).click()
       const canvas = win.locator('[data-routing-canvas]')

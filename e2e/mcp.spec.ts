@@ -43,7 +43,7 @@ test.describe('MCP and codemode', () => {
     try {
       writeAgentFiles(agent.home, {}, { echo: { command: process.execPath, args: [echoServer] }, broken: { command: '/nonexistent-mcp-bin' } })
       await agent.newSession()
-      await win.locator('button:has-text("Settings")').first().click()
+      await win.getByTestId('rail-settings').click()
       await win.getByText('MCP', { exact: true }).first().click()
 
       const echo = win.locator('[data-mcp-server="echo"]')

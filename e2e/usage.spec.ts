@@ -35,7 +35,7 @@ test.describe('usage settings', () => {
     const { win } = agent
     try {
       seedSessions(agent.home)
-      await win.locator('button:has-text("Settings")').first().click()
+      await win.getByTestId('rail-settings').click()
       await win.getByText('Usage', { exact: true }).first().click()
       await expect(win.getByRole('radio', { name: '7 days' })).toHaveAttribute('aria-checked', 'true')
       await expect(win.getByText('$1.78').first()).toBeVisible({ timeout: 20_000 })
@@ -43,9 +43,10 @@ test.describe('usage settings', () => {
       await expect(win.getByText('Seeded usage question')).toBeVisible()
       if (process.env.SHOT) await win.screenshot({ path: process.env.SHOT.replace('.png', '-usage.png'), fullPage: true })
       // Hovering one layer of a bar names that layer.
-      const bar = win.locator('.settings-row .h-40 > div').last()
-      await bar.locator('div > div').first().hover()
-      await expect(win.getByText(/^Input 13\.8K/)).toBeVisible()
+      const bar = win.getByTestId('usage-day-bars').locator(':scope > div').last()
+      await bar.locator('[data-layer]').first().hover()
+      // The tip reads "Input: 13.8K / <day total>".
+      await expect(win.getByText(/^Input: 13\.8K/)).toBeVisible()
       await win.getByRole('radio', { name: 'Today' }).click()
       await expect(win.getByText('$1.76').first()).toBeVisible({ timeout: 10_000 })
       await win.getByRole('radio', { name: '90 days' }).click()

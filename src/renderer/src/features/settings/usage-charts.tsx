@@ -234,7 +234,7 @@ export function DayChart({ days }: { days: UsageSummary['byDay'] }) {
         )}
       </div>
 
-      <div className={cn('flex h-28 items-end', days.length > 90 ? 'gap-px' : 'gap-[3px]')}>
+      <div data-testid="usage-day-bars" className={cn('flex h-28 items-end', days.length > 90 ? 'gap-px' : 'gap-[3px]')}>
         {days.map((d, i) => {
           const v = valueOf(d)
           const barH = v > 0 ? Math.max(3, (v / max) * 100) : 0
@@ -260,6 +260,7 @@ export function DayChart({ days }: { days: UsageSummary['byDay'] }) {
                     return (
                       <div
                         key={l.key}
+                        data-layer={l.key}
                         onMouseEnter={(e) => {
                           e.stopPropagation()
                           setHover({ i, layer: l.key })

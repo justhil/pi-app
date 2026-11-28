@@ -243,6 +243,7 @@ export function LeftActivityRail({
           <button
             type="button"
             onClick={onOpenSettings}
+            data-testid="rail-settings"
             title={t('common:sidebar.settings')}
             aria-label={t('common:sidebar.settings')}
             className={cn(
