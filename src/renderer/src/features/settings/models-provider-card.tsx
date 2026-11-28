@@ -194,7 +194,8 @@ export function ModelsProviderCard({
         </span>
       </button>
 
-      <div className="settings-expand-grid" data-open={open}>
+      {/* settings-flush: the content below pads itself; card padding here left a blank band when collapsed. */}
+      <div className="settings-expand-grid settings-flush" data-open={open}>
         <div className="settings-expand-inner">
           <div className="settings-expand-content space-y-3.5 px-4 py-3.5">
             {/* Built-in SDK Provider ID collision notice + 1-click isolate button */}

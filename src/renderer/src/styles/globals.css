@@ -3592,6 +3592,8 @@
 .settings-card > .settings-row:hover { background: color-mix(in srgb, var(--bg-hover) 28%, transparent); }
 .settings-card > :not(.settings-row):not(.settings-flush) { padding: 14px 16px; }
 :where(.settings-card > .settings-flush) { padding: 0; }
+/* A collapsed expander has no height: drop its divider too, or it doubles the card's bottom edge. */
+.settings-card > .settings-expand-grid:not([data-open='true']) { border-top-color: transparent; }
 
 /* WSL runtime environment checklist (settings → 通用 → Agent 运行时). */
 .wsl-env-card { animation: wsl-check-in 220ms var(--motion-ease) both; }
@@ -3652,20 +3654,7 @@
   .wsl-env-card, .wsl-check-item, .wsl-env-skeleton > i { animation: none; }
 }
 .settings-nav-item { position: relative; transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
-.settings-nav-item::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 50%;
-  width: 3px;
-  height: 14px;
-  border-radius: 3px;
-  background: var(--brand);
-  opacity: 0;
-  transform: translateY(-50%) scaleY(0.3);
-  transition: opacity 180ms ease, transform 220ms var(--motion-ease);
-}
-.settings-nav-item[aria-current='page']::before { opacity: 1; transform: translateY(-50%) scaleY(1); }
+/* The selected item is shown by its fill alone, like the sidebar rows (no left accent bar). */
 .settings-nav-item .settings-nav-icon { transition: transform 200ms var(--motion-ease); }
 .settings-nav-item:hover .settings-nav-icon { transform: translateX(1px); }
 /* Long lists (skills, models): skip layout/paint for rows far outside the viewport. */
@@ -3674,7 +3663,7 @@
 .settings-virtual-row-sm { contain-intrinsic-size: auto 58px; }
 @media (prefers-reduced-motion: reduce) {
   .settings-page-enter { animation: none; }
-  .settings-nav-item::before, .settings-nav-item .settings-nav-icon { transition: none; }
+  .settings-nav-item .settings-nav-icon { transition: none; }
 }
 .settings-key {
   padding: 0 5px;
@@ -3700,60 +3689,89 @@
   background: color-mix(in srgb, var(--warning-semantic) 14%, transparent);
   color: color-mix(in srgb, var(--warning-semantic) 85%, var(--text-primary));
 }
-/* Model thinking bindings list (Settings → Models). */
-.model-binding-list { display: flex; flex-direction: column; gap: 6px; }
+/* Model thinking bindings (Settings → Models): grouped by provider, hairline rows, no nested boxes. */
+.model-binding-table { display: flex; flex-direction: column; gap: 10px; }
+.model-binding-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 8px 4px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.model-binding-group-head > :last-child { opacity: .6; font-size: 11px; }
+.model-binding-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid color-mix(in srgb, var(--border-base) 70%, transparent);
+}
 .model-binding-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 42px;
-  padding: 5px 6px 5px 10px;
-  border: 1px solid color-mix(in srgb, var(--border-base) 80%, transparent);
-  border-radius: 9px;
-  background: var(--bg-base);
-  animation: settings-page-in 220ms var(--motion-ease) both;
-  transition: border-color var(--motion-fast) ease;
+  min-height: 36px;
+  padding: 2px 2px 2px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-base) 55%, transparent);
+  border-radius: 0;
+  transition: background-color var(--motion-fast) ease;
 }
-.model-binding-row:hover { border-color: color-mix(in srgb, var(--brand) 35%, var(--border-base)); }
-.model-binding-provider {
-  flex-shrink: 0;
-  max-width: 120px;
+.model-binding-row:hover { background: color-mix(in srgb, var(--bg-hover) 70%, transparent); }
+.model-binding-name {
+  min-width: 0;
+  flex: 1;
   overflow: hidden;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-3) 45%, transparent);
-  color: var(--text-secondary);
-  font-size: 11px;
+  color: var(--text-primary);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Model thinking bindings list (Settings → Models). */
-.model-binding-list { display: flex; flex-direction: column; gap: 6px; }
-.model-binding-row {
-  display: flex;
+.model-binding-missing {
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--warning-semantic, #d97706) 80%, var(--text-secondary));
+  font-size: 11px;
+}
+/* Level picker reads as plain text until hovered/focused, so the column is quiet. */
+.model-binding-level {
+  flex-shrink: 0;
+  width: 132px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+.model-binding-level:hover { border-color: var(--border-base); background: var(--bg-base); }
+.model-binding-level:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -1px; }
+.model-binding-level option { background: var(--bg-base); color: var(--text-primary); }
+.model-binding-remove {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
   align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 5px 6px 5px 10px;
-  border: 1px solid color-mix(in srgb, var(--border-base) 80%, transparent);
-  border-radius: 9px;
-  background: var(--bg-base);
-  animation: settings-page-in 220ms var(--motion-ease) both;
-  transition: border-color var(--motion-fast) ease;
-}
-.model-binding-row:hover { border-color: color-mix(in srgb, var(--brand) 35%, var(--border-base)); }
-.model-binding-provider {
-  flex-shrink: 0;
-  max-width: 120px;
-  overflow: hidden;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-3) 45%, transparent);
+  justify-content: center;
+  border-radius: 6px;
   color: var(--text-secondary);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--motion-fast) ease, color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
+.model-binding-row:hover .model-binding-remove,
+.model-binding-remove:focus-visible { opacity: 1; }
+.model-binding-remove:hover { background: var(--bg-hover); color: hsl(var(--destructive)); }
+.model-binding-more {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.model-binding-more:hover { background: var(--bg-hover); color: var(--text-primary); }
+@media (hover: none) { .model-binding-remove { opacity: 1; } }
 /* Settings → Runtime: pi version tiles. */
 .pi-runtime-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .pi-runtime-tile {

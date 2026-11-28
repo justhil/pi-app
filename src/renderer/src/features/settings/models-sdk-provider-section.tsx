@@ -13,6 +13,7 @@ interface ModelsSdkProviderSectionProps {
 export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: ModelsSdkProviderSectionProps) {
   const { t } = useTranslation('settings')
   const [query, setQuery] = useState('')
+  const [showAll, setShowAll] = useState(false)
   const authOf = (id: string) => modelsByProvider[id]?.find((model) => model.auth)?.auth
 
   const ordered = useMemo(() => {
@@ -25,13 +26,18 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
         (modelsByProvider[pid] || []).some((m) => m.id.toLowerCase().includes(q) || (m.name || '').toLowerCase().includes(q)),
     )
   }, [modelsByProvider, providerIds, query])
+  // Most built-in providers are never signed in to: list the configured ones, keep the rest one click away.
+  const configuredCount = providerIds.filter((pid) => !!authOf(pid)?.supported && !!authOf(pid)?.configured).length
+  const hiddenCount = providerIds.length - configuredCount
+  const collapsed = !query.trim() && !showAll && configuredCount > 0 && hiddenCount > 0
+  const visible = collapsed ? ordered.slice(0, configuredCount) : ordered
 
   return (
     <section className="settings-section" data-testid="sdk-provider-section">
       <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2 px-1">
         <div>
-          <h3 className="text-[13.5px] font-semibold leading-5 text-foreground">{t('models.sdkProvidersTitle')}</h3>
-          <p className="mt-0.5 text-[12.5px] leading-[1.6] text-foreground-secondary">
+          <h3 className="text-[13px] font-semibold leading-5 tracking-[-0.01em] text-foreground">{t('models.sdkProvidersTitle')}</h3>
+          <p className="mt-0.5 text-[12px] leading-[1.55] text-foreground-secondary/85">
             {t('models.sdkProvidersDescription', { count: providerIds.length })}
           </p>
         </div>
@@ -54,7 +60,7 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
         <p className="settings-card px-4 py-3 text-[12.5px] text-foreground-secondary">{t('models.noMatchModel')}</p>
       ) : (
         <div className="settings-card">
-          {ordered.map((providerId) => {
+          {visible.map((providerId) => {
             const models = modelsByProvider[providerId]
             const auth = authOf(providerId)
             const configured = !!auth?.supported && !!auth.configured
@@ -89,6 +95,17 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
               </details>
             )
           })}
+          {configuredCount > 0 && hiddenCount > 0 && !query.trim() ? (
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 px-4 py-2 text-left text-[12px] text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)]/40 hover:text-foreground"
+              aria-expanded={showAll}
+              onClick={() => setShowAll((v) => !v)}
+            >
+              <ChevronRight className={cn('h-3 w-3 shrink-0 transition-transform', showAll && 'rotate-90')} strokeWidth={2} />
+              {showAll ? t('models.sdkShowConfigured') : t('models.sdkShowAll', { count: providerIds.length, hidden: hiddenCount })}
+            </button>
+          ) : null}
         </div>
       )}
     </section>

@@ -276,7 +276,7 @@ export function GoogleAiPlanSection({ onChanged }: GoogleAiPlanSectionProps) {
       <div className="mb-2.5 flex flex-wrap items-end justify-between gap-2 px-1">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[13.5px] font-semibold leading-5 text-foreground">
+            <h3 className="text-[13px] font-semibold leading-5 tracking-[-0.01em] text-foreground">
               {t('models.googleAiPlanTitle')}
             </h3>
             <span
@@ -290,7 +290,7 @@ export function GoogleAiPlanSection({ onChanged }: GoogleAiPlanSectionProps) {
               {badge.label}
             </span>
           </div>
-          <p className="mt-0.5 text-[12.5px] leading-[1.6] text-foreground-secondary">
+          <p className="mt-0.5 text-[12px] leading-[1.55] text-foreground-secondary/85">
             {t('models.googleAiPlanSubtitle')}
           </p>
         </div>

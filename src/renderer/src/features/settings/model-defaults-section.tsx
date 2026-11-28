@@ -25,6 +25,9 @@ type ModelDefaults = {
   modelThinkingLevels: Record<string, string>
 }
 
+/** Bindings shown before "show all": enough for most setups without a wall of rows. */
+const BINDINGS_PREVIEW = 6
+
 const FIELDS = ['defaultProvider', 'defaultModel', 'defaultThinkingLevel', 'enabledModels', 'modelThinkingLevels'] as const
 
 function fromSettings(raw: Record<string, unknown> | null | undefined): ModelDefaults {
@@ -73,6 +76,7 @@ export function ModelDefaultsSection() {
   const [newModel, setNewModel] = useState('')
   const [newLevel, setNewLevel] = useState('high')
   const [scopeText, setScopeText] = useState('')
+  const [showAllBindings, setShowAllBindings] = useState(false)
   const draftRef = useRef(draft)
   const baselineRef = useRef(baseline)
   draftRef.current = draft
@@ -148,6 +152,15 @@ export function ModelDefaultsSection() {
   const currentModelKey = draft.defaultProvider && draft.defaultModel ? `${draft.defaultProvider}/${draft.defaultModel}` : ''
   const bindings = Object.entries(draft.modelThinkingLevels).sort(([a], [b]) => a.localeCompare(b))
   const unboundKeys = modelKeys.filter((key) => !(key in draft.modelThinkingLevels))
+  // Grouped by provider (named once per group); long lists show a preview until expanded.
+  const shownBindings = showAllBindings ? bindings : bindings.slice(0, BINDINGS_PREVIEW)
+  const bindingGroups: [string, [string, string][]][] = []
+  for (const entry of shownBindings) {
+    const provider = entry[0].slice(0, Math.max(0, entry[0].indexOf('/')))
+    const group = bindingGroups.find(([name]) => name === provider)
+    if (group) group[1].push(entry)
+    else bindingGroups.push([provider, [entry]])
+  }
   const levelLabel = (level: string) => `${t(`settings:modelDefaults.level.${level}`)} · ${level}`
 
   const addBinding = () => {
@@ -229,47 +242,65 @@ export function ModelDefaultsSection() {
           </span>
         </div>
         {bindings.length > 0 ? (
-          <ul className="model-binding-list mt-3">
-            {bindings.map(([key, level]) => {
-              const slash = key.indexOf('/')
-              return (
-                <li key={key} className="model-binding-row">
-                  <span className="model-binding-provider">{key.slice(0, slash)}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-foreground" title={key}>
-                    {key.slice(slash + 1)}
-                  </span>
-                  {!modelKeys.includes(key) && modelKeys.length > 0 ? (
-                    <span className="text-[11px] text-amber-600 dark:text-amber-400">{t('settings:modelDefaults.bindingMissing')}</span>
-                  ) : null}
-                  <select
-                    className={cn(selectCls, 'h-8 min-h-8 w-[150px] text-[12.5px]')}
-                    value={level}
-                    aria-label={t('settings:modelDefaults.bindingLevel', { model: key })}
-                    onChange={(event) => patch({ modelThinkingLevels: { ...draft.modelThinkingLevels, [key]: event.target.value } })}
-                  >
-                    {THINKING_LEVEL_KEYS.map((option) => (
-                      <option key={option} value={option}>
-                        {levelLabel(option)}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="chrome-icon-btn flex h-8 w-8 items-center justify-center rounded-md text-foreground-secondary hover:text-destructive"
-                    aria-label={t('settings:modelDefaults.removeBinding', { model: key })}
-                    title={t('settings:modelDefaults.removeBinding', { model: key })}
-                    onClick={() => {
-                      const next = { ...draft.modelThinkingLevels }
-                      delete next[key]
-                      patch({ modelThinkingLevels: next })
-                    }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
+          <div className="model-binding-table mt-3">
+            {bindingGroups.map(([provider, rows]) => (
+              <div key={provider} className="model-binding-group" role="group" aria-label={provider}>
+                <div className="model-binding-group-head">
+                  <span className="truncate">{provider}</span>
+                  <span className="tabular-nums">{rows.length}</span>
+                </div>
+                <ul className="model-binding-list">
+                  {rows.map(([key, level]) => (
+                    <li key={key} className="model-binding-row">
+                      <span className="model-binding-name" title={key}>
+                        {key.slice(provider.length + 1)}
+                      </span>
+                      {!modelKeys.includes(key) && modelKeys.length > 0 ? (
+                        <span className="model-binding-missing">{t('settings:modelDefaults.bindingMissing')}</span>
+                      ) : null}
+                      <select
+                        className="model-binding-level"
+                        value={level}
+                        aria-label={t('settings:modelDefaults.bindingLevel', { model: key })}
+                        onChange={(event) => patch({ modelThinkingLevels: { ...draft.modelThinkingLevels, [key]: event.target.value } })}
+                      >
+                        {THINKING_LEVEL_KEYS.map((option) => (
+                          <option key={option} value={option}>
+                            {levelLabel(option)}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="model-binding-remove"
+                        aria-label={t('settings:modelDefaults.removeBinding', { model: key })}
+                        title={t('settings:modelDefaults.removeBinding', { model: key })}
+                        onClick={() => {
+                          const next = { ...draft.modelThinkingLevels }
+                          delete next[key]
+                          patch({ modelThinkingLevels: next })
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {bindings.length > BINDINGS_PREVIEW ? (
+              <button
+                type="button"
+                className="model-binding-more"
+                aria-expanded={showAllBindings}
+                onClick={() => setShowAllBindings((v) => !v)}
+              >
+                {showAllBindings
+                  ? t('settings:modelDefaults.bindingsShowLess')
+                  : t('settings:modelDefaults.bindingsShowAll', { count: bindings.length })}
+              </button>
+            ) : null}
+          </div>
         ) : (
           <p className="mt-2 text-[12px] text-foreground-secondary">
             {t('settings:modelDefaults.bindingsEmpty')}
