@@ -9,6 +9,7 @@
     "groupApp": "App",
     "groupAgent": "Agent",
     "groupResources": "Resources",
+    "groupConnect": "Connections",
     "general": "General",
     "appearance": "Appearance",
     "rightPanels": "Right Panels",
@@ -23,6 +24,7 @@
     "adapters": "Adapters",
     "voice": "Voice",
     "mobile": "Mobile",
+    "ssh": "SSH remote",
     "usage": "Usage"
   },
   "general": {

@@ -5,7 +5,7 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { ExtensionConfigSubpage } from '@renderer/features/extension-ui/extension-config-subpage'
 import { ModelsSettingsPanel } from '@renderer/features/settings/models-settings-panel'
 import { SlidersHorizontal, Palette, Cpu, Puzzle, Zap, MessageSquareText, Mic,
-  Bot, Cable, ChevronLeft, LayoutPanelLeft, Boxes, Search, X, Plug, Network, Smartphone, type AppIconComponent, Activity } from '@renderer/components/icons'
+  Bot, Cable, ChevronLeft, LayoutPanelLeft, Boxes, Search, X, Plug, Network, Smartphone, Terminal, type AppIconComponent, Activity } from '@renderer/components/icons'
 import { SkillsSettingsPanel } from '@renderer/features/settings/skills-settings-panel'
 import { McpSettingsPanel } from '@renderer/features/settings/mcp-settings-panel'
 import { ModelRoutingPanel } from '@renderer/features/settings/model-routing-panel'
@@ -20,6 +20,7 @@ import { RightPanelsSettings } from '@renderer/features/settings/right-panels-se
 import { VoiceSettingsPanel } from '@renderer/features/settings/voice-settings-panel'
 import { MobileSettingsPanel } from '@renderer/features/settings/mobile-settings-panel'
 import { UsageSettingsPanel } from '@renderer/features/settings/usage-settings-panel'
+import { SshSettingsPage } from '@renderer/features/settings/ssh-settings-page'
 import { SettingsDraftProvider } from '@renderer/features/settings/settings-draft-context'
 import { SettingsSaveBar } from '@renderer/features/settings/settings-save-bar'
 import { invalidateRightPanelCatalog } from '@renderer/lib/right-panel-runtime'
@@ -30,7 +31,7 @@ import { PurgeSettingsPanel } from '@renderer/features/settings/purge-settings-p
 import { SettingsSearchContext } from './settings-page-shared'
 import { AdaptersSettings } from '@renderer/features/settings/settings-adapters-panel'
 
-type SettingsPage = 'general' | 'appearance' | 'rightPanels' | 'pi' | 'purge' | 'models' | 'skills' | 'prompts' | 'extensions' | 'mcp' | 'routing' | 'adapters' | 'voice' | 'mobile' | 'usage'
+type SettingsPage = 'general' | 'appearance' | 'rightPanels' | 'pi' | 'purge' | 'models' | 'skills' | 'prompts' | 'extensions' | 'mcp' | 'routing' | 'adapters' | 'voice' | 'mobile' | 'ssh' | 'usage'
 
 type NavGroup = { key: string; labelKey: string; pages: { key: SettingsPage; icon: AppIconComponent }[] }
 
@@ -42,8 +43,16 @@ const NAV_GROUPS: NavGroup[] = [
       { key: 'general', icon: SlidersHorizontal },
       { key: 'appearance', icon: Palette },
       { key: 'rightPanels', icon: LayoutPanelLeft },
-      { key: 'mobile', icon: Smartphone },
       { key: 'usage', icon: Activity },
+    ],
+  },
+  {
+    // Ways to reach this desktop from elsewhere (phone) or to run pi elsewhere (SSH).
+    key: 'connect',
+    labelKey: 'settings:nav.groupConnect',
+    pages: [
+      { key: 'mobile', icon: Smartphone },
+      { key: 'ssh', icon: Terminal },
     ],
   },
   {
@@ -112,7 +121,7 @@ export function SettingsPage() {
     const query = settingsQuery.trim().toLocaleLowerCase()
     return NAV_GROUPS.map((group) => ({ ...group, pages: group.pages.filter((item) => {
       if (!query) return true
-      const text = `${item.key} ${t(`settings:nav.${item.key}`)} ${JSON.stringify(t(`settings:${item.key}`, { returnObjects: true }))} ${item.key === 'general' ? JSON.stringify(t('common:shortcuts', { returnObjects: true })) : ''}`
+      const text = `${item.key} ${t(`settings:nav.${item.key}`)} ${JSON.stringify(t(`settings:${item.key}`, { returnObjects: true }))} ${item.key === 'general' ? JSON.stringify(t('common:shortcuts', { returnObjects: true })) : ''} ${item.key === 'ssh' ? `${t('ssh:title')} ${t('ssh:description')}` : ''}`
       return text.toLocaleLowerCase().includes(query)
     }) })).filter((group) => group.pages.length > 0)
   }, [settingsQuery, t])
@@ -188,6 +197,7 @@ export function SettingsPage() {
             {page === 'adapters' && <AdaptersSettings />}
             {page === 'voice' && <VoiceSettingsPanel />}
             {page === 'mobile' && <MobileSettingsPanel />}
+            {page === 'ssh' && <SshSettingsPage />}
             {page === 'usage' && <UsageSettingsPanel />}
             </>}
           </SettingsMain>

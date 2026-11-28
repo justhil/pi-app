@@ -9,6 +9,7 @@
     "groupApp": "应用",
     "groupAgent": "Agent",
     "groupResources": "资源",
+    "groupConnect": "连接",
     "general": "通用",
     "appearance": "外观",
     "rightPanels": "右侧栏",
@@ -23,6 +24,7 @@
     "adapters": "适配器",
     "voice": "语音",
     "mobile": "手机连接",
+    "ssh": "SSH 远程",
     "usage": "用量"
   },
   "general": {

@@ -9,6 +9,7 @@
     "groupApp": "Приложение",
     "groupAgent": "Агент",
     "groupResources": "Ресурсы",
+    "groupConnect": "Подключения",
     "general": "Основные",
     "appearance": "Внешний вид",
     "rightPanels": "Правые панели",
@@ -23,6 +24,7 @@
     "adapters": "Adapters",
     "voice": "Голос",
     "mobile": "Мобильные",
+    "ssh": "SSH",
     "usage": "Usage"
   },
   "general": {

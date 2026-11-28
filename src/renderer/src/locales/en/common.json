@@ -288,7 +288,11 @@
     "noShell": "No shell found",
     "failed": "Could not start the terminal: {{error}}",
     "sendSelection": "Put the selected output in the composer",
-    "empty": "New terminal"
+    "empty": "New terminal",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select all",
+    "clear": "Clear"
   },
   "window": {
     "minimize": "Minimize",

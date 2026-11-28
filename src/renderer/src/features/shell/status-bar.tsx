@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Cpu, RefreshCw, ArrowUp, Terminal } from '@renderer/components/icons'
-import { openTerminalTab } from '@renderer/features/terminal/terminal-drawer'
-import { terminalActions, useTerminalStore } from '@renderer/features/terminal/terminal-store'
+import { Cpu, RefreshCw, ArrowUp } from '@renderer/components/icons'
 import {
   collectVisibleBackgroundTasks,
   useBackgroundTasksStore,
@@ -47,8 +45,6 @@ function sameDesktopStatus(previous: DesktopStatus | null, next: DesktopStatus):
 type Popover = 'workers' | 'bg-tasks' | null
 
 export function StatusBar() {
-  const terminalOpen = useTerminalStore((s) => s.open)
-  const terminalTabs = useTerminalStore((s) => s.tabs.length)
   const { t, i18n } = useTranslation()
   const attention = useUIStore((s) => s.sessionAttention)
   const sessions = useUIStore((s) => s.sessions)
@@ -188,9 +184,6 @@ export function StatusBar() {
           bgTasksAnchor={bgTasksAnchor}
           onToggleBgTasks={() => setPopover((v) => (v === 'bg-tasks' ? null : 'bg-tasks'))}
         />
-        <button type="button" className="workbench-status-trigger" aria-pressed={terminalOpen} title={t('common:terminal.toggle')} aria-label={t('common:terminal.toggle')} onClick={() => (!terminalOpen && terminalTabs === 0 ? void openTerminalTab() : terminalActions.toggle())}>
-          <Terminal className="h-3 w-3" />{terminalTabs > 0 ? <span className="tabular-nums">{terminalTabs}</span> : null}
-        </button>
         <button ref={workersAnchor} type="button" className="workbench-status-trigger tabular-nums" data-level={level} aria-haspopup="dialog" aria-expanded={popover === 'workers'} aria-label={t('common:statusBar.resources')} onClick={() => { setPopover((v) => v === 'workers' ? null : 'workers'); void refresh() }}>
           <Cpu className="h-3 w-3" /><span>{memory}</span>
         </button>

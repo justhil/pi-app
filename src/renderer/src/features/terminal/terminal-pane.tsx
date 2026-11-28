@@ -10,6 +10,7 @@ import '@xterm/xterm/css/xterm.css'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { X } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
+import { TerminalContextMenu } from './terminal-context-menu'
 import { attachWriter, resizePty, shellPath, writeToPty } from './terminal-bridge'
 import { getTerminalInstance, registerTerminalInstance, type TerminalInstance } from './terminal-instances'
 import { terminalActions, useTerminalStore, type TerminalPaneState } from './terminal-store'
@@ -70,10 +71,9 @@ function createInstance(pane: TerminalPaneState): TerminalInstance {
       term.clearSelection()
       return false
     }
-    if (mod && e.key.toLowerCase() === 'v') {
-      void navigator.clipboard.readText().then((t) => t && term.paste(t))
-      return false
-    }
+    // Ctrl+Shift+V / ⌘V: let the browser's own paste event reach xterm (reading the
+    // clipboard here as well pasted the text twice).
+    if (mod && e.key.toLowerCase() === 'v') return false
     // Ctrl+Shift+W (⌘W on macOS): close this pane.
     if (mod && e.key.toLowerCase() === 'w') {
       window.dispatchEvent(new CustomEvent('pi-desktop:terminal-close-pane', { detail: pane.ptyId }))
@@ -146,6 +146,7 @@ export function TerminalPane({ tabId, index, pane, active, visible, split, onClo
   const ref = useRef<HTMLDivElement>(null)
   const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null)
 
   useEffect(() => {
     const el = ref.current
@@ -224,7 +225,17 @@ export function TerminalPane({ tabId, index, pane, active, visible, split, onClo
         </div>
       ) : null}
       <div className="relative min-h-0 flex-1">
-        <div ref={ref} className="absolute inset-0 py-1 pl-2.5 pr-1" />
+        <div
+          ref={ref}
+          className="absolute inset-0 py-1 pl-2.5 pr-1"
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setMenuAt({ x: e.clientX, y: e.clientY })
+          }}
+        />
+        {menuAt ? (
+          <TerminalContextMenu ptyId={pane.ptyId} at={menuAt} readOnly={Boolean(pane.backgroundTask) || pane.exited !== undefined} onClose={() => setMenuAt(null)} />
+        ) : null}
         {searching ? (
           <div className="absolute right-3 top-2 z-10 flex items-center gap-1 rounded-md border border-border bg-popover px-2 py-1 shadow-sm">
             <input
