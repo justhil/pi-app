@@ -1,3 +1,4 @@
+import { NumberInput } from '@renderer/components/ui/number-input'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -140,8 +141,7 @@ export function BrowserSettingsSection() {
             </div>
           </SettingRow>
           <SettingRow label={t('settings.connections')} description={t('settings.connectionsDesc')}>
-            <input
-              type="number"
+            <NumberInput
               min={1}
               max={16}
               value={connections}

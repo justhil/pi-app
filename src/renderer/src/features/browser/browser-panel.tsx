@@ -1,3 +1,4 @@
+import { NumberInput } from '@renderer/components/ui/number-input'
 import {
   useCallback,
   useEffect,
@@ -1056,8 +1057,7 @@ export function BrowserPanel() {
                     {(['width', 'height'] as const).map((key, i) => (
                       <label key={key} className="flex items-center gap-1">
                         {i > 0 ? <span className="text-foreground-tertiary">×</span> : null}
-                        <input
-                          type="number"
+                        <NumberInput
                           aria-label={t(`viewport.${key}`)}
                           defaultValue={viewportMode[key]}
                           min={key === 'width' ? 320 : 240}

@@ -1,3 +1,4 @@
+import { NumberInput } from '@renderer/components/ui/number-input'
 import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
@@ -323,8 +324,7 @@ export function GeneralSettings() {
           </div>
         </SettingRow>
         <SettingRow label={t('settings:general.alertTimeout')} description={t('settings:general.alertTimeoutDesc')}>
-          <input
-            type="number"
+          <NumberInput
             min={5}
             max={60}
             step={1}

@@ -1,3 +1,4 @@
+import { NumberInput } from '@renderer/components/ui/number-input'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
@@ -39,8 +40,7 @@ function NumberField({
   onCommit: (value: number) => void
 }) {
   return (
-    <input
-      type="number"
+    <NumberInput
       className={cn(inputCls, width, 'tabular-nums')}
       disabled={disabled}
       key={epochKey}

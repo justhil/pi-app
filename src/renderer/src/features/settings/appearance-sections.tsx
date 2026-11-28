@@ -1,3 +1,4 @@
+import { NumberInput } from '@renderer/components/ui/number-input'
 import { useState, type DragEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowDown, ArrowUp, GripVertical, RotateCcw } from '@renderer/components/icons'
@@ -598,8 +599,7 @@ export function AppearanceTimelineSection({
         </div>
       </SettingRow>
       <SettingRow label={t('settings:appearance.timelineVisibleTurns')} description={t('settings:appearance.timelineVisibleTurnsDesc')}>
-        <input
-          type="number"
+        <NumberInput
           min={1}
           max={200}
           step={1}
@@ -616,8 +616,7 @@ export function AppearanceTimelineSection({
         label={t('settings:appearance.timelineToolAutoExpandMax')}
         description={t('settings:appearance.timelineToolAutoExpandMaxDesc')}
       >
-        <input
-          type="number"
+        <NumberInput
           min={0}
           max={50}
           step={1}

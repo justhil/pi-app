@@ -1,3 +1,4 @@
+import { NumberInput } from '@renderer/components/ui/number-input'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
 import { useSettingsDraft } from './settings-draft-context'
@@ -46,8 +47,7 @@ export function SessionWorkersSection() {
               </button>
             )
           })}
-          <input
-            type="number"
+          <NumberInput
             min={1}
             max={64}
             step={1}
@@ -67,8 +67,7 @@ export function SessionWorkersSection() {
         description={t('settings:general.sessionWorkerIdleTimeoutDesc')}
         settingKey="sessionWorkerIdleTimeoutMinutes"
       >
-        <input
-          type="number"
+        <NumberInput
           min={0}
           step={1}
           aria-label={t('settings:general.sessionWorkerIdleTimeout')}

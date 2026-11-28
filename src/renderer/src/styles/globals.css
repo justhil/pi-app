@@ -3827,6 +3827,70 @@
 .settings-seg > button:hover { color: var(--text-primary); }
 .settings-seg > button[aria-pressed='true'] { background: var(--bg-active); color: var(--text-primary); font-weight: 500; }
 .settings-seg > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -1px; }
+/* Number fields: the native spinner is hidden everywhere; NumberInput draws themed steps. */
+input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.number-input-steps {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  bottom: 3px;
+  display: flex;
+  flex-direction: column;
+  width: 16px;
+  gap: 1px;
+  opacity: 0.45;
+  transition: opacity var(--motion-fast) ease;
+}
+.number-input:hover .number-input-steps,
+.number-input:focus-within .number-input-steps { opacity: 1; }
+.number-input-steps > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.number-input-steps > button:hover { background: var(--bg-hover); color: var(--text-primary); }
+.number-input-steps > button:active { background: var(--bg-active); }
+/* Checkboxes: themed box instead of the native one (visually hidden inputs are left alone). */
+input[type='checkbox']:not(.sr-only) {
+  --check-color: var(--brand);
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--text-secondary) 50%, transparent);
+  border-radius: 4px;
+  background: var(--bg-base);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+input[type='checkbox']:not(.sr-only)::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  background: #fff;
+  transform: scale(0);
+  transition: transform 120ms ease;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6 9.6 3.6' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+input[type='checkbox']:not(.sr-only):hover { border-color: color-mix(in srgb, var(--check-color) 70%, transparent); }
+input[type='checkbox']:not(.sr-only):checked,
+input[type='checkbox']:not(.sr-only):indeterminate { background: var(--check-color); border-color: var(--check-color); }
+input[type='checkbox']:not(.sr-only):checked::before { transform: scale(1); }
+input[type='checkbox']:not(.sr-only):indeterminate::before { transform: scale(1); mask: none; height: 2px; border-radius: 1px; }
+input[type='checkbox']:not(.sr-only):focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
+input[type='checkbox']:not(.sr-only):disabled { opacity: 0.45; cursor: default; }
+input[type='checkbox'].accent-destructive { --check-color: hsl(var(--destructive)); }
 /* Page-level tabs (Appearance): one group of settings at a time. */
 .settings-tabs {
   display: flex;
