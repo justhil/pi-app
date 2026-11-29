@@ -141,11 +141,15 @@ test.describe('built-in browser panel', () => {
       await expect.poll(async () => (await viewState(app))[0]?.url).toBe(`${base}/a`)
       await expect.poll(async () => (await viewState(app))[0]?.visible).toBe(true)
 
+      // The page view follows the panel a frame or two after it appears; wait for the layout to settle.
+      await expect
+        .poll(async () => {
+          const [view] = await viewState(app)
+          const box = await placeholderRect(window)
+          return Math.max(Math.abs(view.bounds.x - box.x), Math.abs(view.bounds.y - box.y), Math.abs(view.bounds.width - box.width))
+        })
+        .toBeLessThanOrEqual(2)
       const [tab] = await viewState(app)
-      const rect = await placeholderRect(window)
-      expect(Math.abs(tab.bounds.x - rect.x)).toBeLessThanOrEqual(2)
-      expect(Math.abs(tab.bounds.y - rect.y)).toBeLessThanOrEqual(2)
-      expect(Math.abs(tab.bounds.width - rect.width)).toBeLessThanOrEqual(2)
       expect(tab.page.ua).not.toMatch(/Electron|pi-desktop|pi Desktop/i)
       // navigator.languages repeats the base language in Electron (known, not patched); headers are Chrome-shaped.
       expect(seen.find((s) => s.path === '/a')?.acceptLanguage ?? '').not.toMatch(/(^|,)([a-z]+)(;[^,]*)?,\2(;|,|$)/)
