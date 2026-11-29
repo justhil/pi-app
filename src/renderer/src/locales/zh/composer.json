@@ -109,7 +109,7 @@
     "running": "正在自动重试（第 {{attempt}}/{{max}} 次）"
   },
   "subagents": {
-    "title": "Subagents",
+    "title": "子代理",
     "working": "{{count}} 个运行中",
     "completed": "已完成",
     "childCountAria": "Subagents，{{count}} 个子代理正在运行，打开实时详情",
@@ -158,15 +158,6 @@
   "thinkingPicker": {
     "title": "思考等级",
     "subtitle": "等级越高推理越充分，耗时与 token 也越多",
-    "desc": {
-      "off": "直接回答",
-      "minimal": "极少推理",
-      "low": "简单问题",
-      "medium": "日常默认",
-      "high": "复杂改动、排查",
-      "xhigh": "大型重构、疑难",
-      "max": "最长推理，慢且贵"
-    },
     "unsupported": "当前模型不支持",
     "current": "当前",
     "bound": "已绑定",

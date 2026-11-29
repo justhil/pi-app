@@ -158,15 +158,6 @@
   "thinkingPicker": {
     "title": "Thinking level",
     "subtitle": "Higher levels reason longer and cost more time and tokens",
-    "desc": {
-      "off": "Answer directly",
-      "minimal": "Barely reasons",
-      "low": "Simple asks",
-      "medium": "Everyday default",
-      "high": "Complex changes, debugging",
-      "xhigh": "Large refactors, hard bugs",
-      "max": "Longest reasoning, slow and costly"
-    },
     "unsupported": "Not supported by this model",
     "current": "Current",
     "bound": "Bound",

@@ -185,9 +185,12 @@ export function ThinkingPicker() {
             <span>{formatThinkingChip('off')}</span>
             <span>{formatThinkingChip('max')}</span>
           </div>
-          <div className="mb-2 mt-1.5 truncate text-[11px] text-muted-foreground/75">
-            {supported(shown) ? t(`composer:thinkingPicker.desc.${shown}`) : t('composer:thinkingPicker.unsupported')}
-          </div>
+          {/* Only a level the model lacks gets a note; the level names speak for themselves. */}
+          {supported(shown) ? (
+            <div className="h-2" />
+          ) : (
+            <div className="mb-2 mt-1.5 truncate text-[11px] text-muted-foreground/75">{t('composer:thinkingPicker.unsupported')}</div>
+          )}
         </div>
 
         <div
