@@ -3691,6 +3691,34 @@
 .settings-seg > button.settings-seg-warn[aria-pressed='true'] { background: color-mix(in srgb, #f59e0b 16%, transparent); color: #d97706; }
 .dark .settings-seg > button.settings-seg-warn[aria-pressed='true'] { color: #fcd34d; }
 .settings-seg > button:disabled { opacity: 0.45; cursor: not-allowed; }
+/* Compact segmented radio group inside popovers and menus (composer tools menu). */
+.menu-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-hover);
+}
+.menu-seg > button {
+  flex: 1 1 0;
+  min-height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.menu-seg > button:hover:not(:disabled) { color: var(--text-primary); }
+.menu-seg > button[aria-checked='true'] {
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-weight: 500;
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--border-base) 90%, transparent), 0 1px 2px rgb(0 0 0 / 0.06);
+}
+.dark .menu-seg > button[aria-checked='true'] { background: var(--bg-active); box-shadow: none; }
+.menu-seg > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -1px; }
+.menu-seg > button:disabled { opacity: 0.4; cursor: not-allowed; }
 /* Number fields: the native spinner is hidden everywhere; NumberInput draws themed steps. */
 input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
 input[type='number']::-webkit-inner-spin-button,

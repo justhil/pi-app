@@ -1,6 +1,7 @@
 {
   "title": "SSH 远程连接 (VPS)",
   "description": "在 SSH 主机上运行 pi，与终端中的 pi 共享该主机的 ~/.pi/agent 会话。",
+  "hostsTitle": "主机",
   "configDescription": "自动读取 ~/.ssh/config。开启主机开关即可使用该远程运行环境。",
   "refreshHosts": "刷新列表",
   "addHost": "添加主机",

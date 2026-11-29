@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plus, Trash2 } from '@renderer/components/icons'
+import { Network, Plus, Trash2 } from '@renderer/components/icons'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { peekAvailableModels, refreshAvailableModels, subscribeAvailableModels } from '@renderer/lib/available-models-cache'
 import { cn } from '@renderer/lib/utils'
@@ -15,7 +15,7 @@ import {
   type RouterThinking,
 } from '@shared/model-routers'
 import { SettingsPageHeader } from './settings-shell'
-import { Toggle } from './settings-page-shared'
+import { SettingsEmpty, Toggle } from './settings-page-shared'
 import { useSettingsDirtySlice } from './use-settings-dirty-slice'
 import { btnCompact, btnOutline, inputCls, selectCls, textareaCls } from './settings-controls'
 
@@ -404,6 +404,18 @@ export function ModelRoutingPanel() {
           <p className={cn('-mt-3 whitespace-pre-wrap text-[12px]', message.tone === 'error' ? 'text-red-600/90 dark:text-red-400/90' : 'text-foreground-secondary')}>{message.text}</p>
         ) : null}
 
+        {routers.length === 0 ? (
+          <SettingsEmpty
+            icon={Network}
+            title={t('settings:routing.empty')}
+            action={
+              <button type="button" className={btnOutline} onClick={add}>
+                <Plus className="h-3.5 w-3.5" />
+                {t('settings:routing.add')}
+              </button>
+            }
+          />
+        ) : (
         <div className="flex gap-5">
           <div className="w-48 shrink-0 space-y-0.5">
             {routers.map((r, i) => (
@@ -443,6 +455,7 @@ export function ModelRoutingPanel() {
             )}
           </div>
         </div>
+        )}
       </div>
     </ModelsContext.Provider>
   )

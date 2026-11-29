@@ -950,7 +950,8 @@
     "capToolCard": "工具卡",
     "adapterLinked": "桌面适配器：",
     "workerLoadHint": "本机有 git 克隆，但没列在 settings.packages 里，桌面不会加载。",
-    "empty": "没有检测到扩展。把扩展放进 .pi/extensions/ 即可。"
+    "empty": "没有检测到扩展",
+    "emptyHint": "把扩展放进 .pi/extensions/ 即可。"
   },
   "adapters": {
     "title": "桌面适配器",
@@ -965,7 +966,8 @@
     "openConfig": "打开配置",
     "loadErrorsTitle": "适配器声明校验异常（相关文件已跳过）",
     "loading": "加载中…",
-    "empty": "还没有适配器。扩展需要声明 adapter.json 才能接入桌面界面。"
+    "empty": "还没有适配器",
+    "emptyHint": "扩展需要声明 adapter.json 才能接入桌面界面。"
   },
   "models": {
     "title": "模型",

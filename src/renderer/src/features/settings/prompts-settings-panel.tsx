@@ -6,6 +6,7 @@ import { cn } from '@renderer/lib/utils'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { MarkdownResourceEditor } from '@renderer/features/settings/markdown-resource-editor'
 import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
+import { btnOutline } from '@renderer/features/settings/settings-controls'
 import { resolvePromptRowDisplay } from '@renderer/features/settings/prompt-catalog-i18n'
 
 type PromptCategory = 'plugin_inject' | 'agents_context' | 'pi_builtin' | 'prompt_template'
@@ -93,17 +94,17 @@ export function PromptsSettingsPanel() {
           <button
             type="button"
             onClick={() => void load()}
-            className="chrome-icon-btn rounded-md p-2"
-            aria-label={t('common:refresh')}
+            className={btnOutline}
             title={t('common:refresh')}
           >
-            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} strokeWidth={1.5} />
+            <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} strokeWidth={1.8} />
+            {t('common:refresh')}
           </button>
         }
       />
 
       <div className="grid min-h-[min(72vh,640px)] gap-4 lg:grid-cols-[minmax(240px,300px)_minmax(0,1fr)]">
-        <div className="max-h-[min(70vh,560px)] overflow-y-auto rounded-xl border border-border/50">
+        <div className="max-h-[min(72vh,640px)] overflow-y-auto rounded-xl border border-border/50">
           {loading && flat.length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">{t('settings:prompts.loading')}</p>
           ) : displayGroups.length === 0 ? (

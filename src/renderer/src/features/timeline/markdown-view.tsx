@@ -301,8 +301,9 @@ const MARKDOWN_COMPONENTS: Components = {
     isSelfRenderingPre(node) ? <>{ch}</> : <pre {...rest}>{ch}</pre>,
   a: MarkdownAnchor,
   table: ({ children: ch }: ComponentPropsWithoutRef<'table'>) => (
-    <div data-pi-slot="timeline-table" className="my-3 max-w-full overflow-x-auto rounded-lg border border-border/55">
-      <table className="w-max min-w-[50%] max-w-full border-collapse text-[13px]">{ch}</table>
+    // The frame hugs the table (never wider than it), so the header band spans the whole frame.
+    <div data-pi-slot="timeline-table" className="my-3 w-fit min-w-[50%] max-w-full overflow-x-auto rounded-lg border border-border/55">
+      <table className="w-full border-collapse text-[13px]">{ch}</table>
     </div>
   ),
   th: ({ children: ch }: ComponentPropsWithoutRef<'th'>) => <th>{ch}</th>,

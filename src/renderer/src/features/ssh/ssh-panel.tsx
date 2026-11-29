@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Plus, RefreshCw, Terminal } from '@renderer/components/icons'
 import { btnOutline } from '@renderer/features/settings/settings-controls'
 import { SettingsSection } from '@renderer/features/settings/settings-page-shared'
+import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
 import { SshHostCard } from './ssh-host-card'
 import { SshHostForm } from './ssh-host-form'
 import { useSshHosts } from './use-ssh-hosts'
@@ -79,11 +80,14 @@ export function SshManagerCore({ onRuntimeSynced }: SshManagerProps) {
 export function SshSettingsSection({ onRuntimeSynced }: SshManagerProps) {
   const { t } = useTranslation('ssh')
   return (
-    <SettingsSection title={t('title')} description={t('description')}>
-      <div className="py-2">
-        <SshManagerCore onRuntimeSynced={onRuntimeSynced} />
-      </div>
-    </SettingsSection>
+    <>
+      <SettingsPageHeader title={t('title')} description={t('description')} />
+      <SettingsSection title={t('hostsTitle')}>
+        <div className="px-4 py-3">
+          <SshManagerCore onRuntimeSynced={onRuntimeSynced} />
+        </div>
+      </SettingsSection>
+    </>
   )
 }
 

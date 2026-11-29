@@ -467,7 +467,7 @@ export function PurgeSettingsPanel() {
                     </label>
                     <input
                       type="text"
-                      className={inputCls}
+                      className={cn(inputCls, 'font-sans')}
                       value={editName}
                       onChange={(e) => updateSelectedPersona({ name: e.target.value })}
                     />
@@ -518,7 +518,7 @@ export function PurgeSettingsPanel() {
                 </label>
                 <input
                   type="text"
-                  className={inputCls}
+                  className={cn(inputCls, 'font-sans')}
                   placeholder={t('settings:purge.fieldDescriptionPlaceholder')}
                   value={editDescription}
                   onChange={(e) => updateSelectedPersona({ description: e.target.value })}

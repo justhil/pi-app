@@ -14,7 +14,8 @@ const Switch = React.forwardRef<
       'disabled:cursor-not-allowed disabled:opacity-40',
       'data-[state=checked]:bg-primary data-[state=checked]:shadow-[0_0_0_1px_var(--primary),0_2px_8px_-2px_var(--primary)]',
       'data-[state=unchecked]:bg-input data-[state=unchecked]:shadow-[inset_0_1px_2px_rgba(0,0,0,0.12)]',
-      'dark:data-[state=unchecked]:bg-[var(--bg-3)] dark:data-[state=unchecked]:shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)]',
+      /* Dark: tint the off track from the text colour so it stays visible on any dark surface (bg-3 vanished on cards). */
+      'dark:data-[state=unchecked]:bg-[color-mix(in_srgb,var(--text-primary)_22%,transparent)] dark:data-[state=unchecked]:shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)]',
       className,
     )}
     {...props}

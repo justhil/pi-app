@@ -8,7 +8,8 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
 import { btnDanger } from '@renderer/features/settings/settings-controls'
 import { Switch } from '@renderer/components/ui/switch'
-import { Check, Dot } from '@renderer/components/icons'
+import { Check, Dot, Puzzle } from '@renderer/components/icons'
+import { SettingsEmpty } from '@renderer/features/settings/settings-page-shared'
 import { AdaptedExtensionsInstaller } from './adapted-extensions-installer'
 
 export function ExtensionsSettings() {
@@ -150,7 +151,7 @@ export function ExtensionsSettings() {
         </div>
       )}
       <div className="mb-3 rounded-lg border border-border/50 bg-muted/20 p-2.5">
-        <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground/50">
+        <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground/75">
           {t('settings:extensions.workerTools')} {runtimeTools.length ? `(${runtimeTools.length})` : t('settings:extensions.workerToolsEmpty')}
         </div>
         <div className="mt-1 flex flex-wrap gap-1">
@@ -159,7 +160,7 @@ export function ExtensionsSettings() {
               key={name}
               className={cn(
                 'inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono text-2xs',
-                runtimeNames.has(name) ? 'bg-green-500/10 text-green-700 dark:text-green-400' : 'bg-muted text-muted-foreground/45',
+                runtimeNames.has(name) ? 'bg-green-500/10 text-green-700 dark:text-green-400' : 'bg-muted text-muted-foreground/75',
               )}
             >
               {runtimeNames.has(name)
@@ -176,9 +177,7 @@ export function ExtensionsSettings() {
         onInstalled={refreshExtensions}
       />
       {extensions.length === 0 ? (
-        <div className="py-4 text-sm text-muted-foreground/70">
-          {t('settings:extensions.empty')}
-        </div>
+        <SettingsEmpty icon={Puzzle} title={t('settings:extensions.empty')} hint={t('settings:extensions.emptyHint')} />
       ) : (
         <div className="space-y-2">
           {extensions.map((ext) => {

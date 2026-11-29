@@ -98,6 +98,19 @@ export function GeneralSettings() {
   const setActiveSessionsDrawer = useUIStore((s) => s.setSidebarActiveSessionsDrawer)
   const [updateCheck, setUpdateCheck] = useState<string | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [appVersion, setAppVersion] = useState('')
+  useEffect(() => {
+    let alive = true
+    void ipcClient
+      .invoke('desktop.appName')
+      .then((res: { version?: string } | null) => {
+        if (alive && res?.version) setAppVersion(res.version)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
   const [testingAlert, setTestingAlert] = useState(false)
   const [alertTestFeedback, setAlertTestFeedback] = useState<'sent' | 'failed' | null>(null)
   const updateCheckAttemptRef = useRef(0)
@@ -211,6 +224,11 @@ export function GeneralSettings() {
         <SettingRow label={t('settings:general.appVersion')} description={t('settings:general.appVersionDesc')}>
           <div className="flex flex-col items-start gap-1 sm:items-end">
             <div className="flex items-center gap-2">
+              {appVersion ? (
+                <span className="mr-1 font-mono text-[12px] tabular-nums text-foreground-secondary" data-testid="app-version">
+                  v{appVersion}
+                </span>
+              ) : null}
               <button
                 type="button"
                 aria-busy={checkingUpdate}
