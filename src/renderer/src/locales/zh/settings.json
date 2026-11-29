@@ -1125,6 +1125,7 @@
     "googleAiPlanBuiltinHint": "当前 Pi SDK 已原生内置 Google AI Ultra 供应商，可随时安全移除本地抢先扩展。",
     "googleAiPlanAutoRemovedHint": "检测到当前 Pi SDK 已原生内置 Google AI Ultra，已自动清理旧版本地抢先扩展并保留您的登录凭据。",
     "googleAiPlanSyncedToast": "已同步 Google AI Ultra 本地扩展",
+    "googleAiPlanUpToDate": "扩展已是最新版本（{{sha}}）",
     "googleAiPlanRemovedToast": "已移除 Google AI Ultra 本地扩展",
     "googleAiPlanSignedInToast": "Google AI Ultra 登录成功",
     "googleAiPlanSignedOutToast": "已退出 Google AI Ultra 登录",

@@ -219,6 +219,40 @@ describe('GoogleAiPlanSection extension install', () => {
     await waitFor(() => expect(ipcClient.invoke).toHaveBeenCalledWith('googleAiPlan.syncExtension', { sha: SHA }))
   })
 
+  it('says the extension is up to date instead of asking again when the installed commit is the PR head', async () => {
+    const installed = makeStatus({ installed: true, managedByApp: true, installedSha: SHA.slice(0, 12) })
+    vi.mocked(ipcClient.invoke).mockImplementation(async (method) => {
+      if (method === 'googleAiPlan.status') return installed
+      if (method === 'googleAiPlan.previewSync') return { ok: true, status: installed, upstream }
+      return {}
+    })
+    const { toast } = await import('sonner')
+    vi.mocked(toast.success).mockClear()
+
+    render(<GoogleAiPlanSection />)
+    const btn = await screen.findByTestId('google-ai-plan-sync-btn')
+    fireEvent.click(btn)
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('models.googleAiPlanUpToDate'))
+    fireEvent.click(btn)
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2))
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(ipcClient.invoke).not.toHaveBeenCalledWith('googleAiPlan.syncExtension', expect.anything())
+  })
+
+  it('still asks before installing when the PR head moved past the installed commit', async () => {
+    const installed = makeStatus({ installed: true, managedByApp: true, installedSha: 'a'.repeat(40) })
+    vi.mocked(ipcClient.invoke).mockImplementation(async (method) => {
+      if (method === 'googleAiPlan.status') return installed
+      if (method === 'googleAiPlan.previewSync') return { ok: true, status: installed, upstream }
+      return {}
+    })
+
+    render(<GoogleAiPlanSection />)
+    fireEvent.click(await screen.findByTestId('google-ai-plan-sync-btn'))
+    expect(await screen.findByTestId('google-ai-plan-sync-confirm-details')).toHaveTextContent(SHA)
+  })
+
   it('installs nothing when the confirmation is cancelled', async () => {
     vi.mocked(ipcClient.invoke).mockImplementation(async (method) => {
       if (method === 'googleAiPlan.status') return makeStatus()

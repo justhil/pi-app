@@ -1125,6 +1125,7 @@
     "googleAiPlanBuiltinHint": "Your active Pi SDK already includes google-ai-plan natively. You can safely remove the local preview extension.",
     "googleAiPlanAutoRemovedHint": "Your active Pi SDK now includes Google AI Ultra natively. The obsolete local preview extension was automatically removed while keeping your saved OAuth credentials.",
     "googleAiPlanSyncedToast": "Synced Google AI Ultra local extension",
+    "googleAiPlanUpToDate": "The extension is already up to date ({{sha}})",
     "googleAiPlanRemovedToast": "Removed Google AI Ultra local extension",
     "googleAiPlanSignedInToast": "Signed in to Google AI Ultra plan",
     "googleAiPlanSignedOutToast": "Signed out of Google AI Ultra plan",

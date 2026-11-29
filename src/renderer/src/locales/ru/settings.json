@@ -1125,6 +1125,7 @@
     "googleAiPlanBuiltinHint": "Текущий Pi SDK уже поддерживает google-ai-plan нативно. Локальное превью-расширение можно безопасно удалить.",
     "googleAiPlanAutoRemovedHint": "Текущий Pi SDK теперь поддерживает Google AI Ultra нативно. Устаревшее локальное превью-расширение автоматически удалено, ваши OAuth-данные сохранены.",
     "googleAiPlanSyncedToast": "Локальное расширение Google AI Ultra синхронизировано",
+    "googleAiPlanUpToDate": "Расширение уже обновлено ({{sha}})",
     "googleAiPlanRemovedToast": "Локальное расширение Google AI Ultra удалено",
     "googleAiPlanSignedInToast": "Вход в Google AI Ultra выполнен",
     "googleAiPlanSignedOutToast": "Выход из Google AI Ultra выполнен",
