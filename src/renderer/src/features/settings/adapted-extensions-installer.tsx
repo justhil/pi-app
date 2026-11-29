@@ -154,6 +154,7 @@ export function AdaptedExtensionsInstaller({
         adapter,
         displayName: text.displayName || adapter.displayName || adapter.id,
         description: text.description || adapter.description || '',
+        setup: text.setup,
         source: adapter.install!.source,
         homepage: adapter.install?.homepage,
         installed,
@@ -416,8 +417,13 @@ export function AdaptedExtensionsInstaller({
                         </div>
 
                         {item.description ? (
-                          <p className="mt-0.5 line-clamp-1 text-[12px] text-muted-foreground/85">
+                          <p className="mt-0.5 line-clamp-1 text-[12px] text-muted-foreground/85" title={item.description}>
                             {item.description}
+                          </p>
+                        ) : null}
+                        {item.setup ? (
+                          <p className="mt-0.5 text-[11.5px] leading-[1.45] text-amber-700 dark:text-amber-300/90 [text-wrap:pretty]">
+                            {item.setup}
                           </p>
                         ) : null}
 

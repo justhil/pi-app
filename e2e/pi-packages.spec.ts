@@ -96,8 +96,12 @@ test.describe('pi packages', () => {
       // The recommended list now includes Google and GitHub integrations.
       await win.getByRole('button', { name: /Adapted Extensions · Quick Install/ }).click()
       await expect(win.getByText('Gmail', { exact: true }).first()).toBeVisible({ timeout: 30_000 })
-      await expect(win.getByText('GitHub App sign-in', { exact: true }).first()).toBeVisible()
-      await expect(win.getByText('Google Services', { exact: true }).first()).toBeVisible()
+      await expect(win.getByText('GitHub PR status', { exact: true }).first()).toBeVisible()
+      // Plugins that need a sign-in, key or setup command say so on the card.
+      const bot = win.getByText('GitHub bot identity', { exact: true }).first()
+      await expect(bot).toBeVisible()
+      await expect(win.getByText(/send \/github-app-auth setup/).first()).toBeVisible()
+      if (process.env.SHOT) await win.screenshot({ path: process.env.SHOT.replace('.png', '-curated.png') })
     } finally {
       delete process.env.PI_DESKTOP_NPM_SEARCH_URL
       await agent.close()

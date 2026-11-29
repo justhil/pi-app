@@ -39,7 +39,7 @@ describe('statusBar adapter schema, validation & custom protocol decoupling', ()
       expect('adapter' in parsed, `failed validation for ${raw.id}`).toBe(true)
     }
     const installable = BUILTIN_ADAPTERS.filter((a) => Boolean(a.install?.source))
-    expect(installable).toHaveLength(39)
+    expect(installable).toHaveLength(37)
     expect(installable.some((a) => a.id === 'pi-continue')).toBe(false)
     expect(installable.some((a) => a.id === 'trellis')).toBe(false)
     expect(installable.some((a) => a.id === 'pi-rewind')).toBe(false)
