@@ -4,6 +4,7 @@ import * as Turn from './handlers/worker-handlers-turn.js'
 import * as Session from './handlers/worker-handlers-session.js'
 import * as Catalog from './handlers/worker-handlers-catalog.js'
 import * as PiSettings from './handlers/worker-handlers-pi-settings.js'
+import * as Cli from './handlers/worker-handlers-cli.js'
 import { handleSetCapabilities } from './worker-capabilities.js'
 import {
   handleInspectBackgroundTask,
@@ -68,6 +69,13 @@ const dispatch: Record<string, (msg: WorkerIncomingMessage, reply: WorkerReply) 
   'getPiSettings': PiSettings.handleGetpisettings,
   'setPiSettings': PiSettings.handleSetpisettings,
   'applyHttpConnectTimeout': PiSettings.handleApplyhttpconnecttimeout,
+  'runBash': Cli.handleRunBash,
+  'abortBash': Cli.handleAbortBash,
+  'exportSession': Cli.handleExportSession,
+  'sessionInfo': Cli.handleSessionInfo,
+  'lastAssistantText': Cli.handleLastAssistantText,
+  'importSession': Cli.handleImportSession,
+  'shareSession': Cli.handleShareSession,
 }
 
 export async function handleWorkerPortMessage(

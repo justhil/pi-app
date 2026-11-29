@@ -15,6 +15,7 @@ import { ThinkingChainBlock } from './thinking-chain-block'
 import { ReplyPlaceholder } from './reply-placeholder'
 import { ToolCallRow } from './tool-call-row'
 import { ToolGroupSummary } from './tool-group-summary'
+import { TimelineShellRow } from './timeline-shell-row'
 import { buildTimelineDisplayItems, type TimelineDisplayItem, type TimelineRawItem } from './timeline-display-items'
 import { MessageHoverActions, MessageHoverShell } from './message-hover-actions'
 import { MessageInlineEditor } from './message-inline-editor'
@@ -476,6 +477,8 @@ const TimelineItemBase = memo(function TimelineItem({
       </div>
     )
   }
+
+  if (item.type === 'shell') return <TimelineShellRow item={item} />
 
   if (item.type === 'compaction') {
     return (

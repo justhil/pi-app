@@ -75,6 +75,30 @@ Renderer 内部事件 `pi-desktop:composer-attach-files` 的 `detail` 为 `{ fil
 | `ipc:googleAiPlan.loginSubmitUrl` | `{ callbackUrl }` | `GoogleAiPlanActionResponse` |
 | `ipc:googleAiPlan.loginCancel` / `ipc:googleAiPlan.logout` | `{}` | `GoogleAiPlanActionResponse` |
 
+## 终端 pi 命令（`ipc:session.*` / `ipc:pi.*` / `ipc:auth.*`）
+
+桌面端对应终端 pi 的 `!`、`!!`、`/export`、`/import`、`/share`、`/session`、`/copy`、`/reload`、`/changelog`、`/login`、`/logout`。会话类 channel 先经 `authorizeTrustedSessionFile` 校验，再交给持有该会话的 Worker 执行。
+
+| Channel | Request | Response |
+|---------|---------|----------|
+| `ipc:session.bash` | `{ sessionFile, workspaceId?, command, excludeFromContext? }` | `{ ok, output, exitCode, cancelled, truncated, fullOutputPath, error? }`；`!!` 传 `excludeFromContext: true`，最长运行 6 小时，用户可停止 |
+| `ipc:session.abortBash` | `{ sessionFile, workspaceId? }` | `{ ok }` |
+| `ipc:session.exportFile` | `{ sessionFile, workspaceId?, format: 'html' \| 'jsonl' }` | `{ ok, path?, cancelled?, error? }`；保存位置由 Main 的保存对话框决定 |
+| `ipc:session.info` | `{ sessionFile, workspaceId? }` | `{ ok, info }`（`getSessionStats()` 加名称、目录、模型） |
+| `ipc:session.lastAssistantText` | `{ sessionFile, workspaceId? }` | `{ ok, text }` |
+| `ipc:session.importFile` | `{ sessionFile, workspaceId? }` | `{ ok, sessionFile?, cancelled?, error? }`；文件由 Main 的打开对话框选择，复制进当前项目的会话目录 |
+| `ipc:session.share` | `{ sessionFile, workspaceId? }` | `{ ok, url, gistUrl?, via, error? }`；按 `sessionShareDestination` 走 Radius 或私密 gist |
+| `ipc:pi.reload` | `{}` | `{ ok, error? }`（有会话在运行时返回 `SESSION_BUSY`） |
+| `ipc:pi.changelog` | `{}` | `{ ok, version, markdown }`（当前 SDK 最近 6 个版本） |
+| `ipc:auth.providers` | `{}` | `{ ok, providers: { id, name, apiKey, oauth, configured, source }[] }` |
+| `ipc:auth.login` | `{ providerId, type: 'api_key' \| 'oauth' }` | `{ ok, loginId }` |
+| `ipc:auth.next` | `{ loginId }` | `{ ok, step }`；长轮询，`step` 为 `prompt` / `event` / `done` / `idle` |
+| `ipc:auth.respond` | `{ loginId, promptId, value: string \| null }` | `{ ok }`；`null` 表示取消 |
+| `ipc:auth.cancel` | `{ loginId }` | `{ ok }` |
+| `ipc:auth.logout` | `{ providerId }` | `{ ok, error? }` |
+
+登录在 Main 中用当前 SDK 的 `ModelRuntime` 读写 agent 目录的 `auth.json`，成功后通知 Worker 重新加载模型。WSL 模式返回 `WSL_UNSUPPORTED`。登录链接只在用户点击“在浏览器中打开”时才打开。
+
 ## 回归
 
 `scripts/tests/ipc-channel-sync.test.mjs` — allowlist ↔ `registerHandler` 双向一致。

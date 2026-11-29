@@ -383,3 +383,37 @@ export const settingsSetSchema = z
       }
     }
   })
+
+/** Terminal-pi commands run against an open session (`!`, export, info, import, share). */
+export const sessionCliSchema = z.object({
+  sessionFile: z.string().trim().min(1),
+  workspaceId: z.string().trim().min(1).optional(),
+}).strict()
+
+export const sessionBashSchema = z.object({
+  sessionFile: z.string().trim().min(1),
+  workspaceId: z.string().trim().min(1).optional(),
+  command: z.string().trim().min(1).max(20_000),
+  excludeFromContext: z.boolean().optional(),
+}).strict()
+
+export const sessionExportFileSchema = z.object({
+  sessionFile: z.string().trim().min(1),
+  workspaceId: z.string().trim().min(1).optional(),
+  format: z.enum(['html', 'jsonl']),
+}).strict()
+
+export const providerAuthLoginSchema = z.object({
+  providerId: z.string().trim().min(1),
+  type: z.enum(['api_key', 'oauth']),
+}).strict()
+
+export const providerAuthStepSchema = z.object({ loginId: z.string().trim().min(1) }).strict()
+
+export const providerAuthRespondSchema = z.object({
+  loginId: z.string().trim().min(1),
+  promptId: z.string().trim().min(1),
+  value: z.string().max(20_000).nullable(),
+}).strict()
+
+export const providerAuthLogoutSchema = z.object({ providerId: z.string().trim().min(1) }).strict()

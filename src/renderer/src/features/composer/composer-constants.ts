@@ -14,6 +14,21 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   { id: 'fork', name: '/fork', category: 'builtin' },
   { id: 'clone', name: '/clone', category: 'builtin' },
   { id: 'tree', name: '/tree', category: 'builtin' },
+  { id: 'export', name: '/export', category: 'builtin' },
+  { id: 'share', name: '/share', category: 'builtin' },
+  { id: 'import', name: '/import', category: 'builtin' },
+  { id: 'session', name: '/session', category: 'builtin' },
+  { id: 'copy', name: '/copy', category: 'builtin' },
+  { id: 'name', name: '/name', category: 'builtin' },
+  { id: 'login', name: '/login', category: 'builtin' },
+  { id: 'logout', name: '/logout', category: 'builtin' },
+  { id: 'reload', name: '/reload', category: 'builtin' },
+  { id: 'changelog', name: '/changelog', category: 'builtin' },
+  { id: 'settings', name: '/settings', category: 'builtin' },
+  { id: 'scoped-models', name: '/scoped-models', category: 'builtin' },
+  { id: 'resume', name: '/resume', category: 'builtin' },
+  { id: 'hotkeys', name: '/hotkeys', category: 'builtin' },
+  { id: 'bug', name: '/bug', category: 'builtin' },
 ]
 
 export const BUILTIN_CMD_I18N: Record<string, string> = {
@@ -25,6 +40,21 @@ export const BUILTIN_CMD_I18N: Record<string, string> = {
   fork: 'composer:commands.fork',
   clone: 'composer:commands.clone',
   tree: 'composer:commands.tree',
+  export: 'composer:commands.export',
+  share: 'composer:commands.share',
+  import: 'composer:commands.import',
+  session: 'composer:commands.session',
+  copy: 'composer:commands.copy',
+  name: 'composer:commands.name',
+  login: 'composer:commands.login',
+  logout: 'composer:commands.logout',
+  reload: 'composer:commands.reload',
+  changelog: 'composer:commands.changelog',
+  settings: 'composer:commands.settings',
+  'scoped-models': 'composer:commands.scoped-models',
+  resume: 'composer:commands.resume',
+  hotkeys: 'composer:commands.hotkeys',
+  bug: 'composer:commands.bug',
 }
 
 export const CATEGORY_COLORS: Record<string, string> = {

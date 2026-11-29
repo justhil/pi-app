@@ -30,6 +30,8 @@ import { registerModelRouterHandlers } from './ipc/handlers/model-routers'
 import { registerRemoteHandlers } from './ipc/handlers/remote'
 import { registerLinkHandlers } from './ipc/handlers/links'
 import { registerGoogleAiPlanHandlers } from './ipc/handlers/google-ai-plan'
+import { registerSessionCliHandlers } from './ipc/handlers/session-cli'
+import { registerProviderAuthHandlers } from './ipc/handlers/provider-auth'
 
 export { registerHandler, sendEvent } from './ipc/registry'
 
@@ -66,4 +68,6 @@ export function registerAllHandlers(): void {
   registerRemoteHandlers()
   registerLinkHandlers()
   registerGoogleAiPlanHandlers()
+  registerSessionCliHandlers()
+  registerProviderAuthHandlers()
 }

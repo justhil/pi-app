@@ -47,6 +47,7 @@ import { usePanelNavigationSuppression } from '@renderer/lib/panel-animation-gua
 
 import { ExtensionUIHost } from '@renderer/features/extension-ui/extension-ui-host'
 import { AppToaster } from '@renderer/components/app/app-toaster'
+import { CliDialogs } from '@renderer/features/cli/cli-dialogs'
 import { markExtensionNotifyAppReady } from '@renderer/lib/extension-notify-policy'
 import {
   hydrateCustomCssOverrideFromSettings,
@@ -384,10 +385,13 @@ export default function App() {
       setStudioOpen(true)
     }
     window.addEventListener('pi-desktop:open-session', onOpenSession)
+    const onOpenShortcuts = () => setShortcutsOpen(true)
+    window.addEventListener('pi-desktop:open-shortcuts', onOpenShortcuts)
     window.addEventListener('pi-desktop:open-settings-page', onOpenSettingsPage)
     window.addEventListener('pi-desktop:open-live-theme-studio', onOpenLiveStudio)
     return () => {
       window.removeEventListener('pi-desktop:open-session', onOpenSession)
+      window.removeEventListener('pi-desktop:open-shortcuts', onOpenShortcuts)
       window.removeEventListener('pi-desktop:open-settings-page', onOpenSettingsPage)
       window.removeEventListener('pi-desktop:open-live-theme-studio', onOpenLiveStudio)
       unsubEvents()
@@ -510,6 +514,7 @@ export default function App() {
         <GlobalTooltipHost />
         <AppUpdateHost />
         <CloseDecisionDialog />
+        <CliDialogs />
       </ErrorBoundary>
     )
   }
@@ -617,6 +622,7 @@ export default function App() {
       <ExtensionUIHost />
       <AppUpdateHost />
       <CloseDecisionDialog />
+      <CliDialogs />
       {paletteAndShortcuts}
       <Suspense fallback={null}>
         {modelPickerOpen && <ModelPicker />}

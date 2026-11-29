@@ -392,5 +392,14 @@
     "ok": "成功",
     "error": "错误",
     "cancelled": "已取消"
+  },
+  "shell": {
+    "running": "运行中",
+    "stopped": "已停止",
+    "exitCode": "退出码 {{code}}",
+    "done": "完成",
+    "excluded": "未发给模型",
+    "stop": "停止",
+    "failed": "运行失败"
   }
 }

@@ -1182,6 +1182,19 @@ export class WorkerManager {
     return { sessionId: String(r.sessionId ?? ''), tokensSaved: Number(r.tokensSaved ?? 0) }
   }
 
+  /**
+   * Terminal-pi commands (`!` shell commands, export, session info, import, share) on the worker
+   * that owns `sessionFile`. Shell commands may run for a long time; the user stops them instead.
+   */
+  async runCliCommand(
+    type: 'runBash' | 'abortBash' | 'exportSession' | 'sessionInfo' | 'lastAssistantText' | 'importSession' | 'shareSession',
+    data: { sessionFile: string } & Record<string, unknown>,
+    opts?: { timeoutMs?: number },
+  ): Promise<WorkerResponsePayload> {
+    const slot = await this.resolveSlotForRpc(data.sessionFile)
+    return slotRequest(slot, type, data, opts)
+  }
+
   async runExtensionCommand(text: string): Promise<void> {
     await this.request('runExtensionCommand', { text })
   }

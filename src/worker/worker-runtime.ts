@@ -34,6 +34,7 @@ import { browserToolsExtension } from './worker-browser-tools.js'
 import { canvasToolsExtension } from './worker-canvas-tools.js'
 import { codemodeStatsExtension } from './worker-codemode-stats.js'
 import { usageMetricsExtension } from './worker-usage-metrics.js'
+import { loadLlamaBuiltinExtension } from './worker-llama-extension.js'
 
 
 
@@ -290,12 +291,14 @@ function buildRuntimeFactory(): CreateAgentSessionRuntimeFactory {
   return async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
     await removeWindowsReservedDeviceFiles(cwd).catch(() => {})
     await prepareAdapterCatalog(cwd, { refresh: true })
+    const llama = await loadLlamaBuiltinExtension(st.activeSdkPath)
+    const llamaExt = llama ? [llama as InlineExtension] : []
     const services = await sdk.createAgentSessionServices({
       cwd,
       agentDir,
       resourceLoaderOptions: {
         eventBus: st.sharedEventBus!,
-        extensionFactories: [...piBuiltinExtensions(sdk), codemodeStatsExtension, capabilitiesExtension, browserToolsExtension, canvasToolsExtension, modelRoutersExtension(agentDir), usageMetricsExtension],
+        extensionFactories: [...piBuiltinExtensions(sdk), ...llamaExt, codemodeStatsExtension, capabilitiesExtension, browserToolsExtension, canvasToolsExtension, modelRoutersExtension(agentDir), usageMetricsExtension],
         extensionsOverride: (result) => decorateQuestionnaireTools(result, cwd),
         skillsOverride: applySkillsOverride as never,
       },
