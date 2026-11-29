@@ -11,6 +11,7 @@
     "src/main/**/*",
     "src/preload/**/*",
     "src/preview/wsl-session-list.ts",
+    "src/preview/package-ops.ts",
     "src/worker/**/*",
     "src/extension-compat/*.ts",
     "packages/shared/**/*",

@@ -14,7 +14,7 @@ import { errorMessage } from '@shared/error-message'
 
 let installQueue: Promise<unknown> = Promise.resolve()
 
-function runSerializedInstall<T>(task: () => Promise<T>): Promise<T> {
+export function runSerializedInstall<T>(task: () => Promise<T>): Promise<T> {
   const next = installQueue.then(task, task)
   installQueue = next.then(() => undefined, () => undefined)
   return next

@@ -99,6 +99,24 @@ Renderer 内部事件 `pi-desktop:composer-attach-files` 的 `detail` 为 `{ fil
 
 登录在 Main 中用当前 SDK 的 `ModelRuntime` 读写 agent 目录的 `auth.json`，成功后通知 Worker 重新加载模型。WSL 模式返回 `WSL_UNSUPPORTED`。登录链接只在用户点击“在浏览器中打开”时才打开。
 
+## pi 包管理（`ipc:packages.*` / `ipc:models.refreshCatalog`）
+
+对应终端的 `pi list`、`pi install`、`pi remove`、`pi update`、`pi update --models`。实际工作由预览进程（原生或 WSL）里的 SDK `DefaultPackageManager` 完成，git / npm 输出被收集起来，不会弹出提示。安装、卸载、更新和推荐列表安装共用一个串行队列。
+
+| Channel | Request | Response |
+|---------|---------|----------|
+| `ipc:packages.list` | `{ workspaceId? }` | `{ ok, project, projectTrusted, packages: { source, scope: 'user' \| 'project', filtered, installedPath }[] }` |
+| `ipc:packages.install` | `{ source, scope: 'global' \| 'project', workspaceId? }` | `{ ok, log?, error? }`；最长 15 分钟 |
+| `ipc:packages.remove` | `{ source, scope: 'global' \| 'project', workspaceId? }` | `{ ok, error? }`；找不到时返回 `PACKAGE_NOT_FOUND` |
+| `ipc:packages.update` | `{ source?, workspaceId? }` | `{ ok, updated: string[], log?, error? }`；不传 `source` 表示全部更新 |
+| `ipc:packages.checkUpdates` | `{ workspaceId? }` | `{ ok, updates: { source, displayName, type, scope }[] }` |
+| `ipc:models.refreshCatalog` | `{ workspaceId? }` | `{ ok, warnings: string[], error? }`；成功后通知 Worker 重新加载模型 |
+
+- `source` 不能以 `-` 开头，也不能含换行，避免被当成命令行选项。
+- 选“仅当前项目”安装或卸载，等同于终端的 `pi install -l --approve`，是用户在界面上的明确操作。
+- 列表、更新和检查更新只信任已保存的项目信任记录，和 `pi update` 一致。
+- 装、删、更新后，Main 会清掉扩展探测缓存，并让运行中的会话重新加载资源。
+
 ## 回归
 
 `scripts/tests/ipc-channel-sync.test.mjs` — allowlist ↔ `registerHandler` 双向一致。

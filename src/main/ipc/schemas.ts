@@ -417,3 +417,24 @@ export const providerAuthRespondSchema = z.object({
 }).strict()
 
 export const providerAuthLogoutSchema = z.object({ providerId: z.string().trim().min(1) }).strict()
+
+/** `pi install|remove <source>`: npm:, git:, a URL or a local path; never an option flag. */
+const packageSourceSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2000)
+  .refine((v) => !v.startsWith('-') && !/[\r\n\0]/.test(v), { message: 'Invalid package source' })
+
+export const packageScopeSchema = z.object({ workspaceId: z.string().trim().min(1).optional() }).strict()
+
+export const packageInstallSchema = z.object({
+  source: packageSourceSchema,
+  scope: z.enum(['global', 'project']),
+  workspaceId: z.string().trim().min(1).optional(),
+}).strict()
+
+export const packageUpdateSchema = z.object({
+  source: packageSourceSchema.optional(),
+  workspaceId: z.string().trim().min(1).optional(),
+}).strict()

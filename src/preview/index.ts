@@ -18,6 +18,7 @@ import { buildSystemPromptPreview } from '../main/system-prompt-preview'
 import { queryUsageLogs, refreshUsageAsync, summarizeUsage } from '../main/usage-scan'
 import { readUsageRequestDetailFromFile } from '../main/usage-request-detail'
 import type { UsageLogSortField, UsageStopStatus } from '@shared/usage-summary'
+import { runPackageOp, type PackageOpRequest } from './package-ops'
 
 if (!process.parentPort) throw new Error('preview worker requires parentPort')
 
@@ -31,6 +32,7 @@ type PreviewRequest = {
     | 'pi.settings.get'
     | 'pi.settings.set'
     | 'extensions.probe'
+    | 'packages.op'
     | 'model.list'
     | 'context.preview'
     | 'warm'
@@ -154,6 +156,11 @@ process.parentPort.on('message', async (event: { data?: PreviewRequest } | Previ
       const errors = settingsManager.drainErrors().filter((entry: { scope: string }) => entry.scope === targetScope)
       if (errors.length > 0) throw errors[0].error
       result = { ok: true }
+    } else if (message.type === 'packages.op') {
+      const sdk = message.activeSdkPath
+        ? await import(pathToFileURL(message.activeSdkPath).href)
+        : await import('@earendil-works/pi-coding-agent')
+      result = await runPackageOp(sdk, message.payload as unknown as PackageOpRequest)
     } else if (message.type === 'pi.settings.get') {
       const sdk = message.activeSdkPath
         ? await import(pathToFileURL(message.activeSdkPath).href)

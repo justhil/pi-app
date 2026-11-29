@@ -26,6 +26,7 @@ import { join } from 'node:path'
 import { queryUsageLogs, refreshUsageAsync, summarizeUsage } from '../main/usage-scan'
 import { readUsageRequestDetailFromFile } from '../main/usage-request-detail'
 import type { UsageLogSortField, UsageStopStatus } from '@shared/usage-summary'
+import { runPackageOp, type PackageOpRequest } from './package-ops'
 
 if (process.env[WORKER_STDIO_ENV] !== '1') throw new Error('WSL preview requires stdio mode')
 const distro = process.env[WORKER_WSL_DISTRO_ENV]
@@ -34,6 +35,7 @@ if (!distro) throw new Error('WSL preview requires a distro')
 type WslPreviewRequest = WorkerIncomingMessage & {
   type:
     | 'extensions.probe'
+    | 'packages.op'
     | 'session.list'
     | 'session.getMessages'
     | 'session.tree'
@@ -161,6 +163,20 @@ async function handleRequest(message: WslPreviewRequest): Promise<void> {
       const errors = settingsManager.drainErrors().filter((entry: { scope: string }) => entry.scope === targetScope)
       if (errors.length > 0) throw errors[0].error
       result = { ok: true }
+    } else if (message.type === 'packages.op') {
+      const m = message as unknown as Record<string, unknown>
+      const sdk = await import(message.sdkPath)
+      const out = await runPackageOp(sdk, {
+        op: m.op as PackageOpRequest['op'],
+        cwd: String(m.cwd || '/'),
+        agentDir: String(m.agentDir || sdk.getAgentDir()),
+        source: typeof m.source === 'string' ? m.source : undefined,
+        local: m.local === true,
+      })
+      result = {
+        ...out,
+        packages: out.packages?.map((pkg) => ({ ...pkg, installedPath: pkg.installedPath ? wslPathToWindows(distro, pkg.installedPath) : null })),
+      }
     } else if (message.type === 'pi.settings.set') {
       const sdk = await import(message.sdkPath)
       const manager = sdk.SettingsManager.create(

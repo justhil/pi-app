@@ -11,6 +11,7 @@ import { Switch } from '@renderer/components/ui/switch'
 import { Check, Dot, Puzzle } from '@renderer/components/icons'
 import { SettingsEmpty } from '@renderer/features/settings/settings-page-shared'
 import { AdaptedExtensionsInstaller } from './adapted-extensions-installer'
+import { PiPackagesSection } from './pi-packages-section'
 
 export function ExtensionsSettings() {
   const { t } = useTranslation()
@@ -171,6 +172,7 @@ export function ExtensionsSettings() {
           ))}
         </div>
       </div>
+      <PiPackagesSection workspaceId={workspaceId || null} onChanged={refreshExtensions} />
       <AdaptedExtensionsInstaller
         workspaceId={workspaceId || null}
         extensions={extensions}

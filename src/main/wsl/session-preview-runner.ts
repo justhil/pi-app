@@ -19,6 +19,7 @@ export type WslPreviewRequest = {
     | 'pi.settings.set'
     | 'extensions.probe'
     | 'extensions.install'
+    | 'packages.op'
     | 'model.list'
     | 'context.preview'
     | 'warm'
@@ -33,6 +34,7 @@ export type WslPreviewRequest = {
     | 'usage.requestDetail'
   payload: Record<string, unknown>
   userDataDir: string
+  timeoutMs?: number
 }
 
 type Pending = {
@@ -203,7 +205,7 @@ export class WslSessionPreviewRunner {
         this.pending.delete(requestId)
         reject(new Error(`WSL preview request ${request.type} timed out`))
         this.terminateProcess(proc, new Error(`WSL preview terminated after ${request.type} timed out`))
-      }, 120_000)
+      }, request.timeoutMs ?? 120_000)
       this.pending.set(requestId, {
         resolve: resolve as (value: unknown) => void,
         reject,
