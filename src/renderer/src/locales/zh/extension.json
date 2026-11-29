@@ -101,5 +101,6 @@
   },
   "alertTitle": {
     "waitingAction": "pi Desktop · 等待操作"
-  }
+  },
+  "expandDialog": "展开为对话框"
 }

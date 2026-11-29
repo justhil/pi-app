@@ -101,5 +101,6 @@
   },
   "alertTitle": {
     "waitingAction": "pi Desktop · waiting for your action"
-  }
+  },
+  "expandDialog": "Expand into a dialog"
 }

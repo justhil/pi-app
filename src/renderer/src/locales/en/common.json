@@ -6,7 +6,8 @@
       "ready": "Ready",
       "running": "Running",
       "failed": "Failed"
-    }
+    },
+    "workbenchNav": "Workbench navigation"
   },
   "sidebar": {
     "sessions": "Sessions",

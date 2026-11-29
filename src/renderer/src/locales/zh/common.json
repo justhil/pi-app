@@ -6,7 +6,8 @@
       "ready": "就绪",
       "running": "运行中",
       "failed": "失败"
-    }
+    },
+    "workbenchNav": "工作台导航"
   },
   "sidebar": {
     "sessions": "会话列表",
@@ -128,7 +129,7 @@
     "unregistered": "未注册面板: {{id}}",
     "github": "GitHub",
     "githubDesc": "查看仓库 PR / Issues 状态、CI Checks 并一键拉起会话或 Worktree",
-    "worktrees": "Worktrees",
+    "worktrees": "工作树",
     "worktreesDesc": "管理并后台派发多个隔离 Git Worktree 并行任务",
     "splitDown": "开启上下分栏",
     "mergeSingle": "合并为单栏",

@@ -6,7 +6,8 @@
       "ready": "Готово",
       "running": "Выполняется",
       "failed": "С ошибками"
-    }
+    },
+    "workbenchNav": "Навигация по рабочей области"
   },
   "sidebar": {
     "sessions": "Сессии",
@@ -128,7 +129,7 @@
     "unregistered": "Неподключённая панель: {{id}}",
     "github": "GitHub",
     "githubDesc": "Просмотр PR, Issues, CI-проверок и запуск задач в локальной папке или Worktree",
-    "worktrees": "Worktrees",
+    "worktrees": "Рабочие деревья",
     "worktreesDesc": "Управление и параллельный запуск изолированных Git worktree",
     "splitDown": "Разделить сверху и снизу",
     "mergeSingle": "Объединить в одну панель",

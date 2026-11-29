@@ -300,8 +300,8 @@ function InlineQuestionnaireCard({
           </button>
           <button
             type="button"
-            title={t('extension:confirm')}
-            aria-label="Expand dialog"
+            title={t('extension:expandDialog')}
+            aria-label={t('extension:expandDialog')}
             onClick={() => setExpandedModal(true)}
             className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-[var(--bg-hover)] hover:text-foreground"
           >

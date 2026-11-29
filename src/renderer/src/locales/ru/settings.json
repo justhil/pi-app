@@ -913,7 +913,7 @@
     "workerToolsEmpty": "(Worker не запущен или сессии нет)",
     "compatNative": "Нативное",
     "compatBasic": "Базовое",
-    "compatHeadless": "Headless",
+    "compatHeadless": "Без интерфейса",
     "compatBlocked": "Заблокировано",
     "sourcePackage": "Пакет",
     "sourceProject": "Проект",

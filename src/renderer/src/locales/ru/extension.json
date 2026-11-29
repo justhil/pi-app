@@ -103,5 +103,6 @@
   },
   "alertTitle": {
     "waitingAction": "pi Desktop · ждёт вашего действия"
-  }
+  },
+  "expandDialog": "Развернуть в диалог"
 }
