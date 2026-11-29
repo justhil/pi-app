@@ -101,9 +101,14 @@ export function CuratedIntegrationItem({ card }: { card: CuratedPluginCard }) {
           <span className="truncate text-[13.5px] font-semibold text-foreground">{card.title}</span>
           <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-foreground-secondary/70" strokeWidth={1.8} />
         </div>
-        <p className="mt-0.5 line-clamp-2 text-[12px] leading-[1.45] text-foreground-secondary/80">
+        <p className="mt-0.5 line-clamp-2 text-[12px] leading-[1.45] text-foreground-secondary/80" title={card.description}>
           {card.description}
         </p>
+        {card.setup ? (
+          <p className="mt-1 text-[11.5px] leading-[1.45] text-amber-700 [text-wrap:pretty] dark:text-amber-300/90" data-pi-slot="curated-setup">
+            {card.setup}
+          </p>
+        ) : null}
         <div className="mt-1 truncate text-[11px] text-foreground-secondary/55">{card.metaLine}</div>
       </div>
       <div className="shrink-0 pt-0.5">

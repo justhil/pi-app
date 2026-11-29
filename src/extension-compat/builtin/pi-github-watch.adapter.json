@@ -1,7 +1,8 @@
 {
   "id": "pi-github-watch",
   "displayName": "GitHub 动态监视",
-  "description": "在当前会话里盯着 GitHub 的新评论和 Actions 运行结果",
+  "description": "让 AI 盯着某个 PR 或 Issue：有新评论、审查或 Actions 结果时，自动发到当前对话",
+  "setup": "需要先安装 GitHub CLI（gh）并运行 gh auth login 登录，用的是你自己的 GitHub 账号。",
   "match": {
     "names": [
       "@howaboua/pi-github-watch"
@@ -15,15 +16,18 @@
   "i18n": {
     "zh": {
       "displayName": "GitHub 动态监视",
-      "description": "在当前会话里盯着 GitHub 的新评论和 Actions 运行结果"
+      "description": "让 AI 盯着某个 PR 或 Issue：有新评论、审查或 Actions 结果时，自动发到当前对话",
+      "setup": "需要先安装 GitHub CLI（gh）并运行 gh auth login 登录，用的是你自己的 GitHub 账号。"
     },
     "en": {
       "displayName": "GitHub watch",
-      "description": "Watches GitHub comments and Actions runs from the current session"
+      "description": "Lets the agent watch a PR or issue: new comments, reviews and Actions results arrive in the current conversation",
+      "setup": "Install the GitHub CLI (gh) and run gh auth login first; it uses your own GitHub account."
     },
     "ru": {
       "displayName": "Наблюдение за GitHub",
-      "description": "Следит за комментариями и запусками Actions на GitHub из текущей сессии"
+      "description": "Агент следит за PR или issue: новые комментарии, ревью и результаты Actions приходят в текущий диалог",
+      "setup": "Сначала установите GitHub CLI (gh) и выполните gh auth login; используется ваш аккаунт GitHub."
     }
   }
 }

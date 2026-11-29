@@ -161,6 +161,7 @@ describe('built-in adapter i18n coverage & fallback', () => {
         assert.ok(adapter.i18n?.[locale], `${file}: missing i18n.${locale}`)
         assert.ok(adapter.i18n[locale].displayName, `${file}: missing i18n.${locale}.displayName`)
         assert.ok(adapter.i18n[locale].description, `${file}: missing i18n.${locale}.description`)
+        if (adapter.setup) assert.ok(adapter.i18n[locale].setup, `${file}: missing i18n.${locale}.setup`)
 
         if (adapter.config?.note) {
           assert.ok(

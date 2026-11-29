@@ -10,6 +10,8 @@ export type FieldType = 'text' | 'secret' | 'select' | 'number' | 'boolean'
 export interface AdapterI18nLocale {
   displayName?: string
   description?: string
+  /** What to do after installing before it works (sign-in, API key, setup command). */
+  setup?: string
   note?: string
   fieldLabels?: Record<string, string>
   fieldDescriptions?: Record<string, string>
@@ -247,6 +249,8 @@ export interface AdapterJson {
   id: string
   displayName?: string
   description?: string
+  /** Shown on install cards: what the user must do before the plugin works. */
+  setup?: string
   match: AdapterMatch
   tier: AdapterTier
   config?: AdapterConfig
@@ -284,6 +288,7 @@ export interface AdapterCatalog {
 export interface ResolvedAdapterText {
   displayName?: string
   description?: string
+  setup?: string
   note?: string
   sections: Array<{ title?: string; fields: ConfigField[] }>
   actions: Array<{ id: string; label?: string }>
@@ -299,6 +304,7 @@ export function resolveAdapterText(a: AdapterJson, language: string): ResolvedAd
   return {
     displayName: exact?.displayName ?? base?.displayName ?? enFallback?.displayName ?? a.displayName,
     description: exact?.description ?? base?.description ?? enFallback?.description ?? a.description,
+    setup: exact?.setup ?? base?.setup ?? enFallback?.setup ?? a.setup,
     note:
       a.config?.i18n?.[language]?.note ??
       a.config?.i18n?.[lang]?.note ??

@@ -1,7 +1,8 @@
 {
   "id": "pi-linear",
   "displayName": "Linear",
-  "description": "Linear 任务管理：60 多个工具，支持多个工作区登录和按工具设置",
+  "description": "Linear 任务管理：60 多个工具，可在多个工作区之间切换",
+  "setup": "需要 Linear 的 API Key：在 Linear 的“设置 → 安全与访问 → 个人 API Key”里创建，然后发送 /linear-auth add 名称，按提示粘贴。",
   "match": {
     "names": [
       "@alasano/pi-linear"
@@ -15,15 +16,18 @@
   "i18n": {
     "zh": {
       "displayName": "Linear",
-      "description": "Linear 任务管理：60 多个工具，支持多个工作区登录和按工具设置"
+      "description": "Linear 任务管理：60 多个工具，可在多个工作区之间切换",
+      "setup": "需要 Linear 的 API Key：在 Linear 的“设置 → 安全与访问 → 个人 API Key”里创建，然后发送 /linear-auth add 名称，按提示粘贴。"
     },
     "en": {
       "displayName": "Linear",
-      "description": "Linear issue tracking: 64+ tools, sign-in to several workspaces, per-tool settings"
+      "description": "Linear issue tracking: 60+ tools, switch between several workspaces",
+      "setup": "Needs a Linear API key: create one under Settings → Security & access → Personal API keys, then send /linear-auth add <name> and paste it when asked."
     },
     "ru": {
       "displayName": "Linear",
-      "description": "Трекер задач Linear: более 64 инструментов, вход в несколько рабочих пространств, настройки по инструментам"
+      "description": "Трекер задач Linear: более 60 инструментов, переключение между рабочими пространствами",
+      "setup": "Нужен API-ключ Linear: создайте его в «Settings → Security & access → Personal API keys», затем отправьте /linear-auth add <имя> и вставьте ключ."
     }
   }
 }
