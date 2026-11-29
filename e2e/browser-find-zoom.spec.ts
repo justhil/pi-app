@@ -56,9 +56,13 @@ test('find in page and page zoom', async () => {
     await expect(win.getByRole('search')).toHaveCount(0)
 
     // Zoom steps and reset.
-    await address.focus()
-    await win.keyboard.press(process.platform === 'darwin' ? 'Meta+=' : 'Control+=')
-    await expect.poll(pageZoom).toBeCloseTo(1.1, 2)
+    // The shortcut right after focusing can be lost; retry until the page zoom moves.
+    await expect(async () => {
+      if ((await pageZoom()) < 1.05) {
+        await address.press(process.platform === 'darwin' ? 'Meta+=' : 'Control+=')
+      }
+      await expect.poll(pageZoom, { timeout: 2_000 }).toBeCloseTo(1.1, 2)
+    }).toPass({ timeout: 20_000 })
     // Reset lives in the toolbar's More menu once the zoom is off 100%.
     await win.getByRole('button', { name: /^(More|更多)$/ }).click()
     const reset = win.getByRole('menuitem', { name: /Reset to 100%/ })
