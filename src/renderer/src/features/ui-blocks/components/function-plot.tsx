@@ -1,4 +1,6 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import i18n from '@renderer/lib/i18n'
 import { Eye, EyeOff, Minus, Plus, RotateCcw, X } from '@renderer/components/icons'
 import { compileExpression, expressionToLatex, type CompiledExpression } from '../engine'
 import { useBlockState } from '../block-state'
@@ -32,14 +34,14 @@ const MAX_SPAN = 1e5
 
 function assertVars(compiled: CompiledExpression, allowed: readonly string[]): void {
   const bad = compiled.variables.find((name) => !allowed.includes(name))
-  if (bad) throw new Error(`未知变量 ${bad}`)
+  if (bad) throw new Error(i18n.t('timeline:uiBlock.plot.unknownVar', { name: bad }))
 }
 
 function parseCurve(text: string): Curve {
   const trimmed = text.trim()
-  if (!trimmed) throw new Error('空表达式')
+  if (!trimmed) throw new Error(i18n.t('timeline:uiBlock.plot.empty'))
   const parts = trimmed.split('=')
-  if (parts.length > 2) throw new Error('仅允许一个等号')
+  if (parts.length > 2) throw new Error(i18n.t('timeline:uiBlock.plot.oneEquals'))
   if (parts.length === 1) {
     const fn = compileExpression(trimmed)
     assertVars(fn, ['x'])
@@ -47,7 +49,7 @@ function parseCurve(text: string): Curve {
   }
   const lhs = parts[0].trim()
   const rhs = parts[1].trim()
-  if (!lhs || !rhs) throw new Error('等式不完整')
+  if (!lhs || !rhs) throw new Error(i18n.t('timeline:uiBlock.plot.incomplete'))
   if (lhs === 'y' || /^[a-zA-Z]\(x\)$/.test(lhs)) {
     const fn = compileExpression(rhs)
     assertVars(fn, ['x'])
@@ -218,6 +220,7 @@ const schema = v.object<FunctionPlotProps>({
 })
 
 function FunctionPlot({ props, blockKey, animate }: UIBlockComponentProps<FunctionPlotProps>) {
+  const { t } = useTranslation()
   const [containerRef, width] = useElementWidth(520)
   const plotW = Math.max(240, width)
   const aspect = plotW / PLOT_HEIGHT
@@ -235,10 +238,10 @@ function FunctionPlot({ props, blockKey, animate }: UIBlockComponentProps<Functi
         try {
           return { ...row, curve: parseCurve(row.expr), error: null as string | null }
         } catch (err) {
-          return { ...row, curve: null, error: err instanceof Error ? err.message : '表达式无效' }
+          return { ...row, curve: null, error: err instanceof Error ? err.message : t('timeline:uiBlock.plot.invalid') }
         }
       }),
-    [rows],
+    [rows, t],
   )
 
   const paths = useMemo(
@@ -290,13 +293,13 @@ function FunctionPlot({ props, blockKey, animate }: UIBlockComponentProps<Functi
       animate={animate}
       actions={
         <div className="uib-fplot-tools">
-          <button type="button" className="uib-icon-btn" onClick={() => zoom(1 / 1.4)} title="放大" aria-label="放大">
+          <button type="button" className="uib-icon-btn" onClick={() => zoom(1 / 1.4)} title={t('timeline:uiBlock.plot.zoomIn')} aria-label={t('timeline:uiBlock.plot.zoomIn')}>
             <Plus className="h-3 w-3" />
           </button>
-          <button type="button" className="uib-icon-btn" onClick={() => zoom(1.4)} title="缩小" aria-label="缩小">
+          <button type="button" className="uib-icon-btn" onClick={() => zoom(1.4)} title={t('timeline:uiBlock.plot.zoomOut')} aria-label={t('timeline:uiBlock.plot.zoomOut')}>
             <Minus className="h-3 w-3" />
           </button>
-          <button type="button" className="uib-icon-btn" onClick={() => setVp(defaultVp)} title="重置视野" aria-label="重置视野">
+          <button type="button" className="uib-icon-btn" onClick={() => setVp(defaultVp)} title={t('timeline:uiBlock.plot.resetView')} aria-label={t('timeline:uiBlock.plot.resetView')}>
             <RotateCcw className="h-3 w-3" />
           </button>
         </div>
@@ -308,7 +311,7 @@ function FunctionPlot({ props, blockKey, animate }: UIBlockComponentProps<Functi
           height={PLOT_HEIGHT}
           className="uib-fplot-svg"
           role="img"
-          aria-label={props.title || '函数图像'}
+          aria-label={props.title || t('timeline:uiBlock.plot.title')}
           onWheel={(e) => {
             if (!e.ctrlKey && !e.metaKey) return
             e.preventDefault()
@@ -428,7 +431,7 @@ function FunctionPlot({ props, blockKey, animate }: UIBlockComponentProps<Functi
               onClick={() =>
                 setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, hidden: !r.hidden } : r)))
               }
-              title={row.hidden ? '显示曲线' : '隐藏曲线'}
+              title={row.hidden ? t('timeline:uiBlock.plot.showCurve') : t('timeline:uiBlock.plot.hideCurve')}
               className="uib-fplot-eye"
               style={{ color: row.hidden ? 'var(--uib-faint)' : seriesColor(idx) }}
             >
@@ -437,7 +440,7 @@ function FunctionPlot({ props, blockKey, animate }: UIBlockComponentProps<Functi
             <input
               type="text"
               value={row.expr}
-              aria-label={`函数 ${idx + 1}`}
+              aria-label={t('timeline:uiBlock.plot.nth', { n: idx + 1 })}
               onChange={(e) => {
                 const next = e.target.value
                 setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, expr: next } : r)))
@@ -453,8 +456,8 @@ function FunctionPlot({ props, blockKey, animate }: UIBlockComponentProps<Functi
               <button
                 type="button"
                 onClick={() => setRows((prev) => prev.filter((r) => r.id !== row.id))}
-                title="移除函数"
-                aria-label="移除函数"
+                title={t('timeline:uiBlock.plot.remove')}
+                aria-label={t('timeline:uiBlock.plot.remove')}
                 className="uib-icon-btn"
               >
                 <X className="h-3 w-3" />
@@ -465,7 +468,7 @@ function FunctionPlot({ props, blockKey, animate }: UIBlockComponentProps<Functi
         {rows.length < MAX_FUNCTIONS ? (
           <button type="button" onClick={addCurve} className="uib-btn uib-btn-quiet uib-fplot-add">
             <Plus className="h-3 w-3" />
-            <span>添加函数</span>
+            <span>{t('timeline:uiBlock.plot.add')}</span>
           </button>
         ) : null}
       </div>

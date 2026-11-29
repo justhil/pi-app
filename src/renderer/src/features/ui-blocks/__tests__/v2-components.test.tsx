@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import i18n from '@renderer/lib/i18n'
 import { useCanvasStore } from '@renderer/features/canvas/canvas-store'
 import { clearBlockStateForTests } from '../block-state'
 import UIBlockRuntime from '../runtime'
@@ -12,6 +13,11 @@ vi.mock('@renderer/lib/send-composer-prompt', () => ({
 }))
 
 describe('pi-ui V2 Live Panel, new components & enhanced charts', () => {
+  // The assertions use the Chinese copy; pin the UI language so the test does not depend on the host locale.
+  beforeAll(async () => {
+    await i18n.changeLanguage('zh')
+  })
+
   beforeEach(() => {
     clearBlockStateForTests()
     sendPromptMock.mockReset()

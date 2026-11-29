@@ -12,6 +12,10 @@
   "mermaidShowDiagram": "View diagram",
   "mermaidRendering": "Rendering diagram…",
   "mermaidError": "Couldn't render this diagram: {{error}}",
+  "mermaidExportPng": "Export high-res PNG",
+  "mermaidExportPngTitle": "Export high-res PNG (2x)",
+  "mermaidExported": "Exported a high-res PNG (2x)",
+  "mermaidExportFailed": "PNG export failed",
   "copy": "Copy",
   "link": {
     "menu": "Link actions",
@@ -190,7 +194,63 @@
     "days": "{{count}}d",
     "milestone": "Milestone",
     "progress": "Progress",
-    "dependsOn": "Depends on"
+    "dependsOn": "Depends on",
+    "openInCanvas": "Open in canvas",
+    "plot": {
+      "title": "Function plot",
+      "unknownVar": "Unknown variable {{name}}",
+      "empty": "Empty expression",
+      "oneEquals": "Only one equals sign is allowed",
+      "incomplete": "Incomplete equation",
+      "invalid": "Invalid expression",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "resetView": "Reset view",
+      "showCurve": "Show curve",
+      "hideCurve": "Hide curve",
+      "nth": "Function {{n}}",
+      "remove": "Remove function",
+      "add": "Add function"
+    },
+    "chart": {
+      "radar": "Radar chart",
+      "funnel": "Funnel chart",
+      "radial": "Radial progress chart",
+      "stage": "Stage {{n}}"
+    },
+    "table": {
+      "zoomImage": "Enlarge image"
+    },
+    "gallery": {
+      "preview": "Image preview",
+      "openSource": "Open source page",
+      "download": "Download image",
+      "close": "Close preview",
+      "prev": "Previous image",
+      "next": "Next image",
+      "count_one": "{{count}} image",
+      "count_other": "{{count}} images",
+      "empty": "No images available"
+    },
+    "live": {
+      "unknownComponent": "Unknown component: {{name}}",
+      "invalidProps": "Component {{name}} has invalid props",
+      "noMatch": "No matching data",
+      "copy": "Copy",
+      "apply": "Apply",
+      "copied": "Copied",
+      "reset": "Reset",
+      "details": "Details",
+      "diagram": "Diagram"
+    },
+    "ask": {
+      "inserted": "Added to the message box; pick a session and send it",
+      "edit": "Edit and send the follow-up",
+      "placeholder": "Type or edit the follow-up, Enter to send…",
+      "restore": "Restore the suggested follow-up",
+      "send": "Send follow-up",
+      "sendTitle": "Send follow-up (Enter)"
+    }
   },
   "treeFilterDefault": "Chat",
   "treeFilterUser": "User only",

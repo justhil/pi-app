@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { useTranslation } from 'react-i18next'
 import type { CanvasDevicePayload, CanvasSurface } from '@shared/canvas-types'
 import {
   AlertCircle,
@@ -43,6 +44,7 @@ function isLiveAdbMode(mode: CanvasDevicePayload['streamMode']): boolean {
 }
 
 export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
+  const { t } = useTranslation()
   const payload = surface.payload as CanvasDevicePayload
   const recordInteraction = useCanvasStore((s) => s.recordInteraction)
 
@@ -131,10 +133,10 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
         }
       }
       ws.onerror = () => {
-        if (!closed) setWsError(`WebSocket 流连接失败: ${payload.streamUrl}`)
+        if (!closed) setWsError(t('canvas:device.wsFailed', { url: payload.streamUrl }))
       }
       ws.onclose = () => {
-        if (!closed) setWsError((prev) => prev ?? 'WebSocket 帧流已断开')
+        if (!closed) setWsError((prev) => prev ?? t('canvas:device.wsClosed'))
       }
     } catch (error) {
       setWsError(error instanceof Error ? error.message : String(error))
@@ -209,7 +211,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
       const cmd = `adb -s ${payload.serial} shell input tap ${endPt.px} ${endPt.py}`
       const id = Date.now()
       setRipples((prev) => [...prev.slice(-3), { id, rx: endPt.rx, ry: endPt.ry, px: endPt.px, py: endPt.py }])
-      setLastCmd(liveControl ? cmd : `[仅标注] ${cmd}`)
+      setLastCmd(liveControl ? cmd : `[${t('canvas:device.annotateOnly')}] ${cmd}`)
       recordInteraction(surface.id, {
         lastTap: {
           x: endPt.px,
@@ -227,14 +229,14 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
         const res = await ipcClient
           .invoke('canvas.adb.input', { serial: payload.serial, action: 'tap', x: endPt.px, y: endPt.py })
           .catch((err) => ({ ok: false, error: String(err) }))
-        if (!res?.ok) toast.error(`点击失败：${res?.error || 'unknown'}`)
+        if (!res?.ok) toast.error(t('canvas:device.tapFailed', { error: res?.error || 'unknown' }))
       }
       return
     }
 
     const durationMs = Math.min(1200, Math.max(120, Date.now() - trace.startedAt))
     const cmd = `adb -s ${payload.serial} shell input swipe ${trace.startPx} ${trace.startPy} ${endPt.px} ${endPt.py} ${durationMs}`
-    setLastCmd(liveControl ? cmd : `[仅标注] ${cmd}`)
+    setLastCmd(liveControl ? cmd : `[${t('canvas:device.annotateOnly')}] ${cmd}`)
     recordInteraction(surface.id, {
       lastSwipe: {
         x1: trace.startPx,
@@ -258,20 +260,20 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
           durationMs,
         })
         .catch((err) => ({ ok: false, error: String(err) }))
-      if (!res?.ok) toast.error(`滑动失败：${res?.error || 'unknown'}`)
+      if (!res?.ok) toast.error(t('canvas:device.swipeFailed', { error: res?.error || 'unknown' }))
     }
   }
 
   const sendKey = async (keyName: string, keyCode: string) => {
     const liveControl = controlMode === 'control' && adbCapable
     const cmd = `adb -s ${payload.serial} shell input keyevent ${keyCode}`
-    setLastCmd(liveControl ? cmd : `[仅标注] ${cmd}`)
+    setLastCmd(liveControl ? cmd : `[${t('canvas:device.annotateOnly')}] ${cmd}`)
     recordInteraction(surface.id, { lastKey: { keyName, keyCode, executed: liveControl, cmd } })
     if (liveControl) {
       const res = await ipcClient
         .invoke('canvas.adb.input', { serial: payload.serial, action: 'keyevent', keyCode })
         .catch((err) => ({ ok: false, error: String(err) }))
-      if (!res?.ok) toast.error(`按键 ${keyName} 失败：${res?.error || 'unknown'}`)
+      if (!res?.ok) toast.error(t('canvas:device.keyFailed', { key: keyName, error: res?.error || 'unknown' }))
     }
   }
 
@@ -286,14 +288,14 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
       if (!res?.ok) {
         toast.error(
           res?.error === 'adb_text_ascii_only'
-            ? 'ADB 原生 input text 仅支持 ASCII 字符'
-            : `输入失败：${res?.error || 'unknown'}`,
+            ? t('canvas:device.asciiOnly')
+            : t('canvas:device.inputFailed', { error: res?.error || 'unknown' }),
         )
         return
       }
       setLastCmd(res.cmd || `adb -s ${payload.serial} shell input text ...`)
     } else {
-      setLastCmd(`[仅标注] input text: ${text}`)
+      setLastCmd(`[${t('canvas:device.annotateOnly')}] input text: ${text}`)
     }
     recordInteraction(surface.id, { lastText: { text, executed: liveControl } })
     setInputDraft('')
@@ -305,9 +307,9 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
     setCapturingOnce(true)
     try {
       const res = await ipcClient.invoke('canvas.adb.input', { serial: payload.serial, action: 'capture' })
-      if (!res?.ok) toast.error(`抓帧失败：${res?.error || 'unknown'}`)
+      if (!res?.ok) toast.error(t('canvas:device.captureFailed', { error: res?.error || 'unknown' }))
     } catch (err) {
-      toast.error(`抓帧失败：${err instanceof Error ? err.message : String(err)}`)
+      toast.error(t('canvas:device.captureFailed', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
       setCapturingOnce(false)
     }
@@ -334,7 +336,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
       }
     }
     quoteCanvasToComposer(summary, files)
-    toast.success(files.length > 0 ? '已将设备截图与上下文插入输入框' : '已将设备上下文插入输入框')
+    toast.success(files.length > 0 ? t('canvas:device.quotedWithShot') : t('canvas:device.quoted'))
   }
 
   const statusColor =
@@ -372,7 +374,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
             <button
               type="button"
               onClick={() => setStreamingActive((v) => !v)}
-              title={streamingActive ? '暂停实时帧流' : '开启实时帧流'}
+              title={streamingActive ? t('canvas:device.pauseStream') : t('canvas:device.startStream')}
               aria-pressed={streamingActive}
               className={cn(
                 'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
@@ -390,7 +392,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
               type="button"
               onClick={() => void captureSingleFrame()}
               disabled={capturingOnce}
-              title="立即抓取一帧"
+              title={t('canvas:device.captureNow')}
               className="flex h-6 w-6 items-center justify-center rounded-md text-foreground-secondary/75 transition-colors hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-45"
             >
               <RefreshCw className={cn('h-3 w-3', capturingOnce && 'animate-spin')} />
@@ -402,8 +404,8 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
             onClick={() => setControlMode((m) => (m === 'control' ? 'annotate' : 'control'))}
             title={
               controlMode === 'control'
-                ? '当前：真控机模式（点击/滑动会通过 ADB 直接操控设备），点击切为仅标注'
-                : '当前：仅标注模式（只记录坐标供 AI 读取，防误触），点击切为真控机'
+                ? t('canvas:device.controlModeHint')
+                : t('canvas:device.annotateModeHint')
             }
             aria-pressed={controlMode === 'control'}
             className={cn(
@@ -414,14 +416,14 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
             )}
           >
             <Target className="h-3 w-3" />
-            <span>{controlMode === 'control' && adbCapable ? '操控' : '标注'}</span>
+            <span>{controlMode === 'control' && adbCapable ? t('canvas:device.control') : t('canvas:device.annotate')}</span>
           </button>
 
           {adbCapable ? (
             <button
               type="button"
               onClick={() => setInputOpen((v) => !v)}
-              title="向设备输入文本 (ASCII)"
+              title={t('canvas:device.typeText')}
               aria-pressed={inputOpen}
               className={cn(
                 'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
@@ -437,7 +439,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={() => setShowMarkers((v) => !v)}
-            title={showMarkers ? '隐藏视觉标注' : '显示视觉标注'}
+            title={showMarkers ? t('canvas:device.hideMarkers') : t('canvas:device.showMarkers')}
             className={cn(
               'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
               showMarkers
@@ -451,7 +453,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={() => setLandscape((v) => !v)}
-            title="旋转显示方向"
+            title={t('canvas:device.rotate')}
             className="flex h-6 w-6 items-center justify-center rounded-md text-foreground-secondary/75 transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
           >
             <Smartphone className={cn('h-3.5 w-3.5 transition-transform', landscape && 'rotate-90')} />
@@ -460,11 +462,11 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={() => void attachContextToComposer()}
-            title="将设备截图与上下文发送到对话"
+            title={t('canvas:device.quoteTitle')}
             className="ml-0.5 inline-flex h-6 items-center gap-1 rounded-md border border-border/50 bg-background px-2 text-[11px] font-medium text-foreground-secondary transition-colors hover:border-border hover:text-foreground"
           >
             <MessageSquarePlus className="h-3 w-3" />
-            <span>引用</span>
+            <span>{t('canvas:quote')}</span>
           </button>
         </div>
       </div>
@@ -474,7 +476,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate">
             {errorText === 'adb_not_found'
-              ? '未找到本机 adb 命令，请安装 Android Platform-Tools 并加入 PATH。'
+              ? t('canvas:adb.notFound')
               : errorText}
           </span>
         </div>
@@ -490,7 +492,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
               if (e.key === 'Enter') void submitText()
               if (e.key === 'Escape') setInputOpen(false)
             }}
-            placeholder="输入要发送到手机的 ASCII 文本，回车发送…"
+            placeholder={t('canvas:device.textPlaceholder')}
             className="h-6 min-w-0 flex-1 rounded-md border border-border/55 bg-background px-2 text-[11.5px] text-foreground outline-none focus:border-ring"
           />
           <button
@@ -499,7 +501,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
             className="inline-flex h-6 items-center gap-1 rounded-md bg-foreground px-2 text-[11px] font-medium text-background hover:opacity-90"
           >
             <Send className="h-2.5 w-2.5" />
-            <span>发送</span>
+            <span>{t('canvas:device.send')}</span>
           </button>
         </div>
       ) : null}
@@ -537,7 +539,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
                 <Smartphone className="h-6 w-6 opacity-50" />
                 <div className="text-[12px] font-medium text-slate-200">{payload.deviceName || payload.serial}</div>
                 <div className="text-[11px] leading-relaxed text-slate-400">
-                  {payload.status === 'connecting' ? '正在拉取设备实时画面…' : '等待实时画面帧…'}
+                  {payload.status === 'connecting' ? t('canvas:device.connecting') : t('canvas:device.waitingFrame')}
                 </div>
               </div>
             )}
@@ -623,7 +625,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
               <button
                 type="button"
                 onClick={() => void sendKey('BACK', '4')}
-                title="返回 (KEYCODE_BACK)"
+                title={t('canvas:device.keyBack')}
                 className="flex h-7 w-9 items-center justify-center rounded-md hover:bg-white/10"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
@@ -631,7 +633,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
               <button
                 type="button"
                 onClick={() => void sendKey('HOME', '3')}
-                title="主页 (KEYCODE_HOME)"
+                title={t('canvas:device.keyHome')}
                 className="flex h-7 w-9 items-center justify-center rounded-md hover:bg-white/10"
               >
                 <Circle className="h-3.5 w-3.5" />
@@ -639,7 +641,7 @@ export function DeviceStreamSurface({ surface }: { surface: CanvasSurface }) {
               <button
                 type="button"
                 onClick={() => void sendKey('APP_SWITCH', '187')}
-                title="最近任务 (KEYCODE_APP_SWITCH)"
+                title={t('canvas:device.keyRecents')}
                 className="flex h-7 w-9 items-center justify-center rounded-md hover:bg-white/10"
               >
                 <Square className="h-3 w-3" />

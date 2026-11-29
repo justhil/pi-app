@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
   useAnchoredMenuPosition,
@@ -80,6 +81,7 @@ function SurfaceBody({ surface }: { surface: CanvasSurface }) {
 }
 
 export function CanvasPanel() {
+  const { t } = useTranslation()
   const allSurfaces = useCanvasStore((s) => s.surfaces)
   const activeSurfaceId = useCanvasStore((s) => s.activeSurfaceId)
   const layoutMode = useCanvasStore((s) => s.layoutMode)
@@ -126,9 +128,9 @@ export function CanvasPanel() {
   const mountLiveDelegationTree = () => {
     presentSurface({
       id: 'live-delegation-tree',
-      title: '实时委派树',
+      title: t('canvas:liveDelegationTree'),
       kind: 'delegation-tree',
-      payload: { source: 'live', title: '实时委派树' },
+      payload: { source: 'live', title: t('canvas:liveDelegationTree') },
       source: 'user',
       sessionFile: historySessionFile ?? null,
       focus: true,
@@ -172,15 +174,15 @@ export function CanvasPanel() {
       if (!res?.ok) {
         const msg =
           res?.error === 'adb_not_found'
-            ? '未检测到本机 adb 命令，请先安装 Android Platform-Tools 并加入 PATH。'
-            : String(res?.error || 'ADB 设备扫描失败')
+            ? t('canvas:adb.notFound')
+            : String(res?.error || t('canvas:adb.scanFailed'))
         setAdbScanError(msg)
         toast.error(msg)
         return
       }
       const online = ((res.devices ?? []) as AdbDeviceInfo[]).filter((d) => d.state === 'device')
       if (online.length === 0) {
-        const msg = '未发现在线 ADB 设备，请检查 USB 调试授权或无线调试连接。'
+        const msg = t('canvas:adb.noDevices')
         setAdbScanError(msg)
         toast.message(msg)
         return
@@ -206,8 +208,8 @@ export function CanvasPanel() {
         type="button"
         onClick={() => setMoreMenuOpen((v) => !v)}
         aria-expanded={moreMenuOpen}
-        title="画布选项"
-        aria-label="画布选项"
+        title={t('canvas:panel.options')}
+        aria-label={t('canvas:panel.options')}
         className={cn(
           'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
           moreMenuOpen
@@ -234,7 +236,7 @@ export function CanvasPanel() {
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
               >
                 <GitFork className="h-3.5 w-3.5 text-foreground-secondary" />
-                <span>挂载实时委派树</span>
+                <span>{t('canvas:panel.mountDelegationTree')}</span>
               </button>
               <button
                 type="button"
@@ -243,7 +245,7 @@ export function CanvasPanel() {
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
               >
                 <Smartphone className="h-3.5 w-3.5 text-foreground-secondary" />
-                <span>连接本地 ADB 设备</span>
+                <span>{t('canvas:panel.connectAdb')}</span>
               </button>
               <div className="my-1 h-px bg-border/45" />
               {surfaces.length > 0 ? (
@@ -257,7 +259,7 @@ export function CanvasPanel() {
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                 >
                   <Columns2 className="h-3.5 w-3.5 text-foreground-secondary" />
-                  <span>{layoutMode === 'grid' ? '切回单视图' : '网格总览'}</span>
+                  <span>{layoutMode === 'grid' ? t('canvas:panel.singleView') : t('canvas:panel.gridView')}</span>
                 </button>
               ) : null}
               {hiddenOtherSessionCount > 0 || showAllSessions ? (
@@ -273,8 +275,8 @@ export function CanvasPanel() {
                   <Layers className="h-3.5 w-3.5 text-foreground-secondary" />
                   <span>
                     {showAllSessions
-                      ? '仅看当前会话画布'
-                      : `显示全部会话 (+${hiddenOtherSessionCount})`}
+                      ? t('canvas:panel.onlyCurrentSessionCanvases')
+                      : t('canvas:panel.showAllSessions', { count: hiddenOtherSessionCount })}
                   </span>
                 </button>
               ) : null}
@@ -288,7 +290,7 @@ export function CanvasPanel() {
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-foreground-secondary hover:bg-[var(--bg-hover)] hover:text-foreground"
               >
                 <Wrench className="h-3.5 w-3.5" />
-                <span>{protocolDrawerOpen ? '隐藏工具协议' : '工具协议说明'}</span>
+                <span>{protocolDrawerOpen ? t('canvas:panel.hideProtocol') : t('canvas:panel.showProtocol')}</span>
               </button>
               {surfaces.length > 0 ? (
                 <button
@@ -301,7 +303,7 @@ export function CanvasPanel() {
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-foreground-secondary hover:bg-[var(--bg-hover)] hover:text-foreground"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>清空临时视图</span>
+                  <span>{t('canvas:panel.clearTemporary')}</span>
                 </button>
               ) : null}
             </div>,
@@ -322,7 +324,7 @@ export function CanvasPanel() {
           <div
             className="right-panel-tabs-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
             role="tablist"
-            aria-label="画布视图"
+            aria-label={t('canvas:panel.views')}
           >
             {surfaces.map((item) => {
               const active = layoutMode === 'single' && activeSurface?.id === item.id
@@ -363,9 +365,9 @@ export function CanvasPanel() {
                   ) : null}
                   <button
                     type="button"
-                    aria-label={item.pinned ? `取消置顶 ${item.title}` : `置顶 ${item.title}`}
+                    aria-label={item.pinned ? t('canvas:panel.unpinNamed', { title: item.title }) : t('canvas:panel.pinNamed', { title: item.title })}
                     aria-pressed={Boolean(item.pinned)}
-                    title={item.pinned ? '已置顶（跨会话保留）' : '置顶（跨会话保留）'}
+                    title={item.pinned ? t('canvas:panel.pinnedHint') : t('canvas:panel.pinHint')}
                     onClick={() => togglePinSurface(item.id)}
                     className={cn(
                       'flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity hover:bg-foreground/[0.08]',
@@ -378,7 +380,7 @@ export function CanvasPanel() {
                   </button>
                   <button
                     type="button"
-                    aria-label={`关闭 ${item.title}`}
+                    aria-label={t('canvas:panel.closeNamed', { title: item.title })}
                     onClick={() => removeSurface(item.id)}
                     className={cn(
                       'flex h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-foreground/[0.08]',
@@ -398,7 +400,7 @@ export function CanvasPanel() {
               <button
                 type="button"
                 onClick={() => setShowAllSessions(!showAllSessions)}
-                title={showAllSessions ? '仅看当前会话' : `显示其他会话的 ${hiddenOtherSessionCount} 个画布`}
+                title={showAllSessions ? t('canvas:panel.onlyCurrentSession') : t('canvas:panel.showOtherSessions', { count: hiddenOtherSessionCount })}
                 className={cn(
                   'h-6 rounded-md px-1.5 text-[10.5px] tabular-nums transition-colors',
                   showAllSessions
@@ -406,7 +408,7 @@ export function CanvasPanel() {
                     : 'text-foreground-secondary/75 hover:bg-foreground/[0.05] hover:text-foreground',
                 )}
               >
-                {showAllSessions ? '全部' : `+${hiddenOtherSessionCount}`}
+                {showAllSessions ? t('canvas:panel.all') : `+${hiddenOtherSessionCount}`}
               </button>
             ) : null}
             <button
@@ -419,7 +421,7 @@ export function CanvasPanel() {
                 }))
               }
               aria-pressed={stageExpand}
-              title={stageExpand ? '退出全宽' : '全宽查看'}
+              title={stageExpand ? t('canvas:panel.exitFullWidth') : t('canvas:panel.fullWidth')}
               className={cn(
                 'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
                 stageExpand
@@ -447,13 +449,13 @@ export function CanvasPanel() {
       {protocolDrawerOpen ? (
         <div className="shrink-0 border-b border-border/35 bg-[var(--bg-1)]/65 px-3.5 py-2.5 text-[11.5px]">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-foreground">AI 画布工具接口</span>
+            <span className="font-medium text-foreground">{t('canvas:panel.protocolTitle')}</span>
             <button
               type="button"
               onClick={() => setProtocolDrawerOpen(false)}
               className="text-[11px] text-foreground-secondary hover:text-foreground"
             >
-              收起
+              {t('canvas:panel.collapse')}
             </button>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-1.5">
@@ -476,13 +478,13 @@ export function CanvasPanel() {
       {adbPickerDevices && adbPickerDevices.length > 0 ? (
         <div className="shrink-0 border-b border-border/35 bg-[var(--bg-1)]/70 px-3.5 py-2.5 text-[11.5px]">
           <div className="flex items-center justify-between">
-            <span className="font-medium text-foreground">选择要投屏的 ADB 设备</span>
+            <span className="font-medium text-foreground">{t('canvas:adb.pickDevice')}</span>
             <button
               type="button"
               onClick={() => setAdbPickerDevices(null)}
               className="text-[11px] text-foreground-secondary hover:text-foreground"
             >
-              取消
+              {t('canvas:cancel')}
             </button>
           </div>
           <div className="mt-1.5 flex flex-col gap-1">
@@ -515,9 +517,9 @@ export function CanvasPanel() {
               <Layers className="h-4.5 w-4.5" />
             </div>
             <div>
-              <div className="text-[13px] font-medium text-foreground">画布为空</div>
+              <div className="text-[13px] font-medium text-foreground">{t('canvas:panel.emptyTitle')}</div>
               <p className="mt-1 max-w-[280px] text-[12px] leading-relaxed text-foreground-secondary">
-                对话中 Agent 投射的设备画面、任务拓扑、图表、图片和原型会按会话呈现在这里，也可直接零 Token 手动挂载。
+                {t('canvas:panel.emptyHint')}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -527,7 +529,7 @@ export function CanvasPanel() {
                 className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/55 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <GitFork className="h-3.5 w-3.5 text-foreground-secondary" />
-                <span>实时委派树</span>
+                <span>{t('canvas:liveDelegationTree')}</span>
               </button>
               <button
                 type="button"
@@ -540,7 +542,7 @@ export function CanvasPanel() {
                 ) : (
                   <Smartphone className="h-3.5 w-3.5 text-foreground-secondary" />
                 )}
-                <span>连接 ADB 手机</span>
+                <span>{t('canvas:panel.connectAdbPhone')}</span>
               </button>
               <button
                 type="button"
@@ -548,7 +550,7 @@ export function CanvasPanel() {
                 className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/45 bg-transparent px-2.5 text-[12px] text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground"
               >
                 <Wrench className="h-3 w-3" />
-                <span>工具协议</span>
+                <span>{t('canvas:panel.protocol')}</span>
               </button>
             </div>
             {hiddenOtherSessionCount > 0 ? (
@@ -557,7 +559,7 @@ export function CanvasPanel() {
                 onClick={() => setShowAllSessions(true)}
                 className="text-[11.5px] text-foreground-secondary underline-offset-2 hover:text-foreground hover:underline"
               >
-                查看其他会话中的 {hiddenOtherSessionCount} 个画布
+                {t('canvas:panel.viewOtherSessions', { count: hiddenOtherSessionCount })}
               </button>
             ) : null}
             {adbScanError ? (
@@ -596,7 +598,7 @@ export function CanvasPanel() {
                     }}
                     className="text-[10.5px] text-foreground-secondary hover:text-foreground"
                   >
-                    展开
+                    {t('canvas:panel.expand')}
                   </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-hidden">

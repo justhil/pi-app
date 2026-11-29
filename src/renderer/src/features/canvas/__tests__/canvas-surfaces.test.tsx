@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import i18n from '@renderer/lib/i18n'
 import type { CanvasSurface } from '@shared/canvas-types'
 import { useUIStore } from '@renderer/stores/ui-store'
 import type { SessionItem, TimelineItem } from '@renderer/stores/ui-store-types'
@@ -19,6 +20,11 @@ vi.mock('@renderer/lib/ipc-client', () => ({
 }))
 
 describe('Canvas enhanced surfaces & panel behavior', () => {
+  // The assertions use the Chinese copy; pin the UI language so the test does not depend on the host locale.
+  beforeAll(async () => {
+    await i18n.changeLanguage('zh')
+  })
+
   beforeEach(() => {
     invokeMock.mockReset()
     invokeMock.mockResolvedValue({ ok: true })

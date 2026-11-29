@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
+import { useTranslation } from 'react-i18next'
+import i18n from '@renderer/lib/i18n'
 import type { CanvasSurface } from '@shared/canvas-types'
 import { MessageSquarePlus, Send, Sparkles, X } from '@renderer/components/icons'
 import { sendComposerPrompt } from '@renderer/lib/send-composer-prompt'
@@ -88,7 +90,7 @@ function findNearestHeading(node: Node | null, boundary: HTMLElement): string | 
     while (prev) {
       if (/^H[1-6]$/.test(prev.tagName)) {
         const text = prev.textContent?.trim()
-        if (text) return `章节「${text.slice(0, 48)}」`
+        if (text) return i18n.t('canvas:selection.section', { title: text.slice(0, 48) })
       }
       prev = prev.previousElementSibling
     }
@@ -151,13 +153,13 @@ export function useTextSelectionAnchor(opts: {
         if (rangeInfo) {
           locationLabel =
             rangeInfo.startLine === rangeInfo.endLine
-              ? `源码第 L${rangeInfo.startLine} 行`
-              : `源码 L${rangeInfo.startLine}-L${rangeInfo.endLine}`
+              ? i18n.t('canvas:selection.sourceLine', { line: rangeInfo.startLine })
+              : i18n.t('canvas:selection.sourceLines', { start: rangeInfo.startLine, end: rangeInfo.endLine })
         } else {
-          locationLabel = '源码片段'
+          locationLabel = i18n.t('canvas:selection.sourceSnippet')
         }
       } else {
-        locationLabel = findNearestHeading(range.startContainer, container) ?? '正文选区'
+        locationLabel = findNearestHeading(range.startContainer, container) ?? i18n.t('canvas:selection.bodySelection')
       }
 
       setAnchor({
@@ -186,11 +188,7 @@ export function useTextSelectionAnchor(opts: {
   return { anchor, clearAnchor }
 }
 
-const QUICK_PRESETS = [
-  { label: '精简', instruction: '精简这一段表达，保留核心信息并去掉冗余。' },
-  { label: '细化', instruction: '补充这一段的细节与边界说明，使其更完整具体。' },
-  { label: '修正', instruction: '检查并修正这一段中的问题、排版或逻辑瑕疵。' },
-] as const
+const QUICK_PRESETS = ['condense', 'detail', 'fix'] as const
 
 export function CanvasSelectionPopover({
   anchor,
@@ -199,6 +197,7 @@ export function CanvasSelectionPopover({
   anchor: CanvasSelectionAnchor | null
   onClose: () => void
 }) {
+  const { t } = useTranslation()
   const popoverRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const [instruction, setInstruction] = useState('')
@@ -258,13 +257,13 @@ export function CanvasSelectionPopover({
       const prompt = formatCanvasPartialEditPrompt(anchor, req)
       const ok = await sendComposerPrompt(prompt)
       if (ok) {
-        toast.success('已发送局部修改指令')
+        toast.success(t('canvas:selection.sent'))
         window.getSelection()?.removeAllRanges()
         onClose()
       } else {
         // Fallback into Composer input so the user never loses their prompt when no session is bound yet.
         quoteCanvasToComposer(prompt)
-        toast.message('已填入输入框，可选择会话后发送')
+        toast.message(t('canvas:selection.insertedPickSession'))
         onClose()
       }
     } finally {
@@ -273,9 +272,9 @@ export function CanvasSelectionPopover({
   }
 
   const insertIntoComposer = () => {
-    const prompt = formatCanvasPartialEditPrompt(anchor, instruction.trim() || '请按以下要求修改这一局部：')
+    const prompt = formatCanvasPartialEditPrompt(anchor, instruction.trim() || t('canvas:selection.defaultInstruction'))
     quoteCanvasToComposer(prompt)
-    toast.success('已将局部选区填入输入框')
+    toast.success(t('canvas:selection.inserted'))
     window.getSelection()?.removeAllRanges()
     onClose()
   }
@@ -284,7 +283,7 @@ export function CanvasSelectionPopover({
     <div
       ref={popoverRef}
       role="dialog"
-      aria-label="局部评论与改写"
+      aria-label={t('canvas:selection.dialog')}
       data-canvas-selection-popover=""
       data-browser-overlay=""
       style={posStyle}
@@ -295,16 +294,16 @@ export function CanvasSelectionPopover({
         <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-foreground-secondary">
           <Sparkles className="h-3 w-3 shrink-0 text-[var(--brand)]" />
           <span className="truncate font-medium text-foreground">
-            {anchor.locationLabel || (anchor.anchorType === 'element' ? '已选元素' : '已选片段')}
+            {anchor.locationLabel || (anchor.anchorType === 'element' ? t('canvas:selection.selectedElement') : t('canvas:selection.selectedSnippet'))}
           </span>
           <span className="shrink-0 font-mono text-[10px] opacity-65">
-            {anchor.excerpt.length > 0 ? `${anchor.excerpt.length}字` : 'DOM'}
+            {anchor.excerpt.length > 0 ? t('canvas:selection.chars', { count: anchor.excerpt.length }) : 'DOM'}
           </span>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="关闭局部改写"
+          aria-label={t('canvas:selection.close')}
           className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-foreground-secondary hover:bg-[var(--bg-hover)] hover:text-foreground"
         >
           <X className="h-3 w-3" />
@@ -315,23 +314,23 @@ export function CanvasSelectionPopover({
       <div className="mt-1.5 flex items-center gap-1">
         {QUICK_PRESETS.map((preset) => (
           <button
-            key={preset.label}
+            key={preset}
             type="button"
             disabled={sending}
-            onClick={() => void sendDirect(preset.instruction)}
+            onClick={() => void sendDirect(t(`canvas:selection.presets.${preset}.instruction`))}
             className="h-6 rounded-md border border-border/55 bg-background px-2 text-[11px] text-foreground-secondary transition-colors hover:border-border hover:bg-[var(--bg-hover)] hover:text-foreground disabled:opacity-50"
           >
-            {preset.label}
+            {t(`canvas:selection.presets.${preset}.label`)}
           </button>
         ))}
         <button
           type="button"
           onClick={insertIntoComposer}
-          title="将局部锚点放入对话输入框继续编辑"
+          title={t('canvas:selection.insertTitle')}
           className="ml-auto inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground"
         >
           <MessageSquarePlus className="h-3 w-3" />
-          <span>填入输入框</span>
+          <span>{t('canvas:selection.insert')}</span>
         </button>
       </div>
 
@@ -351,15 +350,15 @@ export function CanvasSelectionPopover({
               insertIntoComposer()
             }
           }}
-          placeholder="输入对这一局部的修改指令，回车直发…"
+          placeholder={t('canvas:selection.placeholder')}
           className="h-7 min-w-0 flex-1 rounded-lg border border-border/60 bg-background px-2 text-[11.5px] text-foreground outline-none focus:border-ring"
         />
         <button
           type="button"
           disabled={sending || !instruction.trim()}
           onClick={() => void sendDirect()}
-          aria-label="发送局部修改指令"
-          title="直接发送给当前会话 (Enter)"
+          aria-label={t('canvas:selection.send')}
+          title={t('canvas:selection.sendTitle')}
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-foreground text-background transition-opacity hover:opacity-90 disabled:opacity-35"
         >
           <Send className="h-3.5 w-3.5" />

@@ -629,6 +629,7 @@ const RadarChart = memo(function RadarChart({
   width: number
   visible: IndexedSeries[]
 }) {
+  const { t } = useTranslation()
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
   const count = Math.max(3, props.x?.length ?? 0, ...visible.map((s) => s.data.length))
   const labels = useMemo(
@@ -658,7 +659,7 @@ const RadarChart = memo(function RadarChart({
 
   return (
     <div className="uib-radar">
-      <svg width={size} height={size} className="uib-chart-svg" role="img" aria-label={props.title || '雷达图'}>
+      <svg width={size} height={size} className="uib-chart-svg" role="img" aria-label={props.title || t('timeline:uiBlock.chart.radar')}>
         {levels.map((lv) => {
           const pts = Array.from({ length: count }, (_, i) => pointAt(i, lv).map((n) => n.toFixed(1)).join(',')).join(' ')
           return <polygon key={lv} points={pts} fill="none" className="uib-grid" />
@@ -727,17 +728,18 @@ const RadarChart = memo(function RadarChart({
 /* ─────────────── Funnel (conversion stages) ─────────────── */
 
 const FunnelChart = memo(function FunnelChart({ props, width }: { props: ChartProps; width: number }) {
+  const { t } = useTranslation()
   const [hover, setHover] = useState<number | null>(null)
   const items = useMemo(() => {
     const perSeries = props.series.length > 1 && props.series.every((s) => s.data.length <= 1)
     const raw = perSeries
       ? props.series.map((s) => ({ label: s.name, value: Math.max(0, s.data[0] ?? 0) }))
       : (props.series[0]?.data ?? []).map((val, i) => ({
-          label: props.x?.[i] ?? `阶段 ${i + 1}`,
+          label: props.x?.[i] ?? t('timeline:uiBlock.chart.stage', { n: i + 1 }),
           value: Math.max(0, val ?? 0),
         }))
     return raw.map((item, i) => ({ ...item, color: seriesColor(i) }))
-  }, [props.series, props.x])
+  }, [props.series, props.x, t])
 
   const max = Math.max(...items.map((i) => i.value), 1)
   const first = items[0]?.value || 1
@@ -750,7 +752,7 @@ const FunnelChart = memo(function FunnelChart({ props, width }: { props: ChartPr
 
   return (
     <div className="uib-funnel">
-      <svg width={svgW} height={svgH} className="uib-chart-svg" role="img" aria-label={props.title || '漏斗图'}>
+      <svg width={svgW} height={svgH} className="uib-chart-svg" role="img" aria-label={props.title || t('timeline:uiBlock.chart.funnel')}>
         {items.map((item, i) => {
           const topW = Math.max(28, (item.value / max) * funnelMaxW)
           const nextVal = items[i + 1]?.value ?? item.value * 0.72
@@ -792,6 +794,7 @@ const FunnelChart = memo(function FunnelChart({ props, width }: { props: ChartPr
 /* ─────────────── Radial (concentric progress arcs) ─────────────── */
 
 const RadialChart = memo(function RadialChart({ props, width }: { props: ChartProps; width: number }) {
+  const { t } = useTranslation()
   const [hover, setHover] = useState<number | null>(null)
   const items = useMemo(() => {
     const perSeries = props.series.length > 1 && props.series.every((s) => s.data.length <= 1)
@@ -813,7 +816,7 @@ const RadialChart = memo(function RadialChart({ props, width }: { props: ChartPr
 
   return (
     <div className="uib-pie">
-      <svg width={size} height={size} className="uib-chart-svg" role="img" aria-label={props.title || '环形进度图'}>
+      <svg width={size} height={size} className="uib-chart-svg" role="img" aria-label={props.title || t('timeline:uiBlock.chart.radial')}>
         {items.map((item, i) => {
           const r = size / 2 - 10 - i * (strokeW + gap)
           if (r < 14) return null

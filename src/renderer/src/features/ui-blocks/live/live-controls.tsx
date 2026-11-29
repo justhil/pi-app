@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
+import i18n from '@renderer/lib/i18n'
 import { Check, Copy } from '@renderer/components/icons'
 import { readAction, type ResolvedNode } from '../engine'
 import {
@@ -206,7 +207,7 @@ export function LiveButton({ node }: { node: ResolvedNode }) {
     return <UIBlockAsk suggestion={action.text} />
   }
   const variant = readEnum(node.props, 'variant', BUTTON_VARIANTS) ?? 'outline'
-  const label = readText(node.props, 'label') ?? (action.kind === 'copy' ? '复制' : '应用')
+  const label = readText(node.props, 'label') ?? (action.kind === 'copy' ? i18n.t('timeline:uiBlock.live.copy') : i18n.t('timeline:uiBlock.live.apply'))
   if (action.kind === 'copy') {
     return (
       <button
@@ -221,7 +222,7 @@ export function LiveButton({ node }: { node: ResolvedNode }) {
         className="uib-live-btn"
       >
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-        <span>{copied ? '已复制' : label}</span>
+        <span>{copied ? i18n.t('timeline:uiBlock.live.copied') : label}</span>
       </button>
     )
   }

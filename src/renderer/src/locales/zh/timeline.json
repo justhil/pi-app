@@ -12,6 +12,10 @@
   "mermaidShowDiagram": "查看图表",
   "mermaidRendering": "正在渲染图表…",
   "mermaidError": "图表无法渲染：{{error}}",
+  "mermaidExportPng": "导出高清 PNG",
+  "mermaidExportPngTitle": "导出高清 PNG (2x)",
+  "mermaidExported": "已导出高清 PNG (2x)",
+  "mermaidExportFailed": "PNG 导出失败",
   "copy": "复制",
   "link": {
     "menu": "链接操作",
@@ -184,7 +188,62 @@
     "days": "{{count}} 天",
     "milestone": "里程碑",
     "progress": "进度",
-    "dependsOn": "前置"
+    "dependsOn": "前置",
+    "openInCanvas": "在画布打开",
+    "plot": {
+      "title": "函数图像",
+      "unknownVar": "未知变量 {{name}}",
+      "empty": "空表达式",
+      "oneEquals": "仅允许一个等号",
+      "incomplete": "等式不完整",
+      "invalid": "表达式无效",
+      "zoomIn": "放大",
+      "zoomOut": "缩小",
+      "resetView": "重置视野",
+      "showCurve": "显示曲线",
+      "hideCurve": "隐藏曲线",
+      "nth": "函数 {{n}}",
+      "remove": "移除函数",
+      "add": "添加函数"
+    },
+    "chart": {
+      "radar": "雷达图",
+      "funnel": "漏斗图",
+      "radial": "环形进度图",
+      "stage": "阶段 {{n}}"
+    },
+    "table": {
+      "zoomImage": "放大图片"
+    },
+    "gallery": {
+      "preview": "图片预览",
+      "openSource": "打开来源",
+      "download": "下载图片",
+      "close": "关闭预览",
+      "prev": "上一张",
+      "next": "下一张",
+      "count": "{{count}} 张",
+      "empty": "暂无可用图片"
+    },
+    "live": {
+      "unknownComponent": "未知组件：{{name}}",
+      "invalidProps": "组件 {{name}} 参数无效",
+      "noMatch": "无匹配数据",
+      "copy": "复制",
+      "apply": "应用",
+      "copied": "已复制",
+      "reset": "重置",
+      "details": "详情",
+      "diagram": "示意图"
+    },
+    "ask": {
+      "inserted": "已填入输入框，可选择会话后发送",
+      "edit": "编辑并发送追问",
+      "placeholder": "输入或修改追问，回车发送…",
+      "restore": "恢复默认追问",
+      "send": "发送追问",
+      "sendTitle": "发送追问 (Enter)"
+    }
   },
   "treeFilterDefault": "对话",
   "treeFilterUser": "仅用户",

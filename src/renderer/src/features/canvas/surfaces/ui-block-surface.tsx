@@ -1,5 +1,6 @@
 import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { useTranslation } from 'react-i18next'
 import type {
   CanvasDiagramPayload,
   CanvasMarkdownPayload,
@@ -41,6 +42,7 @@ function safeSlug(title: string): string {
 }
 
 export function UiBlockSurface({ surface }: { surface: CanvasSurface }) {
+  const { t } = useTranslation()
   const payload = surface.payload as CanvasUiBlockPayload
   const [copied, setCopied] = useState(false)
   const raw = useMemo(
@@ -67,7 +69,7 @@ export function UiBlockSurface({ surface }: { surface: CanvasSurface }) {
     quoteCanvasToComposer(
       `[画布组件 · ${surface.title} (${payload.component})]${payload.caption ? `\n${payload.caption}` : ''}\n数据摘要: ${preview}`,
     )
-    toast.success('已引用组件信息到输入框')
+    toast.success(t('canvas:uiBlock.quoted'))
   }
 
   return (
@@ -78,7 +80,7 @@ export function UiBlockSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={copyJson}
-            title="复制组件 JSON"
+            title={t('canvas:uiBlock.copyJson')}
             className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
@@ -86,11 +88,11 @@ export function UiBlockSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={quote}
-            title="引用到对话"
+            title={t('canvas:quoteTitle')}
             className="ml-0.5 inline-flex h-6 items-center gap-1 rounded-md border border-border/50 bg-background px-2 text-[11px] font-medium text-foreground-secondary transition-colors hover:border-border hover:text-foreground"
           >
             <MessageSquarePlus className="h-3 w-3" />
-            <span>引用</span>
+            <span>{t('canvas:quote')}</span>
           </button>
         </div>
       </div>
@@ -105,6 +107,7 @@ export function UiBlockSurface({ surface }: { surface: CanvasSurface }) {
 }
 
 export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
+  const { t } = useTranslation()
   const payload = surface.payload as CanvasDiagramPayload
   const [showSource, setShowSource] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -146,7 +149,7 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
     const svgEl = diagramHostRef.current?.querySelector('svg')
     const svgText = svgEl ? new XMLSerializer().serializeToString(svgEl) : isSvg ? code : ''
     if (!svgText) {
-      toast.error('当前图表尚未生成可导出的 SVG')
+      toast.error(t('canvas:diagram.noSvg'))
       return
     }
     downloadBlob(new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }), `${safeSlug(surface.title)}.svg`)
@@ -163,9 +166,9 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
         filename: `${safeSlug(surface.title)}-2x.png`,
         scale: 2,
       })
-      toast.success('已导出高清 PNG (2x)')
+      toast.success(t('canvas:diagram.exported'))
     } catch (err) {
-      toast.error(`PNG 导出失败：${err instanceof Error ? err.message : String(err)}`)
+      toast.error(t('canvas:diagram.exportFailed', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
       setExportingPng(false)
     }
@@ -177,9 +180,9 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
     try {
       const { svgElement, svgMarkup } = getCurrentSvgPayload()
       await copySvgAsPng({ svgElement, svgMarkup, scale: 2 })
-      toast.success('已复制高清 PNG 到剪贴板')
+      toast.success(t('canvas:diagram.copied'))
     } catch (err) {
-      toast.error(`复制图片失败：${err instanceof Error ? err.message : String(err)}`)
+      toast.error(t('canvas:diagram.copyFailed', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
       setExportingPng(false)
     }
@@ -190,7 +193,7 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
     quoteCanvasToComposer(
       `[画布图表 · ${surface.title} (${isSvg ? 'SVG' : 'Mermaid'})]${payload.filePath ? `\n文件: ${payload.filePath}` : ''}\n\`\`\`${isSvg ? 'svg' : 'mermaid'}\n${snippet}${code.length > 400 ? '\n...' : ''}\n\`\`\``,
     )
-    toast.success('已引用图表到输入框')
+    toast.success(t('canvas:diagram.quoted'))
   }
 
   return (
@@ -206,7 +209,7 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
             </span>
           ) : null}
           {fileSync.watching ? (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title="文件热重载已开启" />
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title={t('canvas:hotReload')} />
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
@@ -214,7 +217,7 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
             <button
               type="button"
               onClick={fileSync.reload}
-              title="重新读取文件"
+              title={t('canvas:reloadFile')}
               className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
             >
               <RefreshCw className={cn('h-3 w-3', fileSync.loading && 'animate-spin')} />
@@ -223,7 +226,7 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={() => setShowSource((v) => !v)}
-            title={showSource ? '查看图形' : '查看源码'}
+            title={showSource ? t('canvas:diagram.viewDiagram') : t('canvas:viewSource')}
             aria-pressed={showSource}
             className={cn(
               'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
@@ -235,7 +238,7 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={copyCode}
-            title="复制源码"
+            title={t('canvas:copySource')}
             className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
@@ -243,7 +246,7 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={exportSvg}
-            title="导出 SVG"
+            title={t('canvas:diagram.exportSvg')}
             className="inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 text-[10.5px] hover:bg-foreground/[0.05] hover:text-foreground"
           >
             <CloudDownload className="h-3 w-3" />
@@ -253,7 +256,7 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
             type="button"
             disabled={exportingPng}
             onClick={() => void exportPng()}
-            title="导出高清 PNG (2x)"
+            title={t('canvas:diagram.exportPng')}
             className="inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 text-[10.5px] hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-45"
           >
             <FileImage className="h-3 w-3" />
@@ -263,27 +266,27 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
             type="button"
             disabled={exportingPng}
             onClick={() => void copyPng()}
-            title="复制高清 PNG 到剪贴板"
-            aria-label="复制高清 PNG"
+            title={t('canvas:diagram.copyPngTitle')}
+            aria-label={t('canvas:diagram.copyPng')}
             className="hidden h-6 items-center rounded-md px-1.5 text-[10.5px] hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-45 sm:inline-flex"
           >
-            复制图
+            {t('canvas:diagram.copyImage')}
           </button>
           <button
             type="button"
             onClick={quote}
-            title="引用到对话"
+            title={t('canvas:quoteTitle')}
             className="ml-0.5 inline-flex h-6 items-center gap-1 rounded-md border border-border/50 bg-background px-2 text-[11px] font-medium text-foreground-secondary transition-colors hover:border-border hover:text-foreground"
           >
             <MessageSquarePlus className="h-3 w-3" />
-            <span>引用</span>
+            <span>{t('canvas:quote')}</span>
           </button>
         </div>
       </div>
 
       {fileSync.error ? (
         <div className="border-b border-destructive/30 bg-destructive/[0.06] px-3 py-1.5 text-[11px] text-destructive">
-          文件读取失败：{fileSync.error}
+          {t('canvas:fileReadFailed', { error: fileSync.error })}
         </div>
       ) : null}
 
@@ -321,6 +324,7 @@ export function DiagramSurface({ surface }: { surface: CanvasSurface }) {
 }
 
 export function MarkdownSurface({ surface }: { surface: CanvasSurface }) {
+  const { t } = useTranslation()
   const payload = surface.payload as CanvasMarkdownPayload
   const [showSource, setShowSource] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -361,7 +365,7 @@ export function MarkdownSurface({ surface }: { surface: CanvasSurface }) {
     quoteCanvasToComposer(
       `[画布文档 · ${surface.title}]${payload.filePath ? `\n文件: ${payload.filePath}` : ''}\n${excerpt}${markdown.length > 420 ? '…' : ''}`,
     )
-    toast.success('已引用文档摘要到输入框')
+    toast.success(t('canvas:markdown.quoted'))
   }
 
   return (
@@ -375,7 +379,7 @@ export function MarkdownSurface({ surface }: { surface: CanvasSurface }) {
             </span>
           ) : null}
           {fileSync.watching ? (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title="文件热重载已开启" />
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title={t('canvas:hotReload')} />
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
@@ -383,7 +387,7 @@ export function MarkdownSurface({ surface }: { surface: CanvasSurface }) {
             <button
               type="button"
               onClick={fileSync.reload}
-              title="重新读取文件"
+              title={t('canvas:reloadFile')}
               className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
             >
               <RefreshCw className={cn('h-3 w-3', fileSync.loading && 'animate-spin')} />
@@ -392,7 +396,7 @@ export function MarkdownSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={() => setShowSource((v) => !v)}
-            title={showSource ? '渲染视图' : '查看源码'}
+            title={showSource ? t('canvas:markdown.rendered') : t('canvas:viewSource')}
             aria-pressed={showSource}
             className={cn(
               'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
@@ -404,7 +408,7 @@ export function MarkdownSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={copyMarkdown}
-            title="复制 Markdown"
+            title={t('canvas:markdown.copy')}
             className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
@@ -412,18 +416,18 @@ export function MarkdownSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={quote}
-            title="引用到对话"
+            title={t('canvas:quoteTitle')}
             className="ml-0.5 inline-flex h-6 items-center gap-1 rounded-md border border-border/50 bg-background px-2 text-[11px] font-medium text-foreground-secondary transition-colors hover:border-border hover:text-foreground"
           >
             <MessageSquarePlus className="h-3 w-3" />
-            <span>引用</span>
+            <span>{t('canvas:quote')}</span>
           </button>
         </div>
       </div>
 
       {fileSync.error ? (
         <div className="border-b border-destructive/30 bg-destructive/[0.06] px-3 py-1.5 text-[11px] text-destructive">
-          文件读取失败：{fileSync.error}
+          {t('canvas:fileReadFailed', { error: fileSync.error })}
         </div>
       ) : null}
 

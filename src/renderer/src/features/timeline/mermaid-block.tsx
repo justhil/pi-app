@@ -94,9 +94,9 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming: boo
         filename: 'mermaid-diagram-2x.png',
         scale: 2,
       })
-      toast.success('已导出高清 PNG (2x)')
+      toast.success(t('timeline:mermaidExported'))
     } catch {
-      toast.error('PNG 导出失败')
+      toast.error(t('timeline:mermaidExportFailed'))
     } finally {
       setExportingPng(false)
     }
@@ -125,8 +125,8 @@ export function MermaidBlock({ code, streaming }: { code: string; streaming: boo
                 type="button"
                 onClick={() => void exportPng()}
                 disabled={exportingPng}
-                aria-label="导出高清 PNG"
-                title="导出高清 PNG (2x)"
+                aria-label={t('timeline:mermaidExportPng')}
+                title={t('timeline:mermaidExportPngTitle')}
                 className="flex h-5 items-center gap-0.5 rounded px-1 text-[10.5px] leading-5 text-foreground-secondary/60 hover:text-foreground disabled:opacity-45"
               >
                 <CloudDownload className="h-3 w-3" />
