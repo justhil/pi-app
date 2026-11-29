@@ -3,6 +3,7 @@
  * and `pi update --models`. The SDK's package manager does the work in the preview process,
  * so the desktop and terminal pi share one settings.json and one install folder.
  */
+import { net } from 'electron'
 import { errorMessage } from '@shared/error-message'
 import { awaitWslVm } from '../../wsl/wsl-env'
 import { workerManager } from '../../worker-manager'
@@ -12,7 +13,8 @@ import { sessionPreviewProcess } from '../../session-preview-process'
 import { invalidateExtensionProbeCache } from '../../extension-probe-cache'
 import { invalidateAdapterCatalog } from '../../../extension-compat/adapter-loader'
 import { registerHandlerWithSchema } from '../registry'
-import { packageInstallSchema, packageScopeSchema, packageUpdateSchema } from '../schemas'
+import { packageInstallSchema, packageScopeSchema, packageSearchSchema, packageUpdateSchema } from '../schemas'
+import { searchPiPackages } from '../../pi-package-search'
 import { runSerializedInstall } from './extensions'
 
 type Op = 'list' | 'install' | 'remove' | 'update' | 'checkUpdates' | 'refreshModels'
@@ -102,6 +104,16 @@ export function registerPackageHandlers(): void {
       return { ok: true, updates: res.updates ?? [] }
     } catch (e: unknown) {
       return { ...fail(e), updates: [] }
+    }
+  })
+
+  registerHandlerWithSchema('ipc:packages.search', packageSearchSchema, async (req) => {
+    try {
+      // net.fetch follows the system proxy, like the rest of the app's downloads.
+      const hits = await searchPiPackages(req.query, (url, init) => net.fetch(url, init))
+      return { ok: true, packages: hits }
+    } catch (e: unknown) {
+      return { ...fail(e), packages: [] }
     }
   })
 

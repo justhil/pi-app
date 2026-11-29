@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { CloudDownload, Loader2, Plus, RefreshCw, Trash2 } from '@renderer/components/icons'
@@ -6,6 +6,7 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { Seg } from './settings-page-shared'
 import { btnCompact, btnDanger, btnOutline, btnPrimary, inputCls } from './settings-controls'
+import { npmPackageName, PiPackageSearchPanel } from './pi-package-search-panel'
 
 type Scope = 'global' | 'project'
 
@@ -42,6 +43,7 @@ export function PiPackagesSection({ workspaceId, onChanged }: { workspaceId: str
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
   const [updates, setUpdates] = useState<PackageUpdate[] | null>(null)
   const [log, setLog] = useState<string[]>([])
+  const [installingName, setInstallingName] = useState<string | null>(null)
   const generation = useRef(0)
   const scopeArg = workspaceId ? { workspaceId } : {}
 
@@ -78,12 +80,20 @@ export function PiPackagesSection({ workspaceId, onChanged }: { workspaceId: str
       toast.error(errorText(e instanceof Error ? e.message : e))
     } finally {
       setBusy(null)
+      setInstallingName(null)
     }
   }
 
-  const install = () => {
-    const value = source.trim()
+  const installedNames = useMemo(
+    () => new Set(packages.map((pkg) => npmPackageName(pkg.source)).filter((name): name is string => Boolean(name))),
+    [packages],
+  )
+
+  /** From the address box, or a search hit by npm name (always into the scope picked below). */
+  const install = (fromSearch?: string) => {
+    const value = fromSearch ? `npm:${fromSearch}` : source.trim()
     if (!value) return
+    setInstallingName(fromSearch ?? null)
     void runBusy('install', async () => {
       const res = await ipcClient.invoke('packages.install', { source: value, scope, ...scopeArg })
       setLog(Array.isArray(res?.log) ? res.log : [])
@@ -92,7 +102,7 @@ export function PiPackagesSection({ workspaceId, onChanged }: { workspaceId: str
         return
       }
       toast.success(t('settings:packages.installed', { source: value }))
-      setSource('')
+      if (!fromSearch) setSource('')
       reload()
       onChanged()
     })
@@ -217,15 +227,20 @@ export function PiPackagesSection({ workspaceId, onChanged }: { workspaceId: str
           onChange={(v) => setScope(v === 'project' && !hasProject ? 'global' : v)}
         />
         <button type="submit" className={btnPrimary} disabled={anyBusy || !source.trim()} data-pi-slot="pi-packages-install">
-          {busy === 'install' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-          {busy === 'install' ? t('settings:packages.installing') : t('settings:packages.install')}
+          {busy === 'install' && !installingName ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+          {busy === 'install' && !installingName ? t('settings:packages.installing') : t('settings:packages.install')}
         </button>
       </form>
       <p className="mt-1 text-2xs text-muted-foreground">{t('settings:packages.sourceHint')}</p>
 
+      <PiPackageSearchPanel installedNames={installedNames} disabled={anyBusy} installingName={installingName} onInstall={(name) => install(name)} />
+
       {loadError ? <div className="mt-2 text-xs text-destructive">{errorText(loadError)}</div> : null}
 
-      <div className="mt-2.5 space-y-1.5" data-pi-slot="pi-packages-list">
+      <div className="mt-3 space-y-1.5" data-pi-slot="pi-packages-list">
+        {packages.length > 0 ? (
+          <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground/75">{t('settings:packages.installedHeading', { count: packages.length })}</div>
+        ) : null}
         {loaded && packages.length === 0 && !loadError ? (
           <div className="rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">{t('settings:packages.empty')}</div>
         ) : null}

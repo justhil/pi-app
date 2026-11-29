@@ -1828,7 +1828,7 @@
   },
   "packages": {
     "title": "pi 包（扩展、技能、主题）",
-    "description": "和终端里的 pi install / remove / update 一样：按 npm、git 地址或本地路径安装任意包，写进 settings.json，终端 pi 也会用到。",
+    "description": "和终端里的 pi install / remove / update 一样：搜索或按 npm、git 地址、本地路径安装任意包，写进 settings.json，终端 pi 也会用到。",
     "checkUpdates": "检查更新",
     "updateAll": "全部更新",
     "refreshModels": "刷新模型目录",
@@ -1864,6 +1864,20 @@
       "PACKAGE_NOT_FOUND": "没找到这个包",
       "MODELS_REFRESH_TIMEOUT": "刷新模型目录超时",
       "SDK_UNSUPPORTED": "当前 pi 版本不支持这个操作"
-    }
+    },
+    "search": {
+      "label": "搜索 pi 包",
+      "placeholder": "搜索 npm 上的 pi 包，比如 gmail、github、notion",
+      "submit": "搜索",
+      "popular": "看热门",
+      "none": "没有找到相关的包",
+      "weekly": "每周 {{n}} 次下载",
+      "homepage": "打开主页",
+      "installed": "已安装",
+      "timeout": "搜索超时，请检查网络",
+      "failed": "搜索失败：{{error}}",
+      "results": "搜索结果（{{count}}）"
+    },
+    "installedHeading": "已安装（{{count}}）"
   }
 }

@@ -438,3 +438,5 @@ export const packageUpdateSchema = z.object({
   source: packageSourceSchema.optional(),
   workspaceId: z.string().trim().min(1).optional(),
 }).strict()
+
+export const packageSearchSchema = z.object({ query: z.string().max(200) }).strict()

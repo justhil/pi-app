@@ -1,0 +1,29 @@
+{
+  "id": "pi-github-watch",
+  "displayName": "GitHub 动态监视",
+  "description": "在当前会话里盯着 GitHub 的新评论和 Actions 运行结果",
+  "match": {
+    "names": [
+      "@howaboua/pi-github-watch"
+    ]
+  },
+  "install": {
+    "source": "npm:@howaboua/pi-github-watch",
+    "homepage": "https://github.com/IgorWarzocha/howaboua-pi-stuff"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "GitHub 动态监视",
+      "description": "在当前会话里盯着 GitHub 的新评论和 Actions 运行结果"
+    },
+    "en": {
+      "displayName": "GitHub watch",
+      "description": "Watches GitHub comments and Actions runs from the current session"
+    },
+    "ru": {
+      "displayName": "Наблюдение за GitHub",
+      "description": "Следит за комментариями и запусками Actions на GitHub из текущей сессии"
+    }
+  }
+}

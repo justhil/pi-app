@@ -201,6 +201,7 @@ export const IPC_INVOKE_CHANNELS = [
   'ipc:packages.remove',
   'ipc:packages.update',
   'ipc:packages.checkUpdates',
+  'ipc:packages.search',
   'ipc:models.refreshCatalog',
   'ipc:session.fork',
   'ipc:session.forkCandidates',

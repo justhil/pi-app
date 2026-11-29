@@ -1833,7 +1833,7 @@
   },
   "packages": {
     "title": "pi packages (extensions, skills, themes)",
-    "description": "Same as pi install / remove / update in the terminal: install any package from npm, git or a local path. It goes into settings.json, so terminal pi uses it too.",
+    "description": "Same as pi install / remove / update in the terminal: search for packages or install any npm, git or local source. It goes into settings.json, so terminal pi uses it too.",
     "checkUpdates": "Check for updates",
     "updateAll": "Update all",
     "refreshModels": "Refresh model catalogs",
@@ -1869,6 +1869,20 @@
       "PACKAGE_NOT_FOUND": "No matching package found",
       "MODELS_REFRESH_TIMEOUT": "Refreshing model catalogs timed out",
       "SDK_UNSUPPORTED": "This pi version does not support that"
-    }
+    },
+    "search": {
+      "label": "Search pi packages",
+      "placeholder": "Search pi packages on npm, e.g. gmail, github, notion",
+      "submit": "Search",
+      "popular": "Show popular",
+      "none": "No matching packages",
+      "weekly": "{{n}} weekly downloads",
+      "homepage": "Open homepage",
+      "installed": "Installed",
+      "timeout": "Search timed out; check your network",
+      "failed": "Search failed: {{error}}",
+      "results": "Search results ({{count}})"
+    },
+    "installedHeading": "Installed ({{count}})"
   }
 }

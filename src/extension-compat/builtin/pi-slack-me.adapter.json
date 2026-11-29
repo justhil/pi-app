@@ -1,0 +1,29 @@
+{
+  "id": "pi-slack-me",
+  "displayName": "Slack",
+  "description": "以你本人的身份读频道、私信、搜索消息，也能发、改、删消息；需要 Slack 用户令牌",
+  "match": {
+    "names": [
+      "@estebanforge/pi-slack-me"
+    ]
+  },
+  "install": {
+    "source": "npm:@estebanforge/pi-slack-me",
+    "homepage": "https://github.com/EstebanForge/pi-extensions"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "Slack",
+      "description": "以你本人的身份读频道、私信、搜索消息，也能发、改、删消息；需要 Slack 用户令牌"
+    },
+    "en": {
+      "displayName": "Slack",
+      "description": "Acts as you: read channels, DMs and search, and post, edit or delete messages; needs a Slack user token"
+    },
+    "ru": {
+      "displayName": "Slack",
+      "description": "Работает от вашего имени: читает каналы, личные сообщения и поиск, отправляет, правит и удаляет сообщения; нужен пользовательский токен Slack"
+    }
+  }
+}

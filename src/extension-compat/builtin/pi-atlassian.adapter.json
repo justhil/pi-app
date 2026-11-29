@@ -1,0 +1,29 @@
+{
+  "id": "pi-atlassian",
+  "displayName": "Jira 与 Confluence",
+  "description": "查询和更新 Atlassian Jira 任务与 Confluence 文档",
+  "match": {
+    "names": [
+      "@pi-stef/atlassian"
+    ]
+  },
+  "install": {
+    "source": "npm:@pi-stef/atlassian",
+    "homepage": "https://sfiorini.github.io/pi-stef/packages/atlassian.html"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "Jira 与 Confluence",
+      "description": "查询和更新 Atlassian Jira 任务与 Confluence 文档"
+    },
+    "en": {
+      "displayName": "Jira and Confluence",
+      "description": "Look up and update Atlassian Jira issues and Confluence pages"
+    },
+    "ru": {
+      "displayName": "Jira и Confluence",
+      "description": "Поиск и обновление задач Atlassian Jira и страниц Confluence"
+    }
+  }
+}

@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { launchAgentApp, listen, startScriptedModel } from './helpers/scripted-agent'
 
@@ -49,6 +51,58 @@ test.describe('pi packages', () => {
     } finally {
       await agent.close()
       model.close()
+    }
+  })
+
+  test('searches npm for pi packages and marks what is already configured', async () => {
+    test.setTimeout(150_000)
+    const queries: string[] = []
+    const registry = http.createServer((req, res) => {
+      queries.push(new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('text') ?? '')
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({
+        objects: [
+          { package: { name: 'pi-mail-demo', version: '1.2.0', description: 'Mail tools for pi', publisher: { username: 'demo' }, links: { repository: 'https://github.com/demo/pi-mail-demo' } }, downloads: { weekly: 1234 } },
+          { package: { name: 'pi-already-here', version: '0.1.0', description: 'Configured already' }, downloads: { weekly: 5 } },
+        ],
+      }))
+    })
+    await new Promise<void>((resolve) => registry.listen(0, '127.0.0.1', resolve))
+    process.env.PI_DESKTOP_NPM_SEARCH_URL = `http://127.0.0.1:${(registry.address() as AddressInfo).port}/-/v1/search`
+    const model = startScriptedModel(() => ({ text: 'ok' }), [])
+    const agent = await launchAgentApp(await listen(model))
+    const { win } = agent
+    const settingsFile = path.join(agent.home, '.pi', 'agent', 'settings.json')
+    fs.writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')), packages: ['npm:pi-already-here'] }))
+    try {
+      await agent.newSession()
+      await win.getByTestId('rail-settings').click()
+      await win.getByText('Extensions', { exact: true }).first().click()
+
+      const section = win.locator('[data-pi-slot="pi-packages"]')
+      await expect(section.locator('[data-pi-slot="pi-package-row"]')).toHaveCount(1, { timeout: 30_000 })
+      await section.locator('[data-pi-slot="pi-packages-search-input"]').fill('mail')
+      await section.locator('[data-pi-slot="pi-packages-search-submit"]').click()
+      const hits = section.locator('[data-pi-slot="pi-package-hit"]')
+      await expect(hits).toHaveCount(2, { timeout: 30_000 })
+      await expect(hits.nth(0)).toContainText('pi-mail-demo')
+      await expect(hits.nth(0)).toContainText('Mail tools for pi')
+      await expect(hits.nth(0)).toContainText('weekly downloads')
+      await expect(hits.nth(0).locator('[data-pi-slot="pi-package-hit-install"]')).toBeEnabled()
+      await expect(hits.nth(1)).toContainText('Installed')
+      expect(queries.at(-1)).toBe('keywords:pi-package mail')
+      if (process.env.SHOT) await section.screenshot({ path: process.env.SHOT.replace('.png', '-search.png') })
+
+      // The recommended list now includes Google and GitHub integrations.
+      await win.getByRole('button', { name: /Adapted Extensions · Quick Install/ }).click()
+      await expect(win.getByText('Gmail', { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+      await expect(win.getByText('GitHub App sign-in', { exact: true }).first()).toBeVisible()
+      await expect(win.getByText('Google Services', { exact: true }).first()).toBeVisible()
+    } finally {
+      delete process.env.PI_DESKTOP_NPM_SEARCH_URL
+      await agent.close()
+      model.close()
+      registry.close()
     }
   })
 })

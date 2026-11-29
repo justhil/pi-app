@@ -1837,7 +1837,7 @@
   },
   "packages": {
     "title": "Пакеты pi (расширения, навыки, темы)",
-    "description": "Как pi install / remove / update в терминале: любой пакет из npm, git или локальной папки. Он записывается в settings.json, поэтому терминальный pi тоже его видит.",
+    "description": "Как pi install / remove / update в терминале: найдите пакет или установите любой из npm, git или локальной папки. Он записывается в settings.json, поэтому терминальный pi тоже его видит.",
     "checkUpdates": "Проверить обновления",
     "updateAll": "Обновить все",
     "refreshModels": "Обновить каталоги моделей",
@@ -1873,6 +1873,20 @@
       "PACKAGE_NOT_FOUND": "Такой пакет не найден",
       "MODELS_REFRESH_TIMEOUT": "Обновление каталогов моделей заняло слишком долго",
       "SDK_UNSUPPORTED": "Эта версия pi такое не поддерживает"
-    }
+    },
+    "search": {
+      "label": "Поиск пакетов pi",
+      "placeholder": "Поиск пакетов pi в npm, например gmail, github, notion",
+      "submit": "Найти",
+      "popular": "Популярные",
+      "none": "Ничего не найдено",
+      "weekly": "{{n}} загрузок в неделю",
+      "homepage": "Открыть сайт",
+      "installed": "Установлен",
+      "timeout": "Поиск занял слишком долго — проверьте сеть",
+      "failed": "Ошибка поиска: {{error}}",
+      "results": "Результаты поиска ({{count}})"
+    },
+    "installedHeading": "Установлено ({{count}})"
   }
 }

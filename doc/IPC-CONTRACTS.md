@@ -110,6 +110,7 @@ Renderer 内部事件 `pi-desktop:composer-attach-files` 的 `detail` 为 `{ fil
 | `ipc:packages.remove` | `{ source, scope: 'global' \| 'project', workspaceId? }` | `{ ok, error? }`；找不到时返回 `PACKAGE_NOT_FOUND` |
 | `ipc:packages.update` | `{ source?, workspaceId? }` | `{ ok, updated: string[], log?, error? }`；不传 `source` 表示全部更新 |
 | `ipc:packages.checkUpdates` | `{ workspaceId? }` | `{ ok, updates: { source, displayName, type, scope }[] }` |
+| `ipc:packages.search` | `{ query }` | `{ ok, packages: { name, version, description, weeklyDownloads, homepage, publisher, updated }[], error? }`；Main 用 `net.fetch` 查 npm 上带 `pi-package` 关键词的包（官方包库 pi.dev/packages 也是这么收录的），只发出搜索词，15 秒超时 |
 | `ipc:models.refreshCatalog` | `{ workspaceId? }` | `{ ok, warnings: string[], error? }`；成功后通知 Worker 重新加载模型 |
 
 - `source` 不能以 `-` 开头，也不能含换行，避免被当成命令行选项。

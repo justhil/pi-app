@@ -1,0 +1,29 @@
+{
+  "id": "pi-github-app-auth",
+  "displayName": "GitHub App 登录",
+  "description": "让 pi 运行的 git / gh 命令以 GitHub App 身份登录，不动你个人的 GitHub 凭证",
+  "match": {
+    "names": [
+      "pi-github-app-auth"
+    ]
+  },
+  "install": {
+    "source": "npm:pi-github-app-auth",
+    "homepage": "https://github.com/tonyputi/pi-github-app-auth"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "GitHub App 登录",
+      "description": "让 pi 运行的 git / gh 命令以 GitHub App 身份登录，不动你个人的 GitHub 凭证"
+    },
+    "en": {
+      "displayName": "GitHub App sign-in",
+      "description": "Signs the git and gh commands pi runs in as a GitHub App, leaving your personal GitHub credentials alone"
+    },
+    "ru": {
+      "displayName": "Вход через GitHub App",
+      "description": "Команды git и gh, которые запускает pi, входят как GitHub App, не трогая ваши личные учётные данные GitHub"
+    }
+  }
+}

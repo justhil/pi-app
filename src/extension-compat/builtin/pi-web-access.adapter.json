@@ -1,0 +1,29 @@
+{
+  "id": "pi-web-access",
+  "displayName": "网页访问",
+  "description": "网页搜索、抓取网页、克隆 GitHub 仓库、提取 PDF、理解 YouTube 和本地视频；支持多家搜索服务",
+  "match": {
+    "names": [
+      "pi-web-access"
+    ]
+  },
+  "install": {
+    "source": "npm:pi-web-access",
+    "homepage": "https://github.com/nicobailon/pi-web-access"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "网页访问",
+      "description": "网页搜索、抓取网页、克隆 GitHub 仓库、提取 PDF、理解 YouTube 和本地视频；支持多家搜索服务"
+    },
+    "en": {
+      "displayName": "Web access",
+      "description": "Web search, page fetching, GitHub repo cloning, PDF extraction, YouTube and local video understanding; many search providers"
+    },
+    "ru": {
+      "displayName": "Доступ к вебу",
+      "description": "Веб-поиск, загрузка страниц, клонирование репозиториев GitHub, извлечение PDF, разбор видео YouTube и локальных; много поисковых сервисов"
+    }
+  }
+}

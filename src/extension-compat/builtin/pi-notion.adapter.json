@@ -1,0 +1,29 @@
+{
+  "id": "pi-notion",
+  "displayName": "Notion",
+  "description": "读取、搜索和管理 Notion 页面、数据库与内容",
+  "match": {
+    "names": [
+      "@feniix/pi-notion"
+    ]
+  },
+  "install": {
+    "source": "npm:@feniix/pi-notion",
+    "homepage": "https://github.com/feniix/pi-extensions"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "Notion",
+      "description": "读取、搜索和管理 Notion 页面、数据库与内容"
+    },
+    "en": {
+      "displayName": "Notion",
+      "description": "Read, search and manage Notion pages, databases and content"
+    },
+    "ru": {
+      "displayName": "Notion",
+      "description": "Чтение, поиск и управление страницами, базами данных и содержимым Notion"
+    }
+  }
+}

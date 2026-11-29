@@ -1,0 +1,29 @@
+{
+  "id": "pi-gmail",
+  "displayName": "Gmail 邮件",
+  "description": "通过 Gmail API 读取、搜索、撰写和发送邮件",
+  "match": {
+    "names": [
+      "@e9n/pi-gmail"
+    ]
+  },
+  "install": {
+    "source": "npm:@e9n/pi-gmail",
+    "homepage": "https://github.com/espennilsen/pi"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "Gmail 邮件",
+      "description": "通过 Gmail API 读取、搜索、撰写和发送邮件"
+    },
+    "en": {
+      "displayName": "Gmail",
+      "description": "Read, search, compose and send email through the Gmail API"
+    },
+    "ru": {
+      "displayName": "Gmail",
+      "description": "Чтение, поиск, написание и отправка писем через Gmail API"
+    }
+  }
+}

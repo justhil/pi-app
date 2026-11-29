@@ -1,0 +1,29 @@
+{
+  "id": "pi-lark",
+  "displayName": "飞书 / Lark",
+  "description": "飞书日历、文档、云盘、表格、任务、邮件等，通过 lark-cli 访问",
+  "match": {
+    "names": [
+      "@amaster.ai/pi-lark"
+    ]
+  },
+  "install": {
+    "source": "npm:@amaster.ai/pi-lark",
+    "homepage": "https://github.com/TGYD-helige/pi"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "飞书 / Lark",
+      "description": "飞书日历、文档、云盘、表格、任务、邮件等，通过 lark-cli 访问"
+    },
+    "en": {
+      "displayName": "Lark / Feishu",
+      "description": "Lark (Feishu) calendar, docs, drive, sheets, tasks, mail and more through lark-cli"
+    },
+    "ru": {
+      "displayName": "Lark / Feishu",
+      "description": "Календарь, документы, диск, таблицы, задачи, почта Lark (Feishu) и другое через lark-cli"
+    }
+  }
+}

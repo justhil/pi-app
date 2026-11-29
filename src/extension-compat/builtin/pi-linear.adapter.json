@@ -1,0 +1,29 @@
+{
+  "id": "pi-linear",
+  "displayName": "Linear",
+  "description": "Linear 任务管理：60 多个工具，支持多个工作区登录和按工具设置",
+  "match": {
+    "names": [
+      "@alasano/pi-linear"
+    ]
+  },
+  "install": {
+    "source": "npm:@alasano/pi-linear",
+    "homepage": "https://github.com/alasano/house-of-pi"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "Linear",
+      "description": "Linear 任务管理：60 多个工具，支持多个工作区登录和按工具设置"
+    },
+    "en": {
+      "displayName": "Linear",
+      "description": "Linear issue tracking: 64+ tools, sign-in to several workspaces, per-tool settings"
+    },
+    "ru": {
+      "displayName": "Linear",
+      "description": "Трекер задач Linear: более 64 инструментов, вход в несколько рабочих пространств, настройки по инструментам"
+    }
+  }
+}

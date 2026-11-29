@@ -1,0 +1,29 @@
+{
+  "id": "pi-figma",
+  "displayName": "Figma",
+  "description": "读取 Figma 设计稿，生成精简的设计上下文，并能关联 Jira 任务",
+  "match": {
+    "names": [
+      "@pi-stef/figma"
+    ]
+  },
+  "install": {
+    "source": "npm:@pi-stef/figma",
+    "homepage": "https://sfiorini.github.io/pi-stef/packages/figma.html"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "Figma",
+      "description": "读取 Figma 设计稿，生成精简的设计上下文，并能关联 Jira 任务"
+    },
+    "en": {
+      "displayName": "Figma",
+      "description": "Reads Figma designs into compact design context, with Jira-linked summaries"
+    },
+    "ru": {
+      "displayName": "Figma",
+      "description": "Читает макеты Figma в краткий контекст дизайна, со сводками, связанными с Jira"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "pi-github-pr",
+  "displayName": "GitHub PR 状态",
+  "description": "显示当前分支 GitHub 拉取请求的审查、检查和评论状态",
+  "match": {
+    "names": [
+      "@narumitw/pi-github-pr"
+    ]
+  },
+  "install": {
+    "source": "npm:@narumitw/pi-github-pr",
+    "homepage": "https://github.com/narumiruna/pi-extensions"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "GitHub PR 状态",
+      "description": "显示当前分支 GitHub 拉取请求的审查、检查和评论状态"
+    },
+    "en": {
+      "displayName": "GitHub PR status",
+      "description": "Shows review, check and comment status for the GitHub pull request of the current branch"
+    },
+    "ru": {
+      "displayName": "Статус GitHub PR",
+      "description": "Показывает ревью, проверки и комментарии pull request на GitHub для текущей ветки"
+    }
+  }
+}
