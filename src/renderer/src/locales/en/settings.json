@@ -312,7 +312,7 @@
       },
       "recipes": {
         "hoverToolbar": "Fade secondary toolbar items when unfocused",
-        "pillSend": "Circular send & voice buttons",
+        "pillSend": "Circular send button",
         "wideCode": "Crisp elevated code block border",
         "editorialHeadings": "Subtle bottom divider under H2 headings",
         "glassActivityRail": "Accent capsule on active activity-rail icons",

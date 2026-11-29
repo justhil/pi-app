@@ -80,23 +80,6 @@
     "panelSwitched": "{{panel}} パネルに切り替えました",
     "openSettingsFromSidebar": "サイドバーから設定を開いてください"
   },
-  "voice": {
-    "start": "録音を開始",
-    "stop": "録音を停止",
-    "transcribing": "文字起こし中…",
-    "listening": "録音中",
-    "recordingHint": "もう一度押すと終了します",
-    "notConfigured": "音声入力が未設定です。設定からセットアップしてください。",
-    "errorAuth": "有効なログイン情報がありません。設定で access_token を貼り付けるか、auth.json からインポートして保存してください。",
-    "errorAuthNeedToken": "録音する前に、設定 → 音声でトークンまたは auth.json を設定して保存してください",
-    "errorAuthExpired": "ChatGPT のセッションが期限切れです。access_token を更新してから、もう一度お試しください。",
-    "errorNetwork": "音声認識サービスに接続できませんでした",
-    "errorUpstream": "文字起こしサービスがエラーを返しました",
-    "errorTimeout": "文字起こしがタイムアウトしました",
-    "errorNotConfigured": "音声認識が設定されていません",
-    "errorUnknown": "文字起こしに失敗しました",
-    "micPermissionDenied": "マイクへのアクセスが拒否されました"
-  },
   "dropOverlay": "ドロップして添付",
   "argCompletion": "引数",
   "offlineFallback": "オフライン時のコマンド一覧",

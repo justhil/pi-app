@@ -24,7 +24,9 @@
     "collapse": "折りたたむ",
     "more": "その他",
     "reopenTab": "閉じたタブを開き直す",
-    "nothingToReopen": "最近閉じたタブはありません"
+    "nothingToReopen": "最近閉じたタブはありません",
+    "expandOverChat": "チャットの上に広げる",
+    "collapseFromChat": "サイドパネルに戻す"
   },
   "tab": {
     "untitled": "新しいタブ",

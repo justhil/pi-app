@@ -117,13 +117,7 @@
   },
   "activity": {
     "editedFiles": "{{names}} を編集",
-    "explored": "{{count}} ファイルを確認",
-    "searches": "{{count}} 回検索",
-    "commands": "コマンドを {{count}} 回実行",
-    "usedTools": "ツール {{count}} 個 · {{names}}",
     "failedTools": "{{count}} 件失敗",
-    "filesChanged": "{{count}} ファイル",
-    "filesChangedTitle": "変更されたファイル（{{count}} 件）",
     "showMoreFiles": "残り {{count}} 件を表示",
     "showFewerFiles": "折りたたむ",
     "filesReviewLink": "{{count}} ファイル → レビュー",
@@ -137,7 +131,13 @@
     "verbSearch": "{{detail}} を検索",
     "verbUsed": "{{name}} を使用 · {{detail}}",
     "workingTool": "{{name}} を実行中…",
-    "workingCodemode": "スクリプトを実行中 · {{detail}}"
+    "workingCodemode": "スクリプトを実行中 · {{detail}}",
+    "explored_other": "{{count}} ファイルを確認",
+    "searches_other": "{{count}} 回検索",
+    "commands_other": "コマンドを {{count}} 回実行",
+    "usedTools_other": "ツール {{count}} 個 · {{names}}",
+    "filesChanged_other": "{{count}} ファイル",
+    "filesChangedTitle_other": "変更されたファイル（{{count}} 件）"
   },
   "uiBlock": {
     "fallback": {
@@ -184,7 +184,62 @@
     "days": "{{count}} 日",
     "milestone": "マイルストーン",
     "progress": "進捗",
-    "dependsOn": "依存先"
+    "dependsOn": "依存先",
+    "openInCanvas": "キャンバスで開く",
+    "plot": {
+      "title": "関数グラフ",
+      "unknownVar": "不明な変数 {{name}}",
+      "empty": "数式が空です",
+      "oneEquals": "等号は 1 つだけ使用できます",
+      "incomplete": "不完全な等式です",
+      "invalid": "無効な数式です",
+      "zoomIn": "拡大",
+      "zoomOut": "縮小",
+      "resetView": "表示をリセット",
+      "showCurve": "曲線を表示",
+      "hideCurve": "曲線を隠す",
+      "nth": "関数 {{n}}",
+      "remove": "関数を削除",
+      "add": "関数を追加"
+    },
+    "chart": {
+      "radar": "レーダーチャート",
+      "funnel": "ファネルチャート",
+      "radial": "円形進捗チャート",
+      "stage": "ステージ {{n}}"
+    },
+    "table": {
+      "zoomImage": "画像を拡大"
+    },
+    "gallery": {
+      "preview": "画像プレビュー",
+      "openSource": "ソースページを開く",
+      "download": "画像をダウンロード",
+      "close": "プレビューを閉じる",
+      "prev": "前の画像",
+      "next": "次の画像",
+      "count_other": "{{count}} 枚の画像",
+      "empty": "表示できる画像がありません"
+    },
+    "live": {
+      "unknownComponent": "不明なコンポーネント：{{name}}",
+      "invalidProps": "コンポーネント {{name}} のプロパティが無効です",
+      "noMatch": "一致するデータがありません",
+      "copy": "コピー",
+      "apply": "適用",
+      "copied": "コピーしました",
+      "reset": "リセット",
+      "details": "詳細",
+      "diagram": "図"
+    },
+    "ask": {
+      "inserted": "入力欄に追加しました。セッションを選んで送信してください",
+      "edit": "追加質問を編集して送信",
+      "placeholder": "追加質問を入力または編集し、Enter で送信…",
+      "restore": "提案された追加質問に戻す",
+      "send": "追加質問を送信",
+      "sendTitle": "追加質問を送信 (Enter)"
+    }
   },
   "treeFilterDefault": "チャット",
   "treeFilterUser": "ユーザーのみ",
@@ -328,5 +383,9 @@
     "ok": "完了",
     "error": "エラー",
     "cancelled": "キャンセル済み"
-  }
+  },
+  "mermaidExportPng": "高解像度 PNG を書き出し",
+  "mermaidExportPngTitle": "高解像度 PNG を書き出し (2x)",
+  "mermaidExported": "高解像度 PNG (2x) を書き出しました",
+  "mermaidExportFailed": "PNG の書き出しに失敗しました"
 }

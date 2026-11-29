@@ -21,9 +21,10 @@
     "extensions": "拡張機能",
     "mcp": "MCP",
     "adapters": "アダプター",
-    "voice": "音声",
     "mobile": "モバイル",
-    "usage": "使用量"
+    "usage": "使用量",
+    "groupConnect": "接続",
+    "ssh": "SSH リモート"
   },
   "general": {
     "appAndRightPanels": "アプリと右パネル",
@@ -270,8 +271,6 @@
         "activity-only": "アクティビティのみ",
         "hidden": "非表示"
       },
-      "composerVoiceLabel": "入力欄が空のときにマイクを表示",
-      "composerVoiceDesc": "オフにすると、入力欄が空でも送信ボタンを表示します。",
       "composerTpsLabel": "実行中に毎秒のトークン数（tps）を表示",
       "toolbarOrderTitle": "ツールバーの順序と各項目の表示",
       "toolbarOrderHint": "ハンドルをドラッグするか、矢印で並べ替えます。可変スペーサーより上の項目は左寄せ、下の項目は右寄せになります。行にマウスを重ねると、対応する項目が強調されます。",
@@ -313,7 +312,7 @@
       },
       "recipes": {
         "hoverToolbar": "入力欄のフォーカスが外れたときに補助ボタンを薄くする",
-        "pillSend": "送信と音声のボタンを丸くする",
+        "pillSend": "丸い送信ボタン",
         "wideCode": "コードブロックの枠に立体感を出す",
         "editorialHeadings": "H2 見出しの下に細い区切り線を付ける",
         "glassActivityRail": "選択中のアクティビティバーのアイコンをアクセント色で囲む",
@@ -397,15 +396,6 @@
     "timelineToolAutoExpandMaxDesc": "実行中に同時に展開するツールの上限です。0 にすると折りたたんだままになります。",
     "title": "外観",
     "description": "テーマ、ウィンドウの装飾、質感、レイアウトの設定です。",
-    "jump": {
-      "label": "セクションに移動",
-      "base": "基本",
-      "shell": "ウィンドウとパネル",
-      "themes": "テーマと効果",
-      "background": "壁紙",
-      "composer": "入力欄",
-      "timeline": "タイムライン"
-    },
     "livePreviewTitle": "ワークスペースのプレビュー",
     "livePreviewPrompt": "ワークスペースのテーマと角の丸みを調整",
     "livePreviewReply": "外枠の色・ガラスの質感・コードの配色を反映しました",
@@ -712,7 +702,16 @@
     "sampleGlyph": "Aa あ",
     "defaultPackName": "マイテーマ",
     "defaultSnippetName": "カスタムスニペット",
-    "defaultTemplateName": "Liquid Glass の調整"
+    "defaultTemplateName": "Liquid Glass の調整",
+    "tabs": {
+      "theme": "テーマ",
+      "layout": "レイアウト",
+      "composer": "入力欄",
+      "timeline": "タイムライン",
+      "advanced": "詳細"
+    },
+    "layoutCustom": "現在はカスタム構成です。プリセットを選ぶとワンクリックで元に戻せます。",
+    "columnLimited": "幅を制限"
   },
   "pi": {
     "title": "ランタイム",
@@ -887,7 +886,18 @@
     "compactionOverrides": "モデル別",
     "compactionOverridesDesc": "例：コンテキスト上限が 100 万トークンのモデルには、応答用の予約枠を増やす。",
     "overrideModel": "provider/modelId",
-    "overrideAdd": "モデルを追加"
+    "overrideAdd": "モデルを追加",
+    "tabs": {
+      "env": "環境",
+      "conversation": "会話",
+      "request": "リクエスト",
+      "tools": "ツール"
+    },
+    "concurrencyCustom": "カスタム",
+    "updateAvailable": "{{version}} を利用可能",
+    "manageVersions": "バージョンを管理",
+    "activeSummary": "使用中：{{kind}}",
+    "seconds": "秒"
   },
   "extensions": {
     "title": "拡張機能",
@@ -942,7 +952,8 @@
     "capToolCard": "ツールカード",
     "adapterLinked": "デスクトップアダプター： ",
     "workerLoadHint": "Git でローカルにクローンされていますが、settings.packages に登録されていません。ターミナル版では別の方法で読み込まれる場合があります。",
-    "empty": "拡張機能が見つかりません。.pi/extensions/ に拡張機能の .ts ファイルまたはディレクトリを配置してください。"
+    "empty": "拡張機能が見つかりません。.pi/extensions/ に拡張機能の .ts ファイルまたはディレクトリを配置してください。",
+    "emptyHint": ".pi/extensions/ に .ts 拡張機能ファイルまたはディレクトリを配置すると検出されます。"
   },
   "adapters": {
     "title": "デスクトップアダプター",
@@ -957,7 +968,8 @@
     "openConfig": "設定を開く",
     "loadErrorsTitle": "アダプター定義の検証エラー（読み込みをスキップ）",
     "loading": "読み込み中…",
-    "empty": "デスクトップアダプターは登録されていません。プラグインは「拡張機能」ページで確認できます。新しいプラグインと連携するには、互換レイヤーに adapter.json を定義してください。"
+    "empty": "デスクトップアダプターは登録されていません。プラグインは「拡張機能」ページで確認できます。新しいプラグインと連携するには、互換レイヤーに adapter.json を定義してください。",
+    "emptyHint": "プラグインは拡張機能ページに引き続き表示されます。新しいプラグインをデスクトップ UI に統合するには、互換レイヤーに adapter.json を定義してください。"
   },
   "models": {
     "title": "モデル",
@@ -1231,69 +1243,10 @@
     "useIsolatedKeyBtn": "別の ID「{{key}}」を使う",
     "zeroPollutionHint": "作成後に /models から取得するか、モデルを手動で追加します",
     "confirmCreateProvider": "プロバイダーを作成",
-    "renamedProviderToast": "プロバイダー ID を {{from}} から {{to}} に変更しました"
-  },
-  "voice": {
-    "advancedTitle": "詳細設定",
-    "clearSavedToken": "保存済みトークンを消去",
-    "accessTokenStoredPlaceholder": "保存済み（{{preview}}）。空欄のままにすると保持されます。変更するには新しいトークンを貼り付けてください。",
-    "title": "音声入力",
-    "description": "入力欄のマイクボタンで使う文字起こしサービスを選びます。無効でもキーボード入力は使えます。",
-    "provider": "プロバイダー",
-    "providerNone": "無効",
-    "providerCli": "codex-asr CLI",
-    "providerServe": "codex-asr serve",
-    "cliBinaryPath": "実行ファイルのパス",
-    "cliBinaryPathDesc": "codex-asr の実行ファイルへのパス",
-    "autoDetect": "自動検出",
-    "detecting": "検出中…",
-    "detectFound": "検出結果：{{path}}",
-    "detectNotFound": "PATH に codex-asr が見つかりません",
-    "serverUrl": "サーバー URL",
-    "serverUrlDesc": "codex-asr serve の待ち受けアドレス（既定は http://127.0.0.1:8788）",
-    "apiKey": "API キー",
-    "apiKeyDesc": "serve を --api-key 付きで起動した場合に必要です",
-    "language": "言語",
-    "languageAuto": "自動検出",
-    "timeout": "タイムアウト（秒）",
-    "testConnection": "接続をテスト",
-    "testing": "テスト中…",
-    "testSuccess": "接続できました",
-    "testFailed": "接続に失敗しました",
-    "installHint": "インストール",
-    "installUrl": "https://github.com/Wangnov/codex-asr/releases/latest",
-    "langZh": "中国語",
-    "langEn": "英語",
-    "langRu": "ロシア語",
-    "descriptionBuiltin": "ChatGPT / Codex のログイン情報で文字起こしできます。API キーは不要です。",
-    "builtinTitle": "内蔵の音声サービス",
-    "builtinDesc": "access_token を貼り付けるか、~/.codex/auth.json を使います。リクエストは ChatGPT の文字起こし API に送信されます。",
-    "builtinOn": "有効",
-    "builtinEnable": "内蔵サービスを有効にする",
-    "codexLogin": "Codex ログイン",
-    "codexLoginDesc": "JWT（eyJ…）を貼り付けるか、auth.json から取り込みます。認証情報の確認は端末内で行います。画面下部で保存するまでは、入力欄で前回保存した設定が使われる場合があります。",
-    "pullCodexAuth": "ローカルの Codex からログイン情報を読み込む",
-    "codexAuthOk": "有効なログイン情報が見つかりました",
-    "codexAuthMissing": "ログイン情報が見つかりません",
-    "tokenPreview": "トークンのプレビュー：{{preview}}",
-    "authFileOverride": "auth.json のパス（任意）",
-    "authFilePlaceholder": "既定：~/.codex/auth.json",
-    "bundledBinaryOk": "同梱の codex-asr が利用できます。",
-    "bundledBinaryFallback": "同梱の実行ファイルがない場合は、PATH 上の codex-asr を使います（別途インストールが必要です）。",
-    "serveRunning": "サービス稼働中",
-    "showAdvanced": "詳細設定：CLI / 外部サーバー",
-    "advancedHint": "必要に応じて、ローカルの codex-asr CLI または独自の HTTP サーバーを使えます。既定では内蔵機能から API に直接接続します。",
-    "unsavedVoiceHint": "音声入力の設定はまだ保存されていません。",
-    "cliInstallHint": "詳細設定で CLI モードを使う場合のみ必要です",
-    "hideAdvanced": "詳細設定を閉じる",
-    "localApiKeyPlaceholder": "ローカルサーバーの API キー（ChatGPT のトークンとは別）",
-    "accessTokenManual": "access_token（手動入力）",
-    "accessTokenPlaceholder": "ChatGPT の JWT（eyJ…）を貼り付けます。保存すると auth.json より優先されます",
-    "verifyAuth": "ログイン情報を確認",
-    "fillFromAuthFile": "auth.json から入力",
-    "authSourceManual": "手動入力",
-    "authSourceFile": "ファイルから読み込み",
-    "builtinRuntimeHint": ""
+    "renamedProviderToast": "プロバイダー ID を {{from}} から {{to}} に変更しました",
+    "sdkFilterConfigured": "設定済み {{count}}",
+    "sdkFilterAll": "すべて {{count}}",
+    "sdkCollapse": "折りたたんで設定済みのみ表示 ({{count}})"
   },
   "prompts": {
     "title": "プロンプトとコンテキスト",
@@ -1755,7 +1708,10 @@
     "allowAllProjectsActive": "ペアリング済みのスマートフォンに、登録済みの全 {{count}} プロジェクトとこのパソコンのフォルダーへのアクセスを許可しています。オフにするとプロジェクトごとに許可できます。",
     "projectSearch": "プロジェクトを検索",
     "temporaryChats": "一時チャット",
-    "noProjects": "まだプロジェクトを開いていません。"
+    "noProjects": "まだプロジェクトを開いていません。",
+    "otherProjects": "その他",
+    "selectAll": "すべて選択",
+    "selectNone": "選択をすべて解除"
   },
   "purge": {
     "title": "ペルソナの挿入（Agent Purge）",
@@ -1833,6 +1789,13 @@
     "addPrimerPair": "質問と回答の例を追加",
     "primerEmptyHint": "このペルソナに会話例は設定されていません。",
     "primerDefaultUser": "ローカルサンドボックスのテスト用フィクスチャを検証する最小限の手順を示してください。",
-    "primerDefaultAssistant": "1. 隔離されたテスト用の入力を準備し、実行前の状態を記録します。\n2. 対象コマンドを実行し、標準出力と終了コードを確認します。"
+    "primerDefaultAssistant": "1. 隔離されたテスト用の入力を準備し、実行前の状態を記録します。\n2. 対象コマンドを実行し、標準出力と終了コードを確認します。",
+    "tabs": {
+      "persona": "ペルソナ",
+      "strategy": "戦略",
+      "advanced": "詳細"
+    },
+    "advancedSection": "高度なチャネル",
+    "advancedSectionDesc": "メッセージのラップ方式や出力チャネルを変更するオプションです。キャッシュや安定性に影響するため、通常は変更不要です。"
   }
 }

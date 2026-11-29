@@ -48,5 +48,6 @@
   "parentDirectory": "親ディレクトリ",
   "chooseCurrentDirectory": "このディレクトリを選択",
   "chooseDirectory": "選択",
-  "noSubdirectories": "サブディレクトリはありません"
+  "noSubdirectories": "サブディレクトリはありません",
+  "hostsTitle": "ホスト"
 }

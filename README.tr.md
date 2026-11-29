@@ -190,15 +190,6 @@ pi install npm:<package>      # veya: pi install git:github.com/<owner>/<repo>
 ardından paketin `~/.pi/agent/settings.json` → `packages` içinde etkinleştirildiğinden emin olun ve yeni bir oturum başlatın. **Settings → Extensions** mevcut çalışanın ne yüklediğini gösterir; **Settings → Adapters** her adaptörün masaüstü seçeneklerini tutar. Bir adaptörü geçersiz kılmak veya eklemek için `~/.pi/desktop/adapters/` (veya öncelikli olan `<project>/.pi/desktop/adapters/`) içine bir `.json` adaptör dosyası koyun — [yazma kılavuzuna](./doc/adapter-authoring-guide.md) bakın.
 
 <details>
-<summary>Sesli giriş</summary>
-
-Oluşturucudaki mikrofon düğmesi konuşmayı giriş alanına yazıya döker. Varsayılan olarak, Codex / ChatGPT oturum açmanızla ChatGPT'nin transkripsiyon uç noktasını çağıran yerleşik hizmeti kullanır — OpenAI API anahtarı ve yerel süreç gerekmez. **Settings → Voice** içinde bir `access_token` yapıştırın veya `~/.codex/auth.json` (`codex login` tarafından yazılır) dosyasından içe aktarın, ardından **Verify login**'e tıklayın.
-
-*Advanced* altında bunun yerine yerel bir [codex-asr](https://github.com/Wangnov/codex-asr) CLI veya kendi `codex-asr serve` URL'nizi kullanabilirsiniz. Yazma işlemi ses olmadan da her zaman çalışır.
-
-</details>
-
-<details>
 <summary>SSS</summary>
 
 | Sorun | Deneyin |
@@ -206,7 +197,6 @@ Oluşturucudaki mikrofon düğmesi konuşmayı giriş alanına yazıya döker. V
 | Bir eklenti Ayarlar'da listeleniyor ama sohbette eksik | `packages` içinde etkinleştirin, ardından yeni bir oturum başlatın. |
 | Uzun bir oturuma ilk geçiş yavaş | Önce yalnızca en son mesajlar yüklenir; geri kalanı kaydırıldığında veya gönderdiğinizde yüklenir. |
 | Bir eklenti iletişim kutusu yanlışlıkla kapatıldı | Zaman çizelgesi kartındaki **Continue** düğmesini kullanın. |
-| Sesli giriş oturum açmanın geçersiz olduğunu söylüyor | Token süresi dolmuş — tekrar `codex login` çalıştırın ve yeniden içe aktarın. |
 | Kaynak kodu değiştirdikten sonra boş pencere | `node_modules/.vite` klasörünü silin ve `npm run dev` komutunu yeniden çalıştırın. |
 
 </details>

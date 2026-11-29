@@ -286,7 +286,11 @@
     "noShell": "シェルが見つかりません",
     "failed": "ターミナルを起動できませんでした：{{error}}",
     "sendSelection": "選択した出力を入力欄に挿入",
-    "empty": "新しいターミナル"
+    "empty": "新しいターミナル",
+    "copy": "コピー",
+    "paste": "貼り付け",
+    "selectAll": "すべて選択",
+    "clear": "クリア"
   },
   "window": {
     "minimize": "最小化",

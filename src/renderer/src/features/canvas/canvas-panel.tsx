@@ -157,7 +157,7 @@ export function CanvasPanel() {
   const createSpatialBoard = () => {
     presentSurface({
       id: `board-${Date.now().toString(36)}`,
-      title: '空间画板',
+      title: t('canvas:panel.spatialBoardTitle'),
       kind: 'board',
       payload: { layout: 'free', nodes: [], edges: [] },
       source: 'user',
@@ -183,7 +183,7 @@ export function CanvasPanel() {
       }
     }
     if (registered.length === 0) {
-      toast.error('未识别到支持的音频、视频或图片文件')
+      toast.error(t('canvas:panel.unsupportedMediaFiles'))
       return
     }
     if (registered.length === 1) {
@@ -210,7 +210,7 @@ export function CanvasPanel() {
     }
     presentSurface({
       id: `board-${Date.now().toString(36)}`,
-      title: `媒体画板 (${registered.length})`,
+      title: t('canvas:panel.mediaBoardTitle', { count: registered.length }),
       kind: 'board',
       payload: {
         layout: 'grid',
@@ -221,7 +221,7 @@ export function CanvasPanel() {
           h: DEFAULT_NODE_SIZE[item.mediaKind].h,
           title: item.fileName,
           filePath: item.absPath,
-          trustScope: 'user',
+          trustScope: 'user' as const,
         })),
         edges: [],
       },
@@ -343,7 +343,7 @@ export function CanvasPanel() {
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
               >
                 <Layers className="h-3.5 w-3.5 text-foreground-secondary" />
-                <span>新建空间画板</span>
+                <span>{t('canvas:panel.newSpatialBoard')}</span>
               </button>
               <button
                 type="button"
@@ -352,7 +352,7 @@ export function CanvasPanel() {
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
               >
                 <Music className="h-3.5 w-3.5 text-foreground-secondary" />
-                <span>挂载本地语音/视频/图片…</span>
+                <span>{t('canvas:panel.mountLocalMediaMenu')}</span>
               </button>
               <button
                 type="button"
@@ -687,7 +687,7 @@ export function CanvasPanel() {
                 className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/55 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <Plus className="h-3.5 w-3.5 text-foreground-secondary" />
-                <span>新建空间画板</span>
+                <span>{t('canvas:panel.newSpatialBoard')}</span>
               </button>
               <button
                 type="button"
@@ -695,7 +695,7 @@ export function CanvasPanel() {
                 className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/55 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <Music className="h-3.5 w-3.5 text-foreground-secondary" />
-                <span>挂载本地媒体</span>
+                <span>{t('canvas:panel.mountLocalMedia')}</span>
               </button>
               <button
                 type="button"
@@ -787,8 +787,8 @@ export function CanvasPanel() {
         {panelDragOver ? (
           <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-foreground/35 bg-[var(--bg-base)]/88 backdrop-blur-sm">
             <Upload className="h-6 w-6 text-foreground/75" />
-            <div className="text-[12.5px] font-medium text-foreground">松开以路径挂载语音 / 视频 / 图片</div>
-            <div className="text-[11px] text-foreground-secondary">不复制原文件 · 原生流式播放</div>
+            <div className="text-[12.5px] font-medium text-foreground">{t('canvas:panel.dropMediaTitle')}</div>
+            <div className="text-[11px] text-foreground-secondary">{t('canvas:panel.dropMediaHint')}</div>
           </div>
         ) : null}
       </div>

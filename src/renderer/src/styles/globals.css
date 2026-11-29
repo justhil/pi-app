@@ -3825,6 +3825,8 @@ input[type='checkbox'].accent-destructive { --check-color: hsl(var(--destructive
     background: var(--bg-1);
     color: var(--text-primary);
     box-shadow: 0 10px 28px -6px rgb(0 0 0 / 0.22), 0 2px 6px -2px rgb(0 0 0 / 0.12);
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-secondary) 35%, transparent) transparent;
     opacity: 1;
     transition: opacity var(--motion-fast) ease, overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete;
   }
@@ -4814,82 +4816,3 @@ html[data-win-material] .shell-track-right:not(.shell-track-collapsed):not(.shel
   background: color-mix(in srgb, var(--chat-bg) 88%, transparent) !important;
 }
 
-
-/* Customizable select (Chromium 135+, Electron 43): every <select> opens a rounded, theme-colored
-   list instead of the OS one (square corners, system blue, and white on dark when the field is
-   transparent). In @layer base so each select's own utility classes still win for the field. */
-@layer base {
-  select,
-  ::picker(select) {
-    appearance: base-select;
-  }
-  select {
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-  }
-  select::picker-icon {
-    content: '';
-    width: 10px;
-    height: 10px;
-    margin-inline-start: auto;
-    background-color: currentColor;
-    opacity: 0.55;
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
-    transition: rotate 160ms ease;
-  }
-  select:open::picker-icon {
-    rotate: 180deg;
-  }
-  ::picker(select) {
-    margin-block: 4px;
-    padding: 4px;
-    max-height: min(360px, 60vh);
-    overflow-y: auto;
-    border: 1px solid color-mix(in srgb, var(--border-base) 85%, transparent);
-    border-radius: 10px;
-    background: hsl(var(--popover));
-    box-shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.38);
-    /* A colored thin scrollbar drops the Windows arrow buttons. */
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--text-secondary) 35%, transparent) transparent;
-  }
-  /* Options inherit from the field (right-aligned, muted on inline pickers): reset to list text. */
-  select option {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 28px;
-    padding: 4px 10px 4px 8px;
-    border-radius: 6px;
-    color: hsl(var(--popover-foreground));
-    font-size: 12.5px;
-    font-weight: 400;
-    text-align: start;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  select option:hover,
-  select option:focus-visible {
-    background: var(--bg-hover);
-    outline: none;
-  }
-  select option:checked {
-    background: color-mix(in srgb, var(--bg-hover) 70%, transparent);
-    font-weight: 500;
-  }
-  select option::checkmark {
-    color: var(--brand);
-  }
-  select option:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  select optgroup {
-    padding-top: 4px;
-    color: var(--text-secondary);
-    font-size: 11.5px;
-    font-weight: 600;
-  }
-}
