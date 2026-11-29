@@ -32,7 +32,7 @@
     "regress:composer-undo": "node scripts/regression/composer-undo.mjs"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.0.2",
+    "@earendil-works/pi-coding-agent": "1.7.0",
     "@fluentui/react-icons": "2.0.334",
     "@hugeicons/core-free-icons": "4.2.3",
     "@hugeicons/react": "1.1.9",
@@ -95,6 +95,7 @@
     "electron": "^43.7.7",
     "electron-builder": "^26.15.3",
     "electron-vite": "^6.0.0-beta.1",
+    "esbuild": "0.28.2",
     "eslint": "^9.17.0",
     "eslint-plugin-react-hooks": "^5.1.0",
     "jsdom": "^25.0.1",
@@ -110,9 +111,10 @@
   "allowScripts": {
     "better-sqlite3@12.11.1": true,
     "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
     "electron-winstaller@5.4.0": true,
     "@google/genai@1.52.0": true,
-    "protobufjs@7.6.5": true,
+    "protobufjs@7.6.6": true,
     "electron@43.7.7": true
   }
 }

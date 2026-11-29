@@ -22,7 +22,9 @@ describe('electron-builder Pi SDK asarUnpack closure (#140)', () => {
       '@earendil-works/pi-ai',
       '@earendil-works/pi-agent-core',
       '@earendil-works/pi-tui',
-      '@earendil-works/chord',
+      '@earendil-works/pi-mcp',
+      '@earendil-works/pi-codemode',
+      '@earendil-works/pi-schema',
       'typebox',
       'yaml',
       'jiti',
@@ -33,9 +35,12 @@ describe('electron-builder Pi SDK asarUnpack closure (#140)', () => {
       assert.ok(pkgs.has(required), `Expected ${required} in Pi SDK asarUnpack closure`)
     }
 
-    assert.ok(
+    // Since pi 1.7 the SDK no longer depends on @earendil-works/chord (which pulled in esbuild);
+    // esbuild is only a build-time devDependency of the app, so its binaries stay out of the closure.
+    assert.equal(
       Array.from(pkgs).some((name) => name.startsWith('@esbuild/')),
-      'Expected @esbuild/* platform packages in Pi SDK asarUnpack closure',
+      false,
+      'Did not expect @esbuild/* platform packages in the Pi SDK closure',
     )
 
     for (const uiOnly of ['react', 'mermaid', 'lucide-react']) {

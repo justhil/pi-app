@@ -1,5 +1,6 @@
 import type { SettingsManager } from '@earendil-works/pi-coding-agent'
 import { patchPiCompactionTokens, type SettingsManagerLike } from './worker-compaction-patch'
+import { setCacheNotices } from './pi-cache-notices'
 
 const TOOL_ENTRY = /^[+-]?[A-Za-z_][A-Za-z0-9_]*$/
 const THINKING_LEVELS = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
@@ -163,7 +164,7 @@ export async function applyPiSettingsPatch(
   if (patch.modelThinkingLevels !== undefined) {
     setModelThinkingLevels(sm, normalizeModelThinkingLevels(patch.modelThinkingLevels))
   }
-  if (patch.showCacheMissNotices !== undefined) sm.setShowCacheMissNotices(Boolean(patch.showCacheMissNotices))
+  if (patch.showCacheMissNotices !== undefined) setCacheNotices(sm, Boolean(patch.showCacheMissNotices))
   if (patch.websocketConnectTimeoutMs !== undefined) {
     setRawGlobalSetting(sm, 'websocketConnectTimeoutMs', nonNegativeInt(patch.websocketConnectTimeoutMs, 'websocketConnectTimeoutMs'))
   }

@@ -4,6 +4,8 @@
  * worker is running, e.g. right after launch in a temp-chat draft).
  */
 
+import { getCacheNotices } from './pi-cache-notices'
+
 /* eslint-disable @typescript-eslint/no-explicit-any -- SettingsManager comes from whichever pi SDK is active */
 type AnySettingsManager = any
 
@@ -61,7 +63,7 @@ export function piSettingsSnapshot(sm: AnySettingsManager): Record<string, unkno
     skillPaths: sm.getSkillPaths(),
     sessionDir: sm.getSessionDir(),
     isProjectTrusted: sm.isProjectTrusted?.(),
-    showCacheMissNotices: sm.getShowCacheMissNotices?.() ?? false,
+    showCacheMissNotices: getCacheNotices(sm),
     websocketConnectTimeoutMs: sm.getWebSocketConnectTimeoutMs?.(),
     retryMaxAgentDelayMs: globalField<{ maxAgentDelayMs?: number }>(sm, 'retry')?.maxAgentDelayMs,
     cacheWarming: globalField<string>(sm, 'cacheWarming'),
