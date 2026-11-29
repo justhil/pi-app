@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
+import { Clipboard, Plus, RefreshCw } from '@renderer/components/icons'
 import { SettingsPageHeader } from './settings-shell'
 import { SettingRow, SettingsSection, Toggle } from './settings-page-shared'
 import { btnCompact, btnOutline, btnPrimary, inputCls, selectCls, textareaCls } from './settings-controls'
@@ -113,10 +114,12 @@ export function McpSettingsPanel() {
         description={t('settings:mcp.description')}
         action={
           <div className="flex items-center gap-1.5">
-            <button type="button" className={btnCompact} disabled={checking || !servers.length} onClick={() => void refreshStatus()}>
+            <button type="button" className={btnOutline} disabled={checking || !servers.length} onClick={() => void refreshStatus()}>
+              <RefreshCw className={cn('h-3.5 w-3.5', checking && 'animate-spin')} strokeWidth={1.8} />
               {checking ? t('settings:mcp.checking') : t('settings:mcp.checkStatus')}
             </button>
-            <button type="button" className={btnCompact} onClick={() => setImporting({ text: '', scope: 'global' })}>
+            <button type="button" className={btnOutline} onClick={() => setImporting({ text: '', scope: 'global' })}>
+              <Clipboard className="h-3.5 w-3.5" strokeWidth={1.8} />
               {t('settings:mcp.import')}
             </button>
             <button
@@ -124,6 +127,7 @@ export function McpSettingsPanel() {
               className={btnOutline}
               onClick={() => setEditing({ scope: 'global', form: emptyForm(), base: {} })}
             >
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.8} />
               {t('settings:mcp.add')}
             </button>
           </div>

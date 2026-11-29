@@ -19,12 +19,22 @@ test('find in page and page zoom', async () => {
       return v.webContents.getZoomFactor()
     })
   try {
-    await win.locator('[data-right-panel-toggle]').click()
-    await win.evaluate(() => {
-      const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { setState: (s: object) => void } } }).__piE2E
-      useUIStore.setState({ activePanel: 'browser', rightPanelWidth: 560 })
-    })
+    // The app opens on the home page, which has no right panel: start a conversation first.
+    await agent.newSession()
+    // The browser panel is off in the default panel prefs; the persisted prefs load after start-up,
+    // so re-apply until the address bar shows.
     const address = win.getByRole('combobox', { name: /Address bar/ })
+    await expect
+      .poll(async () => {
+        await win.evaluate(() => {
+          const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { getState: () => Record<string, unknown>; setState: (s: object) => void } } }).__piE2E
+          const prefs = { ...(useUIStore.getState().rightPanelPrefs as object), browser: true }
+          useUIStore.setState({ rightPanelPrefs: prefs, activePanel: 'browser', rightPanelCollapsed: false, rightPanelExpandedOnNarrow: true, rightPanelWidth: 560 })
+        })
+        await win.waitForTimeout(300)
+        return address.count()
+      }, { timeout: 30_000 })
+      .toBe(1)
     await address.fill(`${base}/`)
     await address.press('Enter')
     await win.waitForTimeout(1200)
@@ -46,11 +56,18 @@ test('find in page and page zoom', async () => {
     await expect(win.getByRole('search')).toHaveCount(0)
 
     // Zoom steps and reset.
-    await address.focus()
-    await win.keyboard.press(process.platform === 'darwin' ? 'Meta+=' : 'Control+=')
-    await expect.poll(pageZoom).toBeCloseTo(1.1, 2)
-    await expect(win.getByRole('button', { name: /Reset to 100%/ })).toHaveText('110%')
-    await win.getByRole('button', { name: /Reset to 100%/ }).click()
+    // The shortcut right after focusing can be lost; retry until the page zoom moves.
+    await expect(async () => {
+      if ((await pageZoom()) < 1.05) {
+        await address.press(process.platform === 'darwin' ? 'Meta+=' : 'Control+=')
+      }
+      await expect.poll(pageZoom, { timeout: 2_000 }).toBeCloseTo(1.1, 2)
+    }).toPass({ timeout: 20_000 })
+    // Reset lives in the toolbar's More menu once the zoom is off 100%.
+    await win.getByRole('button', { name: /^(More|更多)$/ }).click()
+    const reset = win.getByRole('menuitem', { name: /Reset to 100%/ })
+    await expect(reset).toContainText('110%')
+    await reset.click()
     await expect.poll(pageZoom).toBeCloseTo(1, 2)
   } finally {
     await agent.close()

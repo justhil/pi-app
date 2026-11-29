@@ -20,6 +20,7 @@ import { cn } from '@renderer/lib/utils'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { Switch } from '@renderer/components/ui/switch'
 import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
+import { SettingsEmpty } from '@renderer/features/settings/settings-page-shared'
 import { useSettingsDirtySlice } from '@renderer/features/settings/use-settings-dirty-slice'
 import { notifySettingsDirtyChanged } from '@renderer/features/settings/settings-dirty-registry'
 import { btnOutline, btnPrimary, inputCls, textareaCls } from '@renderer/features/settings/settings-controls'
@@ -352,7 +353,7 @@ export function SkillsSettingsPanel() {
     <div className="w-full">
       <SettingsPageHeader
         title={t('settings:skills.title')}
-        description={t('settings:skills.hint')}
+        description={t('settings:skills.description')}
         action={
           <button
             type="button"
@@ -379,29 +380,20 @@ export function SkillsSettingsPanel() {
           <span className="sr-only">{t('settings:skills.search')}</span>
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/65" />
           <input
-            className={cn(inputCls, 'min-h-11 pl-9 font-sans')}
+            className={cn(inputCls, 'h-9 pl-9 font-sans')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t('settings:skills.search')}
           />
         </label>
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('settings:skills.filterLabel')}>
-          {filters.map((key) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
-              className={cn(
-                'settings-chip min-h-11 rounded-md border px-3 text-xs',
-                filter === key
-                  ? 'border-primary/45 bg-primary/8 font-medium text-foreground'
-                  : 'border-border/70 text-muted-foreground',
-              )}
-            >
-              {t(`settings:skills.filter.${key}`)}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="settings-seg" role="group" aria-label={t('settings:skills.filterLabel')}>
+            {filters.map((key) => (
+              <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                {t(`settings:skills.filter.${key}`)}
+              </button>
+            ))}
+          </div>
           <span className="ml-auto text-xs tabular-nums text-muted-foreground/70">
             {t('settings:skills.catalogSummary', { enabled: enabledCount, total: skills.length })}
             {changedCount > 0 || presentationChanged
@@ -432,11 +424,7 @@ export function SkillsSettingsPanel() {
           ))}
         </div>
       ) : displayRows.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-border/60 px-4 py-8 text-center">
-          <Search className="mx-auto h-5 w-5 text-muted-foreground/45" strokeWidth={1.5} />
-          <p className="mt-2 text-sm font-medium text-foreground">{t('settings:skills.empty')}</p>
-          <p className="mt-1 text-xs text-muted-foreground/70">{t('settings:skills.emptyHint')}</p>
-        </div>
+        <SettingsEmpty icon={Search} title={t('settings:skills.empty')} hint={t('settings:skills.emptyHint')} />
       ) : (
         <ul className="overflow-hidden rounded-lg border border-border/50 bg-card/20">
           {displayRows.map((skill, index) => {

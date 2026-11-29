@@ -63,7 +63,7 @@ function CacheWarmingRow() {
           <div
             role="radiogroup"
             aria-label={t('composer:tools.cacheWarming.name')}
-            className="mt-1 flex gap-0.5 rounded-md bg-[var(--bg-hover)] p-0.5"
+            className="menu-seg mt-1"
           >
             {CACHE_MODES.map((m) => (
               <button
@@ -73,10 +73,6 @@ function CacheWarmingRow() {
                 aria-checked={mode === m}
                 disabled={mode === null}
                 onClick={() => choose(m)}
-                className={cn(
-                  'flex-1 whitespace-nowrap rounded-[5px] px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:text-foreground',
-                  mode === m && 'bg-background text-foreground shadow-[0_0_0_0.5px_var(--border)] dark:bg-[#46474d]',
-                )}
               >
                 {t(`composer:tools.cacheWarming.${m}`)}
               </button>
@@ -121,32 +117,28 @@ function BrowserModeRow({ builtin, chrome, enabled, sessionFile }: { builtin: Ca
         <div className="min-w-0 flex-1">
           <div className="text-[12px] text-foreground">{t('composer:tools.browserMode.label')}</div>
           <div className="text-[10.5px] leading-4 text-muted-foreground/70">{t(`composer:tools.browserMode.desc.${mode}`)}</div>
+          <div role="radiogroup" aria-label={t('composer:tools.browserMode.label')} className="menu-seg mt-1">
+            {options.map((o) => {
+              const disabled = !!o.info && !o.info.available
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === o.id}
+                  disabled={disabled}
+                  title={disabled && o.info?.reason ? t(`composer:tools.reasons.${o.info.reason}`) : undefined}
+                  onClick={() => pick(o.id)}
+                >
+                  {t(`composer:tools.browserMode.${o.id}`)}
+                </button>
+              )
+            })}
+          </div>
+          {cost ? <div className="mt-1 text-[10px] tabular-nums text-muted-foreground/55">{cost}</div> : null}
+          {unavailable.map((o) => (o.info?.reason ? <div key={o.id} className="mt-0.5 text-[10px] leading-4 text-muted-foreground/55">{t(`composer:tools.browserMode.${o.id}`)}{t('common:colon')}{t(`composer:tools.reasons.${o.info.reason}`)}</div> : null))}
         </div>
       </div>
-      <div role="radiogroup" aria-label={t('composer:tools.browserMode.label')} className="mt-1.5 flex rounded-md border border-border/60 p-0.5">
-        {options.map((o) => {
-          const disabled = !!o.info && !o.info.available
-          return (
-            <button
-              key={o.id}
-              type="button"
-              role="radio"
-              aria-checked={mode === o.id}
-              disabled={disabled}
-              title={disabled && o.info?.reason ? t(`composer:tools.reasons.${o.info.reason}`) : undefined}
-              onClick={() => pick(o.id)}
-              className={cn(
-                'flex-1 rounded px-1.5 py-1 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                mode === o.id ? 'bg-primary text-primary-foreground' : 'text-foreground-secondary hover:bg-[var(--bg-hover)]',
-              )}
-            >
-              {t(`composer:tools.browserMode.${o.id}`)}
-            </button>
-          )
-        })}
-      </div>
-      {cost ? <div className="mt-1 text-[10px] tabular-nums text-muted-foreground/55">{cost}</div> : null}
-      {unavailable.map((o) => (o.info?.reason ? <div key={o.id} className="mt-0.5 text-[10px] leading-4 text-muted-foreground/55">{t(`composer:tools.browserMode.${o.id}`)}{t('common:colon')}{t(`composer:tools.reasons.${o.info.reason}`)}</div> : null))}
     </div>
   )
 }

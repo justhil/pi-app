@@ -1,3 +1,4 @@
+import { NumberInput } from '@renderer/components/ui/number-input'
 import {
   useCallback,
   useEffect,
@@ -172,6 +173,26 @@ export function BrowserPanel() {
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState(false)
   const [highlight, setHighlight] = useState(0)
+  // Esc returns the page from over the chat to the side panel (not while a dialog, menu or field has it).
+  useEffect(() => {
+    if (!browserChatExpand) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"], input, textarea, [contenteditable="true"]')) return
+      event.preventDefault()
+      useUIStore.setState({ browserChatExpand: false })
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [browserChatExpand])
+  // A tab switch while the address bar is focused shows that tab's address, not the old draft
+  // (e.g. closing a fresh new tab used to leave the bar empty over the page shown again).
+  const draftTabRef = useRef(activeTabId)
+  useEffect(() => {
+    if (draftTabRef.current === activeTabId) return
+    draftTabRef.current = activeTabId
+    if (editing) setDraft(pageShown ? (activeTab?.url ?? '') : '')
+  }, [activeTabId, editing, pageShown, activeTab?.url])
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory)
   const [devServers, setDevServers] = useState<Array<{ url: string; label: string }>>([])
   const [searchUrl, setSearchUrl] = useState(browserSearchUrl(undefined))
@@ -1056,8 +1077,7 @@ export function BrowserPanel() {
                     {(['width', 'height'] as const).map((key, i) => (
                       <label key={key} className="flex items-center gap-1">
                         {i > 0 ? <span className="text-foreground-tertiary">×</span> : null}
-                        <input
-                          type="number"
+                        <NumberInput
                           aria-label={t(`viewport.${key}`)}
                           defaultValue={viewportMode[key]}
                           min={key === 'width' ? 320 : 240}

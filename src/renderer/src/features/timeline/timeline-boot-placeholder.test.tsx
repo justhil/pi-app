@@ -92,6 +92,6 @@ describe('Timeline boot placeholder scoping', () => {
     const { container } = render(<Timeline />)
     const placeholders = container.querySelectorAll('.reply-placeholder')
     expect(placeholders).toHaveLength(1)
-    expect(screen.getByText(/回复未完成/)).toBeInTheDocument()
+    expect(screen.getByText('timeline:interruptedEmpty')).toBeInTheDocument()
   })
 })

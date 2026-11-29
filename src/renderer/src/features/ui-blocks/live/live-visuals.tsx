@@ -1,4 +1,5 @@
 import { useId, useMemo } from 'react'
+import i18n from '@renderer/lib/i18n'
 import { formulaToLatex, type ResolvedNode } from '../engine'
 import { useUiBlockKatex } from '../katex-lazy'
 import { LIVE_TONES, type LiveTone, readNumber, readText, useLiveBlock } from './live-context'
@@ -179,7 +180,7 @@ export function LiveScene({ node }: { node: ResolvedNode }) {
         viewBox={`0 0 ${width} ${height}`}
         className="uib-scene-svg"
         role="img"
-        aria-label={readText(node.props, 'label') ?? '示意图'}
+        aria-label={readText(node.props, 'label') ?? i18n.t('timeline:uiBlock.live.diagram')}
       >
         <defs>
           {Array.from(usedTones, (tone) => (

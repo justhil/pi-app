@@ -1,6 +1,7 @@
 {
   "title": "SSH Remote Connection (VPS)",
   "description": "Run pi on an SSH host and share its ~/.pi/agent conversations with the terminal.",
+  "hostsTitle": "Hosts",
   "configDescription": "Hosts are loaded from ~/.ssh/config. Enable a host to use it as the runtime.",
   "refreshHosts": "Refresh hosts",
   "addHost": "Add host",

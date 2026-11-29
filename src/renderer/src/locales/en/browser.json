@@ -22,6 +22,8 @@
     "tabs": "Tabs",
     "expand": "Expand",
     "collapse": "Collapse",
+    "expandOverChat": "Expand over chat",
+    "collapseFromChat": "Back to side panel",
     "more": "More",
     "reopenTab": "Reopen closed tab",
     "nothingToReopen": "No recently closed tabs to reopen"

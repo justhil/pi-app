@@ -49,12 +49,13 @@ test.describe('Russian locale layout', () => {
       const placeholder = await editor.getAttribute('data-placeholder')
       expect(['Сообщение или / команда', 'Первое сообщение станет названием']).toContain(placeholder)
       await expect(win.locator('button[aria-label="Новая сессия"]').first()).toBeVisible()
-      await expect(win.locator('button:has-text("Настройки")').first()).toBeVisible()
-      await expect(win.locator('button[aria-label="Активность сессий"]').first()).toBeVisible()
+      // The rail buttons are icon-only: their Russian names live in aria-label.
+      await expect(win.locator('button[aria-label="Настройки"]').first()).toBeVisible()
+      await expect(win.locator('button[aria-label="Уведомления"]').first()).toBeVisible()
       const chromeClip = await auditClip(win)
       expect(chromeClip, 'sidebar and composer chrome clip Russian labels').toEqual([])
 
-      await win.locator('button:has-text("Настройки")').first().click()
+      await win.locator('button[aria-label="Настройки"]').first().click()
       await expect(win.getByText('Основные', { exact: true }).first()).toBeVisible()
       await expect(win.getByText('Внешний вид', { exact: true }).first()).toBeVisible()
       await expect(win.getByText('Модели', { exact: true }).first()).toBeVisible()
@@ -134,10 +135,10 @@ test.describe('Russian locale layout', () => {
     try {
       await agent.newSession()
 
-      // Notification board (status bar button) - long Russian hints.
-      await win.locator('button[aria-label="Активность сессий"]').first().click()
+      // Notification inbox (rail bell) - long Russian hints.
+      await win.locator('button[aria-label="Уведомления"]').first().click()
       await win.waitForTimeout(600)
-      await expect(win.getByText('Диалоги не ждут вашего внимания').first()).toBeVisible()
+      await expect(win.getByText('Нет уведомлений').first()).toBeVisible()
       await win.screenshot({ path: path.join(SHOT_DIR, 'board.png') })
       expect(await auditClip(win), 'notification board clips Russian labels').toEqual([])
       await win.keyboard.press('Escape')
@@ -151,15 +152,25 @@ test.describe('Russian locale layout', () => {
       await win.screenshot({ path: path.join(SHOT_DIR, 'slash-popover.png') })
       expect(await auditClip(win), 'slash popover clips Russian labels').toEqual([])
       await win.keyboard.press('Escape')
-      await editor.click()
-      await win.keyboard.press('Control+A')
-      await win.keyboard.press('Delete')
-      await win.keyboard.type('@')
-      await expect(win.locator('[data-file-search-idx]').first()).toBeVisible()
-      await win.waitForTimeout(400)
-      await win.screenshot({ path: path.join(SHOT_DIR, 'file-popover.png') })
-      expect(await auditClip(win), 'file search popover clips Russian labels').toEqual([])
-      await win.keyboard.press('Escape')
+      // `@` file search runs the `fd` binary (pi's managed copy or PATH); the isolated test
+      // agent dir has none, so only check the popover where search can actually run.
+      const fileSearch = (await win.evaluate(
+        (root) => (window as unknown as { piDesktop: { invoke: (c: string, r: unknown) => Promise<unknown> } }).piDesktop.invoke('ipc:workspace.fs.search', { workspaceRoot: root, query: '', maxResults: 1 }),
+        agent.project,
+      )) as { ok?: boolean; error?: string }
+      if (fileSearch?.ok) {
+        await editor.click()
+        await win.keyboard.press('Control+A')
+        await win.keyboard.press('Delete')
+        await win.keyboard.type('@')
+        await expect(win.locator('[data-file-search-idx]').first()).toBeVisible()
+        await win.waitForTimeout(400)
+        await win.screenshot({ path: path.join(SHOT_DIR, 'file-popover.png') })
+        expect(await auditClip(win), 'file search popover clips Russian labels').toEqual([])
+        await win.keyboard.press('Escape')
+      } else {
+        test.info().annotations.push({ type: 'skipped-step', description: `file search popover: ${fileSearch?.error ?? 'unavailable'}` })
+      }
 
       // Session tree overlay (Esc Esc in an empty composer, like TUI /tree).
       await editor.click()
@@ -182,7 +193,7 @@ test.describe('Russian locale layout', () => {
       await win.keyboard.press('Escape')
 
       // Settings sections with the widest Russian labels.
-      await win.locator('button:has-text("Настройки")').first().click()
+      await win.locator('button[aria-label="Настройки"]').first().click()
       // Sidebar navigation must show every section name in full (no ellipsis cut).
       const navCut = await win.evaluate(`(() => {
         const out = []
@@ -200,7 +211,6 @@ test.describe('Russian locale layout', () => {
         'Промпты': 'prompts',
         'Runtime': 'runtime',
         'Скиллы': 'skills',
-        'Голос': 'voice',
         'Мобильные': 'mobile',
         'Расширения': 'extensions',
         'Правые панели': 'right-panels',

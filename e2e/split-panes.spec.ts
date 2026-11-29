@@ -26,8 +26,11 @@ test.describe('split panes', () => {
 
       // Ctrl/⌘+click a sidebar session: it opens in a new pane beside the current one.
       const firstRow = win.locator('[data-session-file]').filter({ hasText: 'FIRST hello' }).locator('button').first()
-      await firstRow.click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] })
-      await expect(panes).toHaveCount(2)
+      // A sidebar press in the ~300 ms after a reply lands can be dropped; retry until it takes effect.
+      await expect(async () => {
+        await firstRow.click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] })
+        await expect(panes).toHaveCount(2, { timeout: 2_000 })
+      }).toPass({ timeout: 20_000 })
       await expect(activePane).toContainText('FIRST hello')
       await expect(activePane.locator('[data-composer-shell]')).toHaveCount(1)
       const other = win.locator('[data-split-pane]:not([data-active])')

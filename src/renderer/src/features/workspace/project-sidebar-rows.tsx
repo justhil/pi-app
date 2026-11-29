@@ -1,3 +1,4 @@
+import i18n from '@renderer/lib/i18n'
 import { requestOpenInPane, startSessionDrag } from '@renderer/features/split/split-dnd'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -23,7 +24,7 @@ export function formatCompactSessionAge(ts: number): string {
   if (!ts || !Number.isFinite(ts)) return ''
   const diff = Math.max(0, Date.now() - ts)
   const mins = Math.floor(diff / 60_000)
-  if (mins < 1) return '刚刚'
+  if (mins < 1) return i18n.t('common:sidebar.activeDrawer.justNow')
   if (mins < 60) return `${mins}m`
   const hours = Math.floor(mins / 60)
   if (hours < 24) return `${hours}h`

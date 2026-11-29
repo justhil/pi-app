@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, ChevronDown, ChevronRight, Clipboard, Copy, RotateCcw, X } from '@renderer/components/icons'
 import { useTranslation } from 'react-i18next'
@@ -372,7 +372,7 @@ function PresetCard({ preset, variant, selected, onPick }: { preset: ThemePreset
       onClick={onPick}
       className={cn('theme-preset-card group flex flex-col gap-1.5 rounded-lg p-1.5 text-left', selected && 'theme-preset-card--selected')}
     >
-      <div className="flex h-[58px] overflow-hidden rounded-md border" style={{ background: surface, borderColor: mixColors(surface, ink, 0.12) }} aria-hidden>
+      <div className="flex h-[46px] overflow-hidden rounded-md border" style={{ background: surface, borderColor: mixColors(surface, ink, 0.12) }} aria-hidden>
         <div className="w-[26%] shrink-0" style={{ background: sidebar }}>
           <div className="mx-1.5 mt-2 h-1 rounded-full" style={{ background: mixColors(sidebar, ink, 0.25) }} />
           <div className="mx-1.5 mt-1 h-1 w-2/3 rounded-full" style={{ background: mixColors(sidebar, ink, 0.18) }} />
@@ -671,7 +671,7 @@ function ThemeLivePreviewCard({
   )
 }
 
-function ThemeVariantSection({ variant, theme, onChange }: ThemeVariantSectionProps) {
+function ThemeVariantSection({ variant, theme, onChange, switcher }: ThemeVariantSectionProps & { switcher?: ReactNode }) {
   const { t } = useTranslation()
   const configured = theme[variant]
   const [importOpen, setImportOpen] = useState(false)
@@ -734,6 +734,7 @@ function ThemeVariantSection({ variant, theme, onChange }: ThemeVariantSectionPr
         description={t(`settings:appearance.variant${variant === 'light' ? 'LightDesc' : 'DarkDesc'}`)}
         action={
           <div className="flex items-center gap-1">
+            {switcher}
             <button type="button" className={cn(btnCompact, 'min-h-9')} onClick={() => setImportOpen(true)}>
               <Clipboard className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
               {t('settings:appearance.importTheme')}
@@ -751,7 +752,7 @@ function ThemeVariantSection({ variant, theme, onChange }: ThemeVariantSectionPr
         }
       >
         <div className="settings-row">
-          <div role="radiogroup" aria-label={t('settings:appearance.preset')} className="grid w-full grid-cols-2 gap-2 sm:grid-cols-4">
+          <div role="radiogroup" aria-label={t('settings:appearance.preset')} className="grid w-full grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
             {presets.map((p) => (
               <PresetCard key={p.id} preset={p} variant={variant} selected={selectedPreset === p.id} onPick={() => handlePreset(p.id)} />
             ))}
@@ -1188,39 +1189,19 @@ const CSS_VARIABLES: { name: string; key: string }[] = [
   { name: '--diff-removed', key: 'varDiffRemoved' },
 ]
 
-export function AppearanceThemeEditor() {
+/** Custom CSS override. Collapsed behind an expander unless shown on its own page. */
+function CustomCssSection({ collapsible }: { collapsible: boolean }) {
   const { t } = useTranslation()
-  const { draft, setCustomTheme, setCustomCssOverride } = useSettingsDraft()
-  const [advancedOpen, setAdvancedOpen] = useState(false)
-
+  const { draft, setCustomCssOverride } = useSettingsDraft()
+  const [expanded, setExpanded] = useState(false)
+  const advancedOpen = !collapsible || expanded
+  const setAdvancedOpen = setExpanded
   return (
-    <div className="flex flex-col gap-8">
-      <AppearanceThemeLibrary
-        theme={draft.customTheme}
-        customCss={draft.customCssOverride}
-        onApplyPack={(nextTheme, nextCss) => {
-          setCustomTheme(nextTheme)
-          if (typeof nextCss === 'string') {
-            setCustomCssOverride({ enabled: Boolean(nextCss.trim()), css: nextCss })
-          }
-        }}
-      />
-      <ThemeVariantSection variant="light" theme={draft.customTheme} onChange={setCustomTheme} />
-      <ThemeVariantSection variant="dark" theme={draft.customTheme} onChange={setCustomTheme} />
-
-      <div className="flex items-start gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-        <div className="flex flex-col gap-1">
-          <p>{t('settings:appearance.shikiHint')}</p>
-          <p>{t('settings:appearance.unsupportedHint')}</p>
-        </div>
-      </div>
-
       <SettingsSection
         title={t('settings:appearance.advanced')}
         description={t('settings:appearance.advancedDesc')}
         action={
-          <button
+          !collapsible ? undefined : <button
             type="button"
             className={btnCompact}
             aria-expanded={advancedOpen}
@@ -1307,6 +1288,83 @@ export function AppearanceThemeEditor() {
           </div>
         ) : null}
       </SettingsSection>
+  )
+}
+
+function ThemeSupportHint() {
+  const { t } = useTranslation()
+  return (
+      <div className="flex items-start gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+        <div className="flex flex-col gap-1">
+          <p>{t('settings:appearance.shikiHint')}</p>
+          <p>{t('settings:appearance.unsupportedHint')}</p>
+        </div>
+      </div>
+
+  )
+}
+
+/** The current mode's theme slot (presets + editor), with a switch to edit the other one. */
+export function AppearanceThemePresets() {
+  const { t } = useTranslation()
+  const { draft, setCustomTheme } = useSettingsDraft()
+  const systemDark = typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+  const active: ThemeVariantKey = draft.theme === 'system' ? (systemDark ? 'dark' : 'light') : draft.theme === 'dark' ? 'dark' : 'light'
+  const [variant, setVariant] = useState<ThemeVariantKey>(active)
+  useEffect(() => setVariant(active), [active])
+  const switcher = (
+    <div className="settings-seg mr-1" role="group" aria-label={t('settings:appearance.preset')}>
+      {(['light', 'dark'] as const).map((v) => (
+        <button key={v} type="button" aria-pressed={variant === v} onClick={() => setVariant(v)}>
+          {t(`settings:appearance.theme${v === 'light' ? 'Light' : 'Dark'}`)}
+        </button>
+      ))}
+    </div>
+  )
+  return <ThemeVariantSection key={variant} variant={variant} theme={draft.customTheme} onChange={setCustomTheme} switcher={switcher} />
+}
+
+/** Theme packs, CSS snippets, custom CSS and the support notes: everything past presets. */
+export function AppearanceAdvancedSettings() {
+  const { draft, setCustomTheme, setCustomCssOverride } = useSettingsDraft()
+  return (
+    <div className="flex flex-col gap-8">
+      <AppearanceThemeLibrary
+        theme={draft.customTheme}
+        customCss={draft.customCssOverride}
+        onApplyPack={(nextTheme, nextCss) => {
+          setCustomTheme(nextTheme)
+          if (typeof nextCss === 'string') {
+            setCustomCssOverride({ enabled: Boolean(nextCss.trim()), css: nextCss })
+          }
+        }}
+      />
+      <CustomCssSection collapsible={false} />
+      <ThemeSupportHint />
+    </div>
+  )
+}
+
+export function AppearanceThemeEditor() {
+  const { draft, setCustomTheme, setCustomCssOverride } = useSettingsDraft()
+
+  return (
+    <div className="flex flex-col gap-8">
+      <AppearanceThemeLibrary
+        theme={draft.customTheme}
+        customCss={draft.customCssOverride}
+        onApplyPack={(nextTheme, nextCss) => {
+          setCustomTheme(nextTheme)
+          if (typeof nextCss === 'string') {
+            setCustomCssOverride({ enabled: Boolean(nextCss.trim()), css: nextCss })
+          }
+        }}
+      />
+      <ThemeVariantSection variant="light" theme={draft.customTheme} onChange={setCustomTheme} />
+      <ThemeVariantSection variant="dark" theme={draft.customTheme} onChange={setCustomTheme} />
+      <ThemeSupportHint />
+      <CustomCssSection collapsible />
     </div>
   )
 }

@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { ipcClient } from '@renderer/lib/ipc-client'
-import { btnOutline, selectCls } from '@renderer/features/settings/settings-controls'
-import { SettingRow } from '@renderer/features/settings/settings-page-shared'
+import { btnOutline } from '@renderer/features/settings/settings-controls'
+import { Seg, SettingRow } from '@renderer/features/settings/settings-page-shared'
 
 type Site = { host: string; bytes: number; updatedAt: number }
 type ChromeStatus = { enabled: boolean; listening: boolean; port: number; connected: boolean; browser: string | null; pairingCode: string | null; extensionPath: string }
@@ -39,10 +39,11 @@ function MyChromeSettings() {
   return (
     <>
       <SettingRow label={t('settings.chrome')} description={t('settings.chromeDesc')}>
-        <select className={selectCls} value={status.enabled ? 'on' : 'off'} onChange={(e) => void toggle(e.target.value === 'on')}>
-          <option value="off">{t('settings.agentCdpOff')}</option>
-          <option value="on">{t('settings.chromeOn')}</option>
-        </select>
+        <Seg
+          value={status.enabled ? 'on' : 'off'}
+          options={[{ id: 'off', label: t('settings.agentCdpOff') }, { id: 'on', label: t('settings.chromeOn') }]}
+          onChange={(v) => void toggle(v === 'on')}
+        />
       </SettingRow>
       {status.enabled ? (
         <div className="-mt-1 mb-2 space-y-2 rounded-md border border-border/50 px-3 py-2.5 text-[12px]">
@@ -114,10 +115,11 @@ export function AgentBrowserSettings() {
     <>
       <MyChromeSettings />
       <SettingRow label={t('settings.agentCdp')} description={t('settings.agentCdpDesc')}>
-        <select className={selectCls} value={cdp} onChange={(e) => saveCdp(e.target.value as 'auto' | 'off')}>
-          <option value="auto">{t('settings.agentCdpAuto')}</option>
-          <option value="off">{t('settings.agentCdpOff')}</option>
-        </select>
+        <Seg
+          value={cdp}
+          options={[{ id: 'auto', label: t('settings.agentCdpAuto') }, { id: 'off', label: t('settings.agentCdpOff') }]}
+          onChange={(v) => saveCdp(v as 'auto' | 'off')}
+        />
       </SettingRow>
       <SettingRow label={t('settings.siteNotes')} description={t('settings.siteNotesDesc')}>
         {sites.length === 0 ? <span className="text-[12px] text-muted-foreground">{t('settings.siteNotesEmpty')}</span> : null}

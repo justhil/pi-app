@@ -1,3 +1,4 @@
+import i18n from '@renderer/lib/i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -54,7 +55,7 @@ function formatRelativeTime(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime()
   if (!Number.isFinite(ms) || ms < 0) return ''
   const mins = Math.floor(ms / 60_000)
-  if (mins < 1) return '刚刚'
+  if (mins < 1) return i18n.t('common:sidebar.activeDrawer.justNow')
   if (mins < 60) return `${mins}m`
   const hours = Math.floor(mins / 60)
   if (hours < 24) return `${hours}h`

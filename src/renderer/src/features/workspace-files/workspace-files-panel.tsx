@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { ChevronLeft, ChevronRight, Eye, EyeOff, Maximize2, Minus, Search } from '@renderer/components/icons'
+import { ChevronRight, Eye, EyeOff, Maximize2, FolderTree, Minus, Search } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useRightPanelHidden } from '@renderer/lib/use-right-panel-hidden'
@@ -142,7 +142,8 @@ export function WorkspaceFilesPanel() {
     }
   }, [workspaceFileToOpen, workspaceRoot, onSelectPath])
 
-  const chromeTrailing = (
+  // Both controls act on an open preview, so they only appear once a file is open.
+  const chromeTrailing = previewPath || filesPreviewChatExpand ? (
     <>
       <button
         ref={expandButtonRef}
@@ -154,23 +155,25 @@ export function WorkspaceFilesPanel() {
         title={filesPreviewChatExpand ? t('chrome.collapsePreview') : t('chrome.expandPreview')}
         aria-label={filesPreviewChatExpand ? t('chrome.collapsePreview') : t('chrome.expandPreview')}
         aria-expanded={filesPreviewChatExpand}
-        disabled={!previewPath && !filesPreviewChatExpand}
         onClick={toggleChatPreviewExpand}
       >
         {filesPreviewChatExpand ? <><ChevronRight className="h-3.5 w-3.5" /><span>{t('chrome.collapsePreview')}</span></> : <Maximize2 className="h-3.5 w-3.5" />}
       </button>
       <button
         type="button"
-        className="chrome-icon-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
+        className={cn(
+          'chrome-icon-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-md',
+          !explorerHidden && 'bg-[var(--bg-active)] text-foreground',
+        )}
         title={explorerHidden ? t('chrome.expandExplorer') : t('chrome.collapseExplorer')}
         aria-label={explorerHidden ? t('chrome.expandExplorer') : t('chrome.collapseExplorer')}
-        disabled={!previewPath}
+        aria-pressed={!explorerHidden}
         onClick={() => setExplorerCollapsed(!explorerHidden)}
       >
-        {explorerHidden ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+        <FolderTree className="h-[15px] w-[15px]" />
       </button>
     </>
-  )
+  ) : null
 
   const attachToComposer = useCallback(
     (abs: string, name: string) => {

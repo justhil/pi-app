@@ -1,6 +1,7 @@
 import { Children, createContext, isValidElement, useContext, useId, type ReactNode } from 'react'
 import { cn } from '@renderer/lib/utils'
 import { Switch } from '@renderer/components/ui/switch'
+import type { AppIconComponent } from '@renderer/components/icons'
 
 export const SettingsSearchContext = createContext('')
 const SettingsSectionSearchContext = createContext(false)
@@ -50,6 +51,7 @@ export function SettingRow({
   settingKey,
   badge,
   className,
+  hoverSlot,
   children,
 }: {
   label: string
@@ -59,6 +61,8 @@ export function SettingRow({
   /** Small trailing tag after the label (e.g. "pi ≥ 0.86"). */
   badge?: ReactNode
   className?: string
+  /** `data-pi-slot` of the UI part this row changes; a page can highlight it on hover. */
+  hoverSlot?: string | null
   children: ReactNode
 }) {
   const query = useContext(SettingsSearchContext).trim().toLocaleLowerCase()
@@ -67,7 +71,7 @@ export function SettingRow({
   const matches = !query || sectionMatches || `${label} ${description || ''} ${settingKey || ''} ${optionText(children)}`.toLocaleLowerCase().includes(query)
   if (!matches) return null
   return (
-    <div className={cn('settings-row flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between', className)}>
+    <div data-hover-slot={hoverSlot ?? undefined} className={cn('settings-row flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between', className)}>
       <div className="min-w-0 flex-1">
         <div id={labelId} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px] font-medium leading-5 text-foreground">
           <span>{label}</span>
@@ -80,6 +84,55 @@ export function SettingRow({
   )
 }
 
+/** One choice out of a few, as a joined segmented control (used instead of a short dropdown). */
+export function Seg<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: T
+  options: readonly { id: T; label: ReactNode; title?: string }[]
+  onChange: (next: T) => void
+  label?: string
+  disabled?: boolean
+}) {
+  return (
+    <div className="settings-seg" role="group" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.id} type="button" title={o.title} disabled={disabled} aria-pressed={o.id === value} onClick={() => onChange(o.id)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function Toggle({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return <Switch checked={on} onCheckedChange={onChange} disabled={disabled} />
+}
+
+/** Empty list / nothing-yet placeholder, the same dashed card on every settings page. */
+export function SettingsEmpty({
+  icon: Icon,
+  title,
+  hint,
+  action,
+  className,
+}: {
+  icon?: AppIconComponent
+  title: string
+  hint?: ReactNode
+  action?: ReactNode
+  className?: string
+}) {
+  return (
+    <div className={cn('settings-empty rounded-lg border border-dashed border-border/60 px-4 py-8 text-center', className)}>
+      {Icon ? <Icon className="mx-auto h-5 w-5 text-muted-foreground/45" strokeWidth={1.5} aria-hidden /> : null}
+      <p className={cn('text-[13px] font-medium text-foreground', Icon && 'mt-2')}>{title}</p>
+      {hint ? <p className="mx-auto mt-1 max-w-xl text-[12px] leading-[1.55] text-muted-foreground/75">{hint}</p> : null}
+      {action ? <div className="mt-3 flex justify-center gap-2">{action}</div> : null}
+    </div>
+  )
 }

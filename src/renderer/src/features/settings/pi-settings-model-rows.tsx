@@ -10,14 +10,14 @@ const cellCls = cn(inputCls, 'h-7 px-2 py-0 text-right text-[12px] tabular-nums'
 
 type Overrides = Record<string, { reserveTokens?: number; keepRecentTokens?: number }>
 
-function Count({ value, placeholder, label, onCommit }: { value: unknown; placeholder: string; label: string; onCommit: (v: number | undefined) => void }) {
+function Count({ value, placeholder, label, onCommit, className }: { value: unknown; placeholder: string; label: string; onCommit: (v: number | undefined) => void; className?: string }) {
   const text = typeof value === 'number' ? String(value) : ''
   return (
     <input
       key={text}
       aria-label={label}
       inputMode="numeric"
-      className={cellCls}
+      className={className ?? cellCls}
       defaultValue={text}
       placeholder={placeholder}
       onBlur={(e) => {
@@ -35,14 +35,19 @@ const BUDGET_LEVELS = ['minimal', 'low', 'medium', 'high'] as const
 export function ThinkingBudgetsControl({ value, disabled, onChange }: { value: unknown; disabled?: boolean; onChange: (next: Record<string, number>) => void }) {
   const budgets = value && typeof value === 'object' ? (value as Record<string, number>) : {}
   return (
-    <fieldset disabled={disabled} className="grid w-[min(22rem,70vw)] grid-cols-4 gap-1.5">
+    <fieldset disabled={disabled} className="grid w-[min(30rem,80vw)] grid-cols-2 gap-1.5 sm:grid-cols-4">
       {BUDGET_LEVELS.map((level) => (
-        <label key={level} className="flex flex-col gap-0.5 font-mono text-[10.5px] text-muted-foreground/70">
-          {level}
+        // One cell per level: name on the left, value on the right, like the other rows.
+        <label
+          key={level}
+          className="flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-input bg-background pl-2 pr-1 focus-within:ring-2 focus-within:ring-ring"
+        >
+          <span className="shrink-0 font-mono text-[11px] text-foreground-secondary">{level}</span>
           <Count
             label={`thinkingBudgets.${level}`}
             value={budgets[level]}
             placeholder="—"
+            className="h-full min-w-0 flex-1 border-0 bg-transparent px-1 text-right text-[12px] tabular-nums outline-none placeholder:text-foreground-tertiary"
             onCommit={(v) => {
               const next = { ...budgets }
               if (v === undefined) delete next[level]
@@ -124,10 +129,12 @@ export function CompactionOverridesControl({
           <option key={m} value={m} />
         ))}
       </datalist>
-      <button type="button" onClick={add} className="flex items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground">
-        <Plus className="h-3 w-3" strokeWidth={2} />
-        {t('settings:pi.overrideAdd')}
-      </button>
+      <div className="flex justify-end">
+        <button type="button" onClick={add} className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-muted-foreground hover:bg-[var(--bg-hover)] hover:text-foreground">
+          <Plus className="h-3 w-3" strokeWidth={2} />
+          {t('settings:pi.overrideAdd')}
+        </button>
+      </div>
     </fieldset>
   )
 }

@@ -7,7 +7,6 @@ import { AlertTriangle, Check, Copy, Loader2, RefreshCw, XCircle } from '@render
 import { SettingRow, SettingsSection } from './settings-page-shared'
 import { selectCls, btnOutline } from './settings-controls'
 import { useSettingsDraft } from './settings-draft-context'
-import { SshSettingsSection } from '@renderer/features/ssh/ssh-panel'
 
 type WslDistroInfo = { name: string; version?: number; isDefault: boolean }
 type WslProbeResult = {
@@ -147,7 +146,6 @@ export function RuntimeSettingsPanel() {
         </>
       )}
     </SettingsSection>
-    <SshSettingsSection onRuntimeSynced={setAgentRuntime} />
     </>
   )
 }

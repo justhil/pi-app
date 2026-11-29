@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { useTranslation } from 'react-i18next'
 import { RotateCcw, Send } from '@renderer/components/icons'
 import { sendComposerPrompt } from '@renderer/lib/send-composer-prompt'
 import { quoteCanvasToComposer } from '@renderer/features/canvas/canvas-store'
@@ -12,6 +13,7 @@ const ASK_MAX_HEIGHT = 140
  * Tracks reactive template updates until the user edits it; pressing Enter sends directly to the active session.
  */
 export function UIBlockAsk({ suggestion }: { suggestion: string }) {
+  const { t } = useTranslation()
   const [draft, setDraft] = useState(suggestion)
   const [edited, setEdited] = useState(false)
   const [lastSuggestion, setLastSuggestion] = useState(suggestion)
@@ -40,7 +42,7 @@ export function UIBlockAsk({ suggestion }: { suggestion: string }) {
       const ok = await sendComposerPrompt(text)
       if (!ok) {
         quoteCanvasToComposer(text)
-        toast.message('已填入输入框，可选择会话后发送')
+        toast.message(t('timeline:uiBlock.ask.inserted'))
       }
       setEdited(false)
       setDraft(suggestion)
@@ -56,8 +58,8 @@ export function UIBlockAsk({ suggestion }: { suggestion: string }) {
         rows={1}
         value={draft}
         maxLength={ASK_MAX_LENGTH}
-        aria-label="编辑并发送追问"
-        placeholder="输入或修改追问，回车发送…"
+        aria-label={t('timeline:uiBlock.ask.edit')}
+        placeholder={t('timeline:uiBlock.ask.placeholder')}
         onChange={(e) => {
           setDraft(e.target.value)
           setEdited(true)
@@ -77,8 +79,8 @@ export function UIBlockAsk({ suggestion }: { suggestion: string }) {
             setEdited(false)
             setDraft(suggestion)
           }}
-          aria-label="恢复默认追问"
-          title="恢复默认追问"
+          aria-label={t('timeline:uiBlock.ask.restore')}
+          title={t('timeline:uiBlock.ask.restore')}
           className="uib-ask-icon-btn"
         >
           <RotateCcw className="h-3.5 w-3.5" />
@@ -88,8 +90,8 @@ export function UIBlockAsk({ suggestion }: { suggestion: string }) {
         type="button"
         onClick={() => void submit()}
         disabled={!canSend}
-        aria-label="发送追问"
-        title="发送追问 (Enter)"
+        aria-label={t('timeline:uiBlock.ask.send')}
+        title={t('timeline:uiBlock.ask.sendTitle')}
         className="uib-ask-send-btn"
       >
         <Send className="h-3.5 w-3.5" />

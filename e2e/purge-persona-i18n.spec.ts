@@ -37,7 +37,7 @@ test('the composer persona menu keeps the English copy', async () => {
   const { app, win } = await openPurgeMenu('en')
   try {
     await expect(win.getByText('Konata Izumi · Sandbox execution').first()).toBeVisible()
-    await expect(win.getByText('Neutral template').first()).toBeVisible()
+    await expect(win.getByText('Neutral starter').first()).toBeVisible()
     await win.screenshot({ path: path.join('artifacts', 'locale-ru', 'purge-personas-en.png') })
   } finally {
     await app.close()

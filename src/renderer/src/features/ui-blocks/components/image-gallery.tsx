@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useTranslation } from 'react-i18next'
 import { ChevronLeft, ChevronRight, CloudDownload, ExternalLink, X } from '@renderer/components/icons'
 import { BlockFrame } from '../frame'
 import { v } from '../schema'
@@ -41,6 +42,7 @@ export function ImageLightbox({
   index: number | null
   onIndexChange: (next: number | null) => void
 }) {
+  const { t } = useTranslation()
   useEffect(() => {
     if (index === null) return
     const onKeyDown = (e: KeyboardEvent) => {
@@ -66,7 +68,7 @@ export function ImageLightbox({
       className="uib-lightbox"
       role="dialog"
       aria-modal="true"
-      aria-label={current.alt || current.caption || '图片预览'}
+      aria-label={current.alt || current.caption || t('timeline:uiBlock.gallery.preview')}
       onClick={() => onIndexChange(null)}
     >
       <div className="uib-lightbox-inner" onClick={(e) => e.stopPropagation()}>
@@ -77,14 +79,14 @@ export function ImageLightbox({
           </span>
           <div className="uib-lightbox-actions">
             {href ? (
-              <a href={href} target="_blank" rel="noreferrer" className="uib-lightbox-btn" title="打开来源">
+              <a href={href} target="_blank" rel="noreferrer" className="uib-lightbox-btn" title={t('timeline:uiBlock.gallery.openSource')}>
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
             ) : null}
-            <a href={current.src} download={current.alt || 'image.png'} className="uib-lightbox-btn" title="下载图片">
+            <a href={current.src} download={current.alt || 'image.png'} className="uib-lightbox-btn" title={t('timeline:uiBlock.gallery.download')}>
               <CloudDownload className="h-3.5 w-3.5" />
             </a>
-            <button type="button" onClick={() => onIndexChange(null)} className="uib-lightbox-btn" aria-label="关闭预览">
+            <button type="button" onClick={() => onIndexChange(null)} className="uib-lightbox-btn" aria-label={t('timeline:uiBlock.gallery.close')}>
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -95,7 +97,7 @@ export function ImageLightbox({
               type="button"
               onClick={() => onIndexChange((index - 1 + images.length) % images.length)}
               className="uib-lightbox-nav"
-              aria-label="上一张"
+              aria-label={t('timeline:uiBlock.gallery.prev')}
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -106,7 +108,7 @@ export function ImageLightbox({
               type="button"
               onClick={() => onIndexChange((index + 1) % images.length)}
               className="uib-lightbox-nav"
-              aria-label="下一张"
+              aria-label={t('timeline:uiBlock.gallery.next')}
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -169,6 +171,7 @@ function GalleryTile({
 }
 
 function ImageGallery({ props, animate }: UIBlockComponentProps<ImageGalleryProps>) {
+  const { t } = useTranslation()
   const images = useMemo(
     () =>
       props.images.flatMap((img) => {
@@ -184,10 +187,10 @@ function ImageGallery({ props, animate }: UIBlockComponentProps<ImageGalleryProp
     <BlockFrame
       title={props.title}
       animate={animate}
-      actions={images.length > 1 ? <span className="uib-muted">{images.length} 张</span> : null}
+      actions={images.length > 1 ? <span className="uib-muted">{t('timeline:uiBlock.gallery.count', { count: images.length })}</span> : null}
     >
       {images.length === 0 ? (
-        <div className="uib-empty">暂无可用图片</div>
+        <div className="uib-empty">{t('timeline:uiBlock.gallery.empty')}</div>
       ) : (
         <div className="uib-gallery-grid" data-cols={cols}>
           {images.map((image, idx) => (

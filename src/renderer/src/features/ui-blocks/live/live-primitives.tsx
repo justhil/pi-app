@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react'
+import i18n from '@renderer/lib/i18n'
 import { AlertCircle, AlertTriangle, ChevronDown, RotateCcw, XCircle } from '@renderer/components/icons'
 import type { ResolvedNode } from '../engine'
 import {
@@ -88,7 +89,7 @@ function LivePanel({ node }: { node: ResolvedNode }) {
           {showReset ? (
             <button type="button" onClick={reset} className="uib-btn uib-btn-quiet">
               <RotateCcw className="h-3 w-3" />
-              <span>重置</span>
+              <span>{i18n.t('timeline:uiBlock.live.reset')}</span>
             </button>
           ) : null}
         </div>
@@ -177,7 +178,7 @@ function LiveTabs({ node }: { node: ResolvedNode }) {
 
 function LiveCollapse({ node }: { node: ResolvedNode }) {
   const [open, setOpen] = useState(() => readBoolean(node.props, 'open') ?? false)
-  const title = readText(node.props, 'title') ?? '详情'
+  const title = readText(node.props, 'title') ?? i18n.t('timeline:uiBlock.live.details')
   return (
     <div className="uib-live-collapse">
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="uib-live-collapse-head">

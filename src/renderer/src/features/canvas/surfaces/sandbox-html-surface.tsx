@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { useTranslation } from 'react-i18next'
 import type { CanvasHtmlPayload, CanvasSurface } from '@shared/canvas-types'
 import {
   AlertTriangle,
@@ -451,6 +452,7 @@ interface RuntimeErrorItem {
 }
 
 export function SandboxHtmlSurface({ surface }: { surface: CanvasSurface }) {
+  const { t } = useTranslation()
   const payload = surface.payload as CanvasHtmlPayload
   const recordInteraction = useCanvasStore((s) => s.recordInteraction)
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -632,7 +634,7 @@ export function SandboxHtmlSurface({ surface }: { surface: CanvasSurface }) {
           surfaceKind: surface.kind,
           filePath: payload.filePath,
           anchorType: 'element',
-          locationLabel: d.selector || d.tagName || 'DOM 元素',
+          locationLabel: d.selector || d.tagName || t('canvas:sandbox.domElement'),
           excerpt: String(d.text ?? '').trim(),
           htmlSnippet: typeof d.html === 'string' ? d.html : undefined,
           rect: {
@@ -660,7 +662,7 @@ export function SandboxHtmlSurface({ surface }: { surface: CanvasSurface }) {
           surfaceKind: surface.kind,
           filePath: payload.filePath,
           anchorType: 'text',
-          locationLabel: detectedMode === 'react' ? 'React 预览文本' : 'HTML 预览文本',
+          locationLabel: detectedMode === 'react' ? t('canvas:sandbox.reactText') : t('canvas:sandbox.htmlText'),
           excerpt: text,
           rect: {
             left: (iframeRect?.left ?? 0) + localRect.left,
@@ -769,7 +771,7 @@ ${SANDBOX_BRIDGE_SCRIPT}
       )
     }
     quoteCanvasToComposer(lines.join('\n'))
-    toast.success(includeErrors ? '已将报错信息插入输入框' : '已引用画布原型状态到输入框')
+    toast.success(includeErrors ? t('canvas:sandbox.errorsQuoted') : t('canvas:sandbox.quoted'))
   }
 
   const viewportWidth = VIEWPORT_WIDTHS[viewport]
@@ -792,19 +794,19 @@ ${SANDBOX_BRIDGE_SCRIPT}
           <button
             type="button"
             onClick={() => setViewport('auto')}
-            title="自适应宽度"
+            title={t('canvas:sandbox.autoWidthTitle')}
             className={cn(
               'ml-0.5 rounded px-1.5 py-0.5 text-[10.5px] transition-colors',
               viewport === 'auto' ? 'bg-foreground/[0.08] font-medium text-foreground' : 'hover:bg-foreground/[0.05]',
             )}
           >
-            自适应
+            {t('canvas:sandbox.autoWidth')}
           </button>
           <button
             type="button"
             onClick={() => setViewport('mobile')}
-            title="移动端视口 (390px)"
-            aria-label="移动端视口"
+            title={t('canvas:sandbox.mobileTitle')}
+            aria-label={t('canvas:sandbox.mobile')}
             className={cn(
               'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
               viewport === 'mobile' ? 'bg-foreground/[0.08] text-foreground' : 'hover:bg-foreground/[0.05]',
@@ -815,8 +817,8 @@ ${SANDBOX_BRIDGE_SCRIPT}
           <button
             type="button"
             onClick={() => setViewport('desktop')}
-            title="桌面视口 (1280px)"
-            aria-label="桌面视口"
+            title={t('canvas:sandbox.desktopTitle')}
+            aria-label={t('canvas:sandbox.desktop')}
             className={cn(
               'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
               viewport === 'desktop' ? 'bg-foreground/[0.08] text-foreground' : 'hover:bg-foreground/[0.05]',
@@ -830,7 +832,7 @@ ${SANDBOX_BRIDGE_SCRIPT}
             </span>
           ) : null}
           {fileSync.watching ? (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title="文件热重载已开启" />
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title={t('canvas:hotReload')} />
           ) : null}
         </div>
 
@@ -843,7 +845,7 @@ ${SANDBOX_BRIDGE_SCRIPT}
                 setPickerActive((v) => !v)
               }}
               aria-pressed={pickerActive}
-              title={pickerActive ? '取消元素拾取 (Esc)' : '拾取页面元素发起局部修改'}
+              title={pickerActive ? t('canvas:sandbox.cancelPick') : t('canvas:sandbox.pickTitle')}
               className={cn(
                 'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium transition-colors',
                 pickerActive
@@ -852,14 +854,14 @@ ${SANDBOX_BRIDGE_SCRIPT}
               )}
             >
               <Target className="h-3 w-3" />
-              <span>{pickerActive ? '拾取中' : '拾取'}</span>
+              <span>{pickerActive ? t('canvas:sandbox.picking') : t('canvas:sandbox.pick')}</span>
             </button>
           ) : null}
           {payload.filePath ? (
             <button
               type="button"
               onClick={fileSync.reload}
-              title="重新读取文件"
+              title={t('canvas:reloadFile')}
               className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
             >
               <RefreshCw className={cn('h-3 w-3', fileSync.loading && 'animate-spin')} />
@@ -868,8 +870,8 @@ ${SANDBOX_BRIDGE_SCRIPT}
           <button
             type="button"
             onClick={() => setReloadNonce((n) => n + 1)}
-            title="重置沙箱状态"
-            aria-label="重置沙箱状态"
+            title={t('canvas:sandbox.reset')}
+            aria-label={t('canvas:sandbox.reset')}
             className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
           >
             <RotateCcw className="h-3 w-3" />
@@ -877,7 +879,7 @@ ${SANDBOX_BRIDGE_SCRIPT}
           <button
             type="button"
             onClick={() => setShowSource((v) => !v)}
-            title={showSource ? '返回预览' : '查看源码'}
+            title={showSource ? t('canvas:sandbox.backToPreview') : t('canvas:viewSource')}
             aria-pressed={showSource}
             className={cn(
               'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
@@ -889,7 +891,7 @@ ${SANDBOX_BRIDGE_SCRIPT}
           <button
             type="button"
             onClick={copySource}
-            title="复制源码"
+            title={t('canvas:copySource')}
             className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
@@ -897,18 +899,18 @@ ${SANDBOX_BRIDGE_SCRIPT}
           <button
             type="button"
             onClick={() => quoteToChat(false)}
-            title="引用状态到对话"
+            title={t('canvas:sandbox.quoteTitle')}
             className="ml-0.5 inline-flex h-6 items-center gap-1 rounded-md border border-border/50 bg-background px-2 text-[11px] font-medium text-foreground-secondary transition-colors hover:border-border hover:text-foreground"
           >
             <MessageSquarePlus className="h-3 w-3" />
-            <span>引用</span>
+            <span>{t('canvas:quote')}</span>
           </button>
         </div>
       </div>
 
       {fileSync.error ? (
         <div className="border-b border-destructive/30 bg-destructive/[0.06] px-3 py-1.5 text-[11px] text-destructive">
-          文件读取失败：{fileSync.error}
+          {t('canvas:fileReadFailed', { error: fileSync.error })}
         </div>
       ) : null}
 
@@ -917,7 +919,7 @@ ${SANDBOX_BRIDGE_SCRIPT}
           <div className="flex min-w-0 items-center gap-1.5">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate font-mono">
-              编译失败{compileError.line ? ` (L${compileError.line})` : ''}: {compileError.message}
+              {t('canvas:sandbox.compileFailed')}{compileError.line ? ` (L${compileError.line})` : ''}: {compileError.message}
             </span>
           </div>
           <button
@@ -925,7 +927,7 @@ ${SANDBOX_BRIDGE_SCRIPT}
             onClick={() => quoteToChat(true)}
             className="shrink-0 rounded bg-destructive/15 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive hover:bg-destructive/25"
           >
-            发给 AI 修复
+            {t('canvas:sandbox.sendToFix')}
           </button>
         </div>
       ) : null}
@@ -974,7 +976,7 @@ ${SANDBOX_BRIDGE_SCRIPT}
             >
               <AlertTriangle className="h-3 w-3 shrink-0" />
               <span className="truncate">
-                沙箱报错 ({runtimeErrors.length}): {runtimeErrors[runtimeErrors.length - 1].message}
+                {t('canvas:sandbox.runtimeErrors', { count: runtimeErrors.length })}: {runtimeErrors[runtimeErrors.length - 1].message}
               </span>
             </button>
             <button
@@ -982,7 +984,7 @@ ${SANDBOX_BRIDGE_SCRIPT}
               onClick={() => quoteToChat(true)}
               className="shrink-0 rounded bg-destructive/15 px-1.5 py-0.5 text-[10.5px] font-medium text-destructive hover:bg-destructive/25"
             >
-              发给 AI 修复
+              {t('canvas:sandbox.sendToFix')}
             </button>
           </div>
           {errorsExpanded ? (

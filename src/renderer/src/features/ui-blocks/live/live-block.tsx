@@ -1,4 +1,5 @@
 import { Component, memo, useCallback, useMemo, useRef, type ReactNode } from 'react'
+import i18n from '@renderer/lib/i18n'
 import {
   compileBlock,
   expandPointProps,
@@ -119,13 +120,13 @@ function LiveCatalogNode({ node }: { node: ResolvedNode }) {
   const { blockKey } = useLiveBlock()
   const definition = UI_BLOCK_REGISTRY.get(node.component)
   if (!definition) {
-    return <p className="uib-live-notice">未知组件：{node.component}</p>
+    return <p className="uib-live-notice">{i18n.t('timeline:uiBlock.live.unknownComponent', { name: node.component })}</p>
   }
   const issues: BlockIssue[] = []
   const { props, where } = takeWhere(node.component, expandPointProps(node.component, node.props, issues), issues)
   const validation = validate(definition.schema, props)
   if (!validation.ok) {
-    return <p className="uib-live-notice">组件 {node.component} 参数无效</p>
+    return <p className="uib-live-notice">{i18n.t('timeline:uiBlock.live.invalidProps', { name: node.component })}</p>
   }
   let finalProps = validation.value as Record<string, unknown>
   if (where) {
@@ -133,7 +134,7 @@ function LiveCatalogNode({ node }: { node: ResolvedNode }) {
     const list = finalProps[listProp]
     const kept = Array.isArray(list) ? list.filter((row, index) => where(row, index)) : []
     if (kept.length === 0) {
-      return <p className="uib-live-notice">无匹配数据</p>
+      return <p className="uib-live-notice">{i18n.t('timeline:uiBlock.live.noMatch')}</p>
     }
     finalProps = { ...finalProps, [listProp]: kept }
   }

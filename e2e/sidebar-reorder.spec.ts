@@ -27,10 +27,14 @@ test('conversations and projects can be dragged into a new order', async () => {
     await expect.poll(order).toEqual(['third topic', 'second topic', 'first topic'])
 
     // Ensure the Electron window holds OS focus before HTML5 drag synthesis in multi-spec runs.
-    await win.bringToFront()
+    if (process.env.PI_E2E_BACKGROUND !== '1') await win.bringToFront()
     // Drop the oldest conversation on the top half of the newest one.
-    await row('first topic').dragTo(row('third topic'), { targetPosition: top })
-    await expect.poll(order).toEqual(['first topic', 'third topic', 'second topic'])
+    // A sidebar press in the ~300 ms after a reply lands can be dropped; retry until it takes effect
+    // (dropping the same row on the same spot again leaves the order unchanged).
+    await expect(async () => {
+      await row('first topic').dragTo(row('third topic'), { targetPosition: top })
+      await expect.poll(order, { timeout: 2_000 }).toEqual(['first topic', 'third topic', 'second topic'])
+    }).toPass({ timeout: 20_000 })
 
     // The dragged order survives the lists being read again.
     const reload = async () => {

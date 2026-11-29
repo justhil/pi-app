@@ -1,7 +1,7 @@
 import {
   Activity,
+  FileDiff,
   FileSearch,
-  FolderGit2,
   FolderTree,
   GitBranch,
   GitFork,
@@ -20,13 +20,13 @@ import type { RightPanelCatalogItem } from '@shared/right-panels'
 
 /** Core panel ids resolve directly; adapter names share the legacy semantic resolver. */
 const CORE_PANEL_ICONS: Record<string, AppIconComponent> = {
-  review: GitBranch,
+  review: FileDiff,
   run: Activity,
   context: FileSearch,
   tree: ListTree,
   files: FolderTree,
   canvas: Layers,
-  worktrees: FolderGit2,
+  worktrees: GitBranch,
   github: GitFork,
   browser: Globe,
   ssh: Terminal,

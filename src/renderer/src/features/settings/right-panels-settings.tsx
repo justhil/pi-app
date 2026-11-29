@@ -9,7 +9,6 @@ import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
 import { SettingRow, SettingsSection, Toggle } from '@renderer/features/settings/settings-page-shared'
 import { btnOutline } from '@renderer/features/settings/settings-controls'
 import { BrowserSettingsSection } from '@renderer/features/browser/browser-settings-section'
-import { SshSettingsSection } from '@renderer/features/ssh/ssh-panel'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { isStageRightPanelId } from '@shared/right-panels'
 
@@ -17,7 +16,6 @@ export function RightPanelsSettings() {
   const { t } = useTranslation()
   const {
     draft,
-    setAgentRuntime,
     setRightPanelPref,
     reorderRightPanels,
     resetRightPanelsToDefault,
@@ -174,13 +172,14 @@ export function RightPanelsSettings() {
             )
           })}
           {overIndex === orderedItems.length && dragId && (
-            <li className="relative h-0 list-none">
+            <li className="relative h-0 list-none !border-t-0">
               <div className="absolute -top-px left-3 right-3 h-0.5 rounded-full bg-[var(--brand)]" />
             </li>
           )}
           {orderedItems.length > 0 && (
+            // Drop zone after the last panel: no divider, or it draws a stray line above the card edge.
             <li
-              className="h-1 list-none"
+              className="h-1 list-none !border-t-0"
               onDragOver={(e) => {
                 e.preventDefault()
                 setOverIndex(orderedItems.length)
@@ -199,7 +198,6 @@ export function RightPanelsSettings() {
       </SettingsSection>
 
       {prefs.browser ? <BrowserSettingsSection /> : null}
-      {prefs.ssh ? <SshSettingsSection onRuntimeSynced={setAgentRuntime} /> : null}
     </div>
   )
 }

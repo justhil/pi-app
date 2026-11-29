@@ -22,6 +22,8 @@
     "tabs": "标签页",
     "expand": "展开",
     "collapse": "收起",
+    "expandOverChat": "铺满对话区",
+    "collapseFromChat": "收回侧栏",
     "more": "更多",
     "reopenTab": "恢复刚关闭的标签页",
     "nothingToReopen": "没有可恢复的已关闭标签页"

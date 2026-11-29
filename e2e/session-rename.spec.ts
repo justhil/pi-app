@@ -7,7 +7,12 @@ test('renaming two conversations one after another keeps each its own title', as
   const { win } = agent
   const rows = win.locator('.sidebar-session-row')
   const rename = async (current: string, next: string) => {
-    await rows.filter({ hasText: current }).first().click({ button: 'right' })
+    // A press right after a reply lands can be dropped; retry until the context menu opens.
+    await expect(async () => {
+      if (await win.getByRole('menu').count()) await win.keyboard.press('Escape')
+      await rows.filter({ hasText: current }).first().click({ button: 'right' })
+      await expect(win.getByRole('button', { name: 'Rename', exact: true })).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout: 20_000 })
     await win.getByRole('button', { name: 'Rename', exact: true }).click()
     const input = win.getByRole('dialog').getByRole('textbox')
     await expect(input).toHaveValue(current)

@@ -12,8 +12,9 @@ test.describe('pi settings · tools', () => {
     const { win } = agent
     try {
       await agent.newSession()
-      await win.locator('button:has-text("Settings")').first().click()
+      await win.getByTestId('rail-settings').click()
       await win.getByText('Runtime', { exact: true }).first().click()
+      await win.getByRole('tab', { name: 'Tools' }).click()
       const section = win.getByText('Built-in tools', { exact: true }).first()
       await section.scrollIntoViewIfNeeded()
       const row = (label: string) => win.getByRole('group', { name: label, exact: true })
@@ -73,10 +74,12 @@ test.describe('pi settings · tools', () => {
     const { win } = agent
     try {
       await agent.newSession()
-      await win.locator('button:has-text("Settings")').first().click()
+      await win.getByTestId('rail-settings').click()
       await win.getByText('Runtime', { exact: true }).first().click()
+      await win.getByRole('tab', { name: 'Conversation' }).click()
       await win.getByLabel('thinkingBudgets.low').fill('2048')
       await win.getByLabel('thinkingBudgets.low').blur()
+      await win.getByRole('tab', { name: 'Requests' }).click()
       await win.locator('[data-compaction-overrides]').getByRole('button', { name: 'Add model' }).click()
       const reserve = win.getByLabel(/reserveTokens$/).first()
       await reserve.fill('400000')
@@ -106,10 +109,13 @@ test.describe('pi settings · tools', () => {
     const { win } = agent
     try {
       await agent.newSession()
-      await win.locator('button:has-text("Settings")').first().click()
+      await win.getByTestId('rail-settings').click()
       await win.getByText('Models', { exact: true }).first().click()
+      // Provider cards start closed.
+      await win.getByTestId('provider-header-mock').click()
       await win.locator('.settings-model-entry').getByText('scripted', { exact: true }).click()
-      await win.locator('[data-model-advanced] > button').click()
+      // Advanced fields live in the entry editor's "Advanced settings" drawer.
+      await win.getByTestId('model-advanced-toggle-scripted').click()
       const fill = async (label: string, v: string) => {
         await win.getByLabel(label, { exact: true }).fill(v)
         await win.getByLabel(label, { exact: true }).blur()

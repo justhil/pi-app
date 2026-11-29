@@ -3,6 +3,7 @@ import { app, shell, type BrowserWindow, dialog, session, Menu } from 'electron'
 import { createWindow, getMainWindow } from './window'
 import { refreshGitWorkspaceWatch } from './git-workspace-watch'
 import { registerAllHandlers } from './ipc'
+import { applyE2eBackgroundSwitches } from './e2e-background'
 import { workerManager } from './worker-manager'
 import { sessionPreviewProcess } from './session-preview-process'
 import { guardAppQuit, setRunningTerminalsProbe } from './window-close-guard'
@@ -73,6 +74,7 @@ function createMenu(): void {
 // Built-in browser: never advertise automation. Chromium sets navigator.webdriver whenever a
 // debugging/automation switch is present (e.g. a test harness); pages use it as a bot signal.
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled')
+applyE2eBackgroundSwitches(app)
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
@@ -205,12 +207,6 @@ async function performGracefulShutdown(): Promise<void> {
     sessionPreviewProcess.stop()
     disposeCompletionNotifications()
     shutdownTerminals()
-  }
-  try {
-    const asr = await import('./asr/codex-asr-manager')
-    asr.stopBuiltinCodexAsrServe()
-  } catch {
-    /* optional */
   }
 }
 

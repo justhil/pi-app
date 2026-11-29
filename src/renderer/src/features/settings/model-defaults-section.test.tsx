@@ -60,11 +60,19 @@ describe('ModelDefaultsSection', () => {
     expect(defaultModel).toHaveValue('legacy/saved')
     expect(within(defaultModel).getByRole('option', { name: /legacy\/saved · settings:modelDefaults.bindingMissing/ })).toBeInTheDocument()
     expect(invoke).toHaveBeenCalledWith('model.list', { scope: 'available' })
+    // The bindings block starts collapsed: only its header (with the count) shows.
+    const head = screen.getByRole('button', { name: /settings:modelDefaults.bindingsTitle/ })
+    expect(head).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('combobox', { name: 'settings:modelDefaults.bindingLevel' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'settings:modelDefaults.pickModel' })).toBeNull()
+    fireEvent.click(head)
+    expect(head).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('combobox', { name: 'settings:modelDefaults.bindingLevel' })).toHaveValue('max')
   })
 
   it('binds a level to a model and saves only the changed keys', async () => {
     render(<ModelDefaultsSection />)
+    fireEvent.click(await screen.findByRole('button', { name: /settings:modelDefaults.bindingsTitle/ }))
     const picker = await screen.findByRole('combobox', { name: 'settings:modelDefaults.pickModel' })
     await waitFor(() => expect(within(picker).getByRole('option', { name: 'gpt-6' })).toBeInTheDocument())
     fireEvent.change(picker, { target: { value: 'openai/gpt-6' } })

@@ -1,5 +1,6 @@
 import { memo, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import i18n from '@renderer/lib/i18n'
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Search, X } from '@renderer/components/icons'
 import { useBlockState } from '../block-state'
 import { BlockFrame } from '../frame'
@@ -70,7 +71,7 @@ function renderCell(
     const src = safeBlockImageUrl(String(value))
     if (!src) return <span className="uib-cell-empty">—</span>
     return (
-      <button type="button" className="uib-table-img-btn" onClick={() => onPreviewImage?.(src)} title="放大图片">
+      <button type="button" className="uib-table-img-btn" onClick={() => onPreviewImage?.(src)} title={i18n.t('timeline:uiBlock.table.zoomImage')}>
         <img src={src} alt="" loading="lazy" className="uib-table-thumb" />
       </button>
     )

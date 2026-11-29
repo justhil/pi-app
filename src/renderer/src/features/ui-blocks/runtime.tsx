@@ -150,11 +150,12 @@ function StaticResolvedBlock({
 }
 
 function OpenInCanvasBar({ onOpen }: { onOpen: () => void }) {
+  const { t } = useTranslation()
   return (
     <div className="uib-open-canvas-row">
       <button type="button" onClick={onOpen} className="uib-open-canvas-btn">
         <PanelRight className="h-3 w-3" />
-        <span>在画布打开</span>
+        <span>{t('timeline:uiBlock.openInCanvas')}</span>
       </button>
     </div>
   )

@@ -32,8 +32,6 @@ import { useComposerInputHistory } from './use-composer-input-history'
 import { RichInput, syncRichInputEmpty } from './rich-input'
 import { hideAllDelayedTooltips } from './delayed-tooltip'
 import { ipcClient } from '@renderer/lib/ipc-client'
-import { useVoiceInput } from './use-voice-input'
-import { ComposerVoiceMicButton, ComposerVoiceInputOverlay } from './composer-voice-ui'
 import {
   applyLiveSnapshotToView,
   fetchWorkerLiveSnapshot,
@@ -43,7 +41,6 @@ import {
 } from '@renderer/lib/session-worker-sync'
 import { useSessionChrome } from '@renderer/lib/session-chrome'
 import { useExtensionUIStore } from '@renderer/stores/extension-ui-store'
-import { insertTextAtCursor } from './composer-editor-caret'
 import { makeComposerEditorAdapter } from './composer-editor-adapter'
 import { useComposerSlash } from './use-composer-slash'
 import { ComposerSlashPopover } from './composer-slash-popover'
@@ -144,10 +141,6 @@ export function Composer() {
   const composerPrefillMode = useUIStore((s) => s.composerPrefillMode)
   const setComposerPrefill = useUIStore((s) => s.setComposerPrefill)
   const metrics = useComposerMetrics()
-  const { voiceState, toggle: toggleVoice, holdStart, holdEnd, disabled: voiceDisabled } = useVoiceInput(canSendMessages, (spoken) => {
-    const el = editorRef.current
-    if (el) insertTextAtCursor(el, spoken)
-  })
 
   useEffect(() => {
     if (!sessionPreview) return
@@ -260,7 +253,7 @@ export function Composer() {
     editorRef,
     revision: editorRevision,
     workspaceRoot: currentWorkspace,
-    enabled: canSendMessages && voiceState !== 'recording' && voiceState !== 'transcribing',
+    enabled: canSendMessages,
     onAccepted: updateFromEditor,
   })
 
@@ -413,7 +406,6 @@ export function Composer() {
   })
 
   const toolbarOrder = useUIStore((s) => s.uiCustomization?.composerToolbarOrder ?? COMPOSER_TOOLBAR_ITEMS)
-  const voiceVisible = useUIStore((s) => s.uiCustomization?.composerVoiceVisible ?? true)
   const hasAttachments = attachments.length > 0
 
   return (
@@ -480,8 +472,6 @@ export function Composer() {
           sessionPreview && 'opacity-90',
           composerFocused && 'composer-shell-focused',
           isDragActive && 'border-dashed !border-primary/50',
-          voiceState === 'recording' && 'composer-shell--voice-recording',
-          voiceState === 'transcribing' && 'composer-shell--voice-transcribing',
         )}
       >
         <div
@@ -522,15 +512,6 @@ export function Composer() {
           </div>
         )}
         <div className="relative flex flex-col gap-1 px-2.5 pb-2 pt-2">
-          <ComposerVoiceInputOverlay
-            voiceState={voiceState}
-            active={
-              !showComposerStop &&
-              !text.trim() &&
-              !hasAttachments &&
-              (voiceState === 'recording' || voiceState === 'transcribing')
-            }
-          />
           <RichInput
             ref={editorRef}
             onKeyDown={handleKeyDown}
@@ -546,17 +527,15 @@ export function Composer() {
               updateFromEditor()
             }}
             placeholder={
-              voiceState === 'recording' || voiceState === 'transcribing'
-                ? ''
-                : sessionPreview
-                  ? t('composer:subagentPreviewReadOnly')
-                  : ephemeralSandboxDraft && !currentWorkspace
-                    ? t('composer:firstMsgIsTitle')
-                    : canCompose
-                      ? t('composer:placeholder')
-                      : t('composer:selectProjectFirst')
+              sessionPreview
+                ? t('composer:subagentPreviewReadOnly')
+                : ephemeralSandboxDraft && !currentWorkspace
+                  ? t('composer:firstMsgIsTitle')
+                  : canCompose
+                    ? t('composer:placeholder')
+                    : t('composer:selectProjectFirst')
             }
-            disabled={!canSendMessages || voiceState === 'transcribing' || voiceState === 'recording'}
+            disabled={!canSendMessages}
           />
           <div data-pi-slot="composer-toolbar" className="composer-toolbar flex min-h-[30px] items-center gap-1.5">
             {toolbarOrder.map((slotId) => {
@@ -638,18 +617,6 @@ export function Composer() {
               {(() => {
                 const hasContent = !!text.trim() || hasAttachments
                 if (showComposerStop && !hasContent) return null
-                const voicePrimary = !showComposerStop && !hasContent && voiceVisible
-                if (voicePrimary) {
-                  return (
-                    <ComposerVoiceMicButton
-                      voiceState={voiceState}
-                      disabled={voiceDisabled}
-                      onClick={toggleVoice}
-                      onHoldStart={holdStart}
-                      onHoldEnd={holdEnd}
-                    />
-                  )
-                }
                 return (
                   <button
                     type="button"

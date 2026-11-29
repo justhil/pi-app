@@ -80,6 +80,56 @@ export function reorderToolbarItems(
   return next
 }
 
+type Translate = (key: string) => string
+
+/** Display modes for one composer toolbar button; null for the spacer. Shared by the
+ * settings page rows and the compact live-studio list. */
+export function toolbarItemModeSpec(
+  id: ComposerToolbarItemId,
+  ui: UiCustomization,
+  t: Translate,
+): { value: string; options: { id: string; label: string }[]; patch: (value: string) => Partial<UiCustomization> } | null {
+  const modes = (ids: readonly string[]) => ids.map((m) => ({ id: m, label: t(`settings:appearance.workbench.modes.${m}`) }))
+  switch (id) {
+    case 'attach':
+      return { value: ui.composerAttachVisible ? 'visible' : 'hidden', options: modes(['visible', 'hidden']), patch: (v) => ({ composerAttachVisible: v === 'visible' }) }
+    case 'tools':
+      return { value: ui.composerToolsMode, options: modes(COMPOSER_TOOLS_MODES), patch: (v) => ({ composerToolsMode: v as ComposerToolsMode }) }
+    case 'purge':
+      return { value: ui.composerPurgeMode, options: modes(COMPOSER_PURGE_MODES), patch: (v) => ({ composerPurgeMode: v as ComposerPurgeMode }) }
+    case 'model':
+      return { value: ui.composerModelStripMode, options: modes(COMPOSER_MODEL_STRIP_MODES), patch: (v) => ({ composerModelStripMode: v as ComposerModelStripMode }) }
+    case 'metrics':
+      return { value: ui.composerMetricsMode, options: modes(COMPOSER_METRICS_MODES), patch: (v) => ({ composerMetricsMode: v as ComposerMetricsMode }) }
+    case 'spacer':
+      return null
+  }
+}
+
+export function isToolbarItemHidden(id: ComposerToolbarItemId, ui: UiCustomization): boolean {
+  const spec = toolbarItemModeSpec(id, ui, (k) => k)
+  return spec ? spec.value === 'hidden' : false
+}
+
+export function ToolbarItemIcon({ id }: { id: ComposerToolbarItemId }) {
+  switch (id) {
+    case 'attach':
+      return <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+    case 'tools':
+      return <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+    case 'purge':
+      return <Bot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+    case 'spacer':
+      return <Columns2 className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]" />
+    case 'model':
+      return <Sparkles className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+    case 'metrics':
+      return <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+  }
+}
+
+export { SLOT_BY_TOOLBAR_ITEM }
+
 function SegmentedPills<T extends string>({
   options,
   value,
@@ -316,98 +366,15 @@ export function WorkbenchComposerControls({
 
   const isDefaultOrder = order.join(',') === COMPOSER_TOOLBAR_ITEMS.join(',')
 
-  const renderItemIcon = (id: ComposerToolbarItemId) => {
-    switch (id) {
-      case 'attach':
-        return <Plus className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      case 'tools':
-        return <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      case 'purge':
-        return <Bot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      case 'spacer':
-        return <Columns2 className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]" />
-      case 'model':
-        return <Sparkles className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-      case 'metrics':
-        return <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-    }
-  }
+  const renderItemIcon = (id: ComposerToolbarItemId) => <ToolbarItemIcon id={id} />
 
   const renderItemModeControl = (id: ComposerToolbarItemId) => {
-    switch (id) {
-      case 'attach':
-        return (
-          <SegmentedPills
-            compact
-            value={ui.composerAttachVisible ? 'visible' : 'hidden'}
-            onChange={(v) => onUiChange({ composerAttachVisible: v === 'visible' })}
-            options={[
-              { id: 'visible', label: t('settings:appearance.workbench.modes.visible') },
-              { id: 'hidden', label: t('settings:appearance.workbench.modes.hidden') },
-            ]}
-          />
-        )
-      case 'tools':
-        return (
-          <SegmentedPills
-            compact
-            value={ui.composerToolsMode}
-            onChange={(composerToolsMode: ComposerToolsMode) => onUiChange({ composerToolsMode })}
-            options={COMPOSER_TOOLS_MODES.map((m) => ({
-              id: m,
-              label: t(`settings:appearance.workbench.modes.${m}`),
-            }))}
-          />
-        )
-      case 'purge':
-        return (
-          <SegmentedPills
-            compact
-            value={ui.composerPurgeMode}
-            onChange={(composerPurgeMode: ComposerPurgeMode) => onUiChange({ composerPurgeMode })}
-            options={COMPOSER_PURGE_MODES.map((m) => ({
-              id: m,
-              label: t(`settings:appearance.workbench.modes.${m}`),
-            }))}
-          />
-        )
-      case 'spacer':
-        return null
-      case 'model':
-        return (
-          <SegmentedPills
-            compact
-            value={ui.composerModelStripMode}
-            onChange={(composerModelStripMode: ComposerModelStripMode) => onUiChange({ composerModelStripMode })}
-            options={COMPOSER_MODEL_STRIP_MODES.map((m) => ({
-              id: m,
-              label: t(`settings:appearance.workbench.modes.${m}`),
-            }))}
-          />
-        )
-      case 'metrics':
-        return (
-          <SegmentedPills
-            compact
-            value={ui.composerMetricsMode}
-            onChange={(composerMetricsMode: ComposerMetricsMode) => onUiChange({ composerMetricsMode })}
-            options={COMPOSER_METRICS_MODES.map((m) => ({
-              id: m,
-              label: t(`settings:appearance.workbench.modes.${m}`),
-            }))}
-          />
-        )
-    }
+    const spec = toolbarItemModeSpec(id, ui, t)
+    if (!spec) return null
+    return <SegmentedPills compact value={spec.value} onChange={(v) => onUiChange(spec.patch(v))} options={spec.options} />
   }
 
-  const isItemHidden = (id: ComposerToolbarItemId): boolean => {
-    if (id === 'attach') return !ui.composerAttachVisible
-    if (id === 'tools') return ui.composerToolsMode === 'hidden'
-    if (id === 'purge') return ui.composerPurgeMode === 'hidden'
-    if (id === 'model') return ui.composerModelStripMode === 'hidden'
-    if (id === 'metrics') return ui.composerMetricsMode === 'hidden'
-    return false
-  }
+  const isItemHidden = (id: ComposerToolbarItemId): boolean => isToolbarItemHidden(id, ui)
 
   return (
     <div className={cn('flex flex-col', compact ? 'gap-3.5' : 'gap-5')}>
@@ -624,30 +591,8 @@ export function WorkbenchComposerControls({
           })}
         </div>
 
-        {/* Auxiliary Switches: Voice Mic & Live TPS */}
+        {/* Auxiliary Switch: Live TPS */}
         <div className={cn('mt-1 grid gap-2', compact ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2')}>
-          <div
-            onMouseEnter={() => highlightPiSlot('composer-voice-wrap')}
-            onMouseLeave={() => highlightPiSlot(null)}
-            className="flex items-center justify-between gap-3 rounded-lg border border-border/65 bg-background/60 px-3 py-2"
-          >
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium text-foreground">
-                {t('settings:appearance.workbench.composerVoiceLabel')}
-              </div>
-              {!compact && (
-                <div className="text-[11px] text-muted-foreground/75">
-                  {t('settings:appearance.workbench.composerVoiceDesc')}
-                </div>
-              )}
-            </div>
-            <Switch
-              checked={ui.composerVoiceVisible}
-              aria-label={t('settings:appearance.workbench.composerVoiceLabel')}
-              onCheckedChange={(composerVoiceVisible) => onUiChange({ composerVoiceVisible })}
-            />
-          </div>
-
           <div
             onMouseEnter={() => highlightPiSlot('composer-metrics')}
             onMouseLeave={() => highlightPiSlot(null)}

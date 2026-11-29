@@ -20,6 +20,7 @@ import { useRightPanelHidden } from '@renderer/lib/use-right-panel-hidden'
 import { useBrowserStore } from '@renderer/features/browser/browser-store'
 import { selectVisibleSurfaces, useCanvasStore } from '@renderer/features/canvas/canvas-store'
 import { terminalActions, useTerminalStore } from '@renderer/features/terminal/terminal-store'
+import { openTerminalTab } from '@renderer/features/terminal/terminal-drawer'
 
 interface LeftActivityRailProps {
   onOpenSettings: () => void
@@ -45,6 +46,7 @@ export function LeftActivityRail({
   const launchpadOpen = useRightDockStore((s) => s.launchpadOpen)
   const activePanel = useUIStore((s) => s.activePanel)
   const terminalOpen = useTerminalStore((s) => s.open)
+  const terminalTabs = useTerminalStore((s) => s.tabs.length)
   const browserAgentBusy = useBrowserStore((s) => Boolean(s.agentAction))
   const historySessionFile = useUIStore((s) => s.historySessionFile)
   const canvasSurfaces = useCanvasStore((s) => s.surfaces)
@@ -206,9 +208,10 @@ export function LeftActivityRail({
 
             <button
               type="button"
-              onClick={() => terminalActions.toggle()}
+              // No shell yet: open one straight away instead of an empty drawer.
+              onClick={() => (!terminalOpen && terminalTabs === 0 ? void openTerminalTab() : terminalActions.toggle())}
               aria-pressed={terminalOpen}
-              title={t('common:topbar.terminal')}
+              title={t('common:terminal.toggle')}
               aria-label={t('common:topbar.terminal')}
               className={railBtn(terminalOpen)}
             >
@@ -243,6 +246,7 @@ export function LeftActivityRail({
           <button
             type="button"
             onClick={onOpenSettings}
+            data-testid="rail-settings"
             title={t('common:sidebar.settings')}
             aria-label={t('common:sidebar.settings')}
             className={cn(

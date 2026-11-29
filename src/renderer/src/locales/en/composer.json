@@ -80,23 +80,6 @@
     "panelSwitched": "Switched to the {{panel}} panel",
     "openSettingsFromSidebar": "Open settings from the sidebar"
   },
-  "voice": {
-    "start": "Start recording",
-    "stop": "Stop recording",
-    "transcribing": "Transcribing…",
-    "listening": "Listening",
-    "recordingHint": "Tap again to finish",
-    "notConfigured": "Voice input not configured — set it up in Settings",
-    "errorAuth": "No valid login — paste an access_token or import from auth.json in Settings, then Save",
-    "errorAuthNeedToken": "Configure voice in Settings → Voice (token or auth.json), then Save before recording",
-    "errorAuthExpired": "ChatGPT session expired — refresh your access_token and try again",
-    "errorNetwork": "Network error — cannot reach ASR service",
-    "errorUpstream": "Transcription service returned an error",
-    "errorTimeout": "Transcription timed out",
-    "errorNotConfigured": "Speech recognition is not set up",
-    "errorUnknown": "Transcription failed",
-    "micPermissionDenied": "Microphone permission denied"
-  },
   "dropOverlay": "Drop to attach",
   "argCompletion": "Arguments",
   "offlineFallback": "Offline command list",

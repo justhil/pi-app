@@ -349,7 +349,6 @@ const settingsValueSchemas: Record<string, z.ZodTypeAny> = {
   windowBounds: z
     .object({ width: z.number(), height: z.number(), x: z.number().optional(), y: z.number().optional() })
     .nullable(),
-  asrConfig: z.record(z.unknown()),
   sessionCapabilities: z.record(z.array(z.enum(CAPABILITY_IDS)).max(8)),
   agentPurgeConfig: z.record(z.unknown()),
   purgedSessions: z.record(z.record(z.unknown())),

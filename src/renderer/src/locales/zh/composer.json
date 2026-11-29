@@ -80,23 +80,6 @@
     "panelSwitched": "已切换到 {{panel}} 面板",
     "openSettingsFromSidebar": "请从左侧栏打开设置"
   },
-  "voice": {
-    "start": "开始录音",
-    "stop": "停止录音",
-    "transcribing": "转写中…",
-    "listening": "正在聆听",
-    "recordingHint": "再次点击结束",
-    "notConfigured": "未配置语音输入，去设置页配置",
-    "errorAuth": "未检测到有效登录：请在设置中粘贴 access_token 或从 auth.json 填入，并点击底部「保存」",
-    "errorAuthNeedToken": "请先在设置 → 语音输入中配置 access_token（或本机 auth.json），保存后再录音",
-    "errorAuthExpired": "ChatGPT 会话已失效，请更新 access_token 后重试",
-    "errorNetwork": "网络错误，无法连接 ASR 服务",
-    "errorUpstream": "转写服务返回错误",
-    "errorTimeout": "转写超时",
-    "errorNotConfigured": "未配置语音识别服务",
-    "errorUnknown": "转写失败",
-    "micPermissionDenied": "未获得麦克风权限"
-  },
   "dropOverlay": "松手添加",
   "argCompletion": "参数补全",
   "offlineFallback": "离线命令表",

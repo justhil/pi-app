@@ -8,6 +8,8 @@ import { useAdapterCatalog } from '@renderer/lib/adapter-catalog'
 import i18n from '@renderer/lib/i18n'
 import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
 import { btnOutline } from '@renderer/features/settings/settings-controls'
+import { SettingsEmpty } from '@renderer/features/settings/settings-page-shared'
+import { Cable } from '@renderer/components/icons'
 
 const TIER_STYLES: Record<string, string> = {
   native: 'bg-green-500/10 text-green-700 dark:text-green-400',
@@ -74,9 +76,7 @@ export function AdaptersSettings() {
       {error && <div className="mb-3 text-xs text-destructive">{error}</div>}
       {(catalog?.errors.length ?? 0) > 0 && <div role="alert" className="mb-3 space-y-1 text-xs text-destructive">{catalog?.errors.map((item, index) => <p key={index}>{item.adapterId}: {item.message}</p>)}</div>}
       {adapters.length === 0 ? (
-        <div className="py-4 text-sm text-muted-foreground/70">
-          {t('settings:adapters.empty')}
-        </div>
+        <SettingsEmpty icon={Cable} title={t('settings:adapters.empty')} hint={t('settings:adapters.emptyHint')} />
       ) : (
         <div className="space-y-3">
           {adapters.map((a) => {

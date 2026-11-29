@@ -1,5 +1,7 @@
+import { NumberInput } from '@renderer/components/ui/number-input'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { cn } from '@renderer/lib/utils'
+import { Seg } from './appearance-sections'
 import { useSettingsDraft } from './settings-draft-context'
 import { numberInputCls } from './settings-controls'
 import { SettingRow, SettingsSection } from './settings-page-shared'
@@ -13,8 +15,11 @@ export function SessionWorkersSection() {
     setMaxSessionWorkers,
     setSessionWorkerIdleTimeoutMinutes,
   } = useSettingsDraft()
+  const [customPicked, setCustomPicked] = useState(false)
 
   if (!draft) return null
+  // One control: the presets, or "Custom" which reveals the number field.
+  const custom = customPicked || !(WORKER_PRESETS as readonly number[]).includes(draft.maxSessionWorkers)
 
   return (
     <SettingsSection
@@ -26,40 +31,38 @@ export function SessionWorkersSection() {
         description={t('settings:general.maxSessionWorkersDesc')}
         settingKey="maxSessionWorkers"
       >
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {WORKER_PRESETS.map((preset) => {
-            const active = draft.maxSessionWorkers === preset
-            return (
-              <button
-                key={preset}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setMaxSessionWorkers(preset)}
-                className={cn(
-                  'settings-chip rounded-md border px-2 py-1 font-mono text-xs tabular-nums transition-all duration-motion-fast ease-motion-ease',
-                  active
-                    ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-                    : 'border-border/50 text-muted-foreground hover:bg-accent hover:text-foreground',
-                )}
-              >
-                {preset}
-              </button>
-            )
-          })}
-          <input
-            type="number"
-            min={1}
-            max={64}
-            step={1}
-            aria-label={t('settings:general.maxSessionWorkers')}
-            value={draft.maxSessionWorkers}
-            onChange={(e) => {
-              const n = Number(e.target.value)
-              if (!Number.isFinite(n)) return
-              setMaxSessionWorkers(n)
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Seg
+            label={t('settings:general.maxSessionWorkers')}
+            value={custom ? 'custom' : String(draft.maxSessionWorkers)}
+            onChange={(v) => {
+              if (v === 'custom') {
+                setCustomPicked(true)
+                return
+              }
+              setCustomPicked(false)
+              setMaxSessionWorkers(Number(v))
             }}
-            className={numberInputCls}
+            options={[
+              ...WORKER_PRESETS.map((n) => ({ id: String(n), label: <span className="tabular-nums">{n}</span> })),
+              { id: 'custom', label: t('settings:pi.concurrencyCustom') },
+            ]}
           />
+          {custom ? (
+            <NumberInput
+              min={1}
+              max={64}
+              step={1}
+              aria-label={t('settings:general.maxSessionWorkers')}
+              value={draft.maxSessionWorkers}
+              onChange={(e) => {
+                const n = Number(e.target.value)
+                if (!Number.isFinite(n)) return
+                setMaxSessionWorkers(n)
+              }}
+              className={numberInputCls}
+            />
+          ) : null}
         </div>
       </SettingRow>
       <SettingRow
@@ -67,8 +70,7 @@ export function SessionWorkersSection() {
         description={t('settings:general.sessionWorkerIdleTimeoutDesc')}
         settingKey="sessionWorkerIdleTimeoutMinutes"
       >
-        <input
-          type="number"
+        <NumberInput
           min={0}
           step={1}
           aria-label={t('settings:general.sessionWorkerIdleTimeout')}

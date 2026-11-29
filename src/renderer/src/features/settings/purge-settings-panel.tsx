@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useContext } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -23,7 +23,7 @@ import {
   type PurgeStrategyOptions,
   type PurgeThinkingGuidance,
 } from '@shared/agent-purge'
-import { AlertTriangle, CloudDownload, FolderOpen, Plus, RotateCcw, Trash2 } from '@renderer/components/icons'
+import { AlertTriangle, ChevronRight, CloudDownload, FolderOpen, Plus, RotateCcw, Trash2 } from '@renderer/components/icons'
 import {
   applySavedAgentPurgeConfig,
   loadAgentPurgeState,
@@ -32,7 +32,7 @@ import {
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { btnOutline, inputCls, selectCls, textareaCls } from './settings-controls'
-import { SettingRow, SettingsSection } from './settings-page-shared'
+import { SettingRow, SettingsSearchContext, SettingsSection, Toggle } from './settings-page-shared'
 import { SettingsPageHeader } from './settings-shell'
 import { useSettingsDirtySlice } from './use-settings-dirty-slice'
 
@@ -40,7 +40,17 @@ function estimateTokens(text: string): number {
   return Math.max(1, Math.round(text.length / 3.2))
 }
 
+const PURGE_TABS = ['persona', 'strategy', 'advanced'] as const
+type PurgeTab = (typeof PURGE_TABS)[number]
+// Survives leaving and re-entering the page within one window.
+let lastPurgeTab: PurgeTab = 'persona'
+
 export function PurgeSettingsPanel() {
+  const searching = useContext(SettingsSearchContext).trim().length > 0
+  const [tab, setTab] = useState<PurgeTab>(lastPurgeTab)
+  // While searching, every tab shows so matching rows can be found.
+  const show = (key: PurgeTab) => searching || tab === key
+  const [primerOpen, setPrimerOpen] = useState(false)
   const { t, i18n } = useTranslation()
   const lang = personaLanguage(i18n.language)
   const storeConfig = useAgentPurgeStore((s) => s.config)
@@ -304,11 +314,32 @@ export function PurgeSettingsPanel() {
 
   return (
     <div className="space-y-8">
-      <SettingsPageHeader
-        title={t('settings:purge.title')}
-        description={t('settings:purge.description')}
-      />
+      <div>
+        <SettingsPageHeader
+          title={t('settings:purge.title')}
+          description={t('settings:purge.description')}
+        />
+        {!searching ? (
+          <div role="tablist" aria-label={t('settings:purge.title')} className="settings-tabs">
+            {PURGE_TABS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={tab === key}
+                onClick={() => {
+                  lastPurgeTab = key
+                  setTab(key)
+                }}
+              >
+                {t(`settings:purge.tabs.${key}`)}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
+      {show('persona') ? (
       <SettingsSection
         title={t('settings:purge.defaultsSection')}
         description={t('settings:purge.defaultsSectionDesc')}
@@ -338,7 +369,7 @@ export function PurgeSettingsPanel() {
           description={t(`settings:purge.modeDesc.${draftConfig.defaultMode}`)}
           settingKey="defaultMode"
         >
-          <div className="flex flex-wrap gap-1.5">
+          <div className="settings-seg">
             {AGENT_PURGE_MODES.map((m: AgentPurgeMode) => {
               const active = draftConfig.defaultMode === m
               return (
@@ -347,12 +378,6 @@ export function PurgeSettingsPanel() {
                   type="button"
                   aria-pressed={active}
                   onClick={() => setDraftConfig((prev) => ({ ...prev, defaultMode: m }))}
-                  className={cn(
-                    'settings-chip rounded-md border px-2.5 py-1.5 text-xs transition-all duration-motion-fast',
-                    active
-                      ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-                      : 'border-border/50 text-muted-foreground hover:bg-accent hover:text-foreground',
-                  )}
                 >
                   {t(`settings:purge.modes.${m}`)}
                 </button>
@@ -361,7 +386,9 @@ export function PurgeSettingsPanel() {
           </div>
         </SettingRow>
       </SettingsSection>
+      ) : null}
 
+      {show('persona') ? (
       <SettingsSection
         title={t('settings:purge.librarySection')}
         description={t('settings:purge.librarySectionDesc')}
@@ -440,7 +467,7 @@ export function PurgeSettingsPanel() {
                     </label>
                     <input
                       type="text"
-                      className={inputCls}
+                      className={cn(inputCls, 'font-sans')}
                       value={editName}
                       onChange={(e) => updateSelectedPersona({ name: e.target.value })}
                     />
@@ -491,7 +518,7 @@ export function PurgeSettingsPanel() {
                 </label>
                 <input
                   type="text"
-                  className={inputCls}
+                  className={cn(inputCls, 'font-sans')}
                   placeholder={t('settings:purge.fieldDescriptionPlaceholder')}
                   value={editDescription}
                   onChange={(e) => updateSelectedPersona({ description: e.target.value })}
@@ -509,8 +536,7 @@ export function PurgeSettingsPanel() {
                   </span>
                 </div>
                 <textarea
-                  rows={12}
-                  className={cn(textareaCls, 'min-h-[220px] font-mono text-[12.5px] leading-[1.55]')}
+                  className={cn(textareaCls, 'min-h-[160px] max-h-[26rem] font-mono text-[12.5px] leading-[1.55] [field-sizing:content]')}
                   value={editBody}
                   onChange={(e) => updateSelectedPersona({ body: e.target.value })}
                 />
@@ -518,15 +544,24 @@ export function PurgeSettingsPanel() {
 
               <div className="space-y-2 border-t border-border/50 pt-3">
                 <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-medium text-foreground">
-                      {t('settings:purge.primerSectionTitle')}
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      {t('settings:purge.primerSectionDesc')}
-                    </div>
-                  </div>
-                  {editPrimerTurns.length < 8 ? (
+                  <button
+                    type="button"
+                    aria-expanded={primerOpen}
+                    className="flex min-w-0 flex-1 items-start gap-1.5 text-left"
+                    onClick={() => setPrimerOpen((v) => !v)}
+                  >
+                    <ChevronRight className="chevron-expand mt-0.5 h-3 w-3 shrink-0 text-foreground-secondary" data-open={primerOpen ? 'true' : 'false'} />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-medium text-foreground">
+                        {t('settings:purge.primerSectionTitle')}
+                        <span className="ml-1.5 tabular-nums text-foreground-tertiary">{editPrimerTurns.length}</span>
+                      </span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {t('settings:purge.primerSectionDesc')}
+                      </span>
+                    </span>
+                  </button>
+                  {primerOpen && editPrimerTurns.length < 8 ? (
                     <button
                       type="button"
                       onClick={handleAddPrimerPair}
@@ -538,7 +573,7 @@ export function PurgeSettingsPanel() {
                   ) : null}
                 </div>
 
-                {editPrimerTurns.length === 0 ? (
+                {!primerOpen ? null : editPrimerTurns.length === 0 ? (
                   <div className="rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">
                     {t('settings:purge.primerEmptyHint')}
                   </div>
@@ -571,10 +606,9 @@ export function PurgeSettingsPanel() {
                           </button>
                         </div>
                         <textarea
-                          rows={3}
                           value={turn.content}
                           onChange={(e) => handleUpdatePrimerTurn(idx, { content: e.target.value })}
-                          className={cn(textareaCls, 'font-mono text-xs leading-5')}
+                          className={cn(textareaCls, 'min-h-[3.5rem] max-h-60 font-mono text-xs leading-5 [field-sizing:content]')}
                         />
                       </div>
                     ))}
@@ -585,7 +619,9 @@ export function PurgeSettingsPanel() {
           ) : null}
         </div>
       </SettingsSection>
+      ) : null}
 
+      {show('strategy') ? (
       <SettingsSection
         title={t('settings:purge.strategySection')}
         description={t('settings:purge.strategySectionDesc')}
@@ -594,7 +630,7 @@ export function PurgeSettingsPanel() {
           label={t('settings:purge.strategyPresetLabel')}
           description={t('settings:purge.strategyPresetDesc')}
         >
-          <div className="flex flex-wrap gap-1.5">
+          <div className="settings-seg">
             {(['standard', 'relay_push', 'tunnel'] as const).map((preset) => {
               const active = defaultPreset === preset
               return (
@@ -608,12 +644,6 @@ export function PurgeSettingsPanel() {
                       defaultStrategy: strategyForPreset(preset, prev.defaultStrategy),
                     }))
                   }
-                  className={cn(
-                    'settings-chip rounded-md border px-2.5 py-1.5 text-xs transition-all duration-motion-fast',
-                    active
-                      ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-                      : 'border-border/50 text-muted-foreground hover:bg-accent hover:text-foreground',
-                  )}
                 >
                   {t(`composer:purge.presets.${preset}`)}
                 </button>
@@ -622,13 +652,14 @@ export function PurgeSettingsPanel() {
           </div>
         </SettingRow>
 
+
         <SettingRow
           label={t('settings:purge.thinkingGuidanceLabel')}
           description={t(
             `composer:purge.thinkingHints.${draftConfig.defaultStrategy.thinkingGuidance}`,
           )}
         >
-          <div className="flex flex-wrap gap-1.5">
+          <div className="settings-seg">
             {PURGE_THINKING_GUIDANCES.map((g: PurgeThinkingGuidance) => {
               const active = draftConfig.defaultStrategy.thinkingGuidance === g
               const lockedByTunnel =
@@ -642,12 +673,6 @@ export function PurgeSettingsPanel() {
                   aria-pressed={active}
                   disabled={lockedByTunnel}
                   onClick={() => updateDefaultStrategy({ thinkingGuidance: g })}
-                  className={cn(
-                    'settings-chip rounded-md border px-2.5 py-1.5 text-xs transition-all duration-motion-fast disabled:cursor-not-allowed disabled:opacity-45',
-                    active
-                      ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-                      : 'border-border/50 text-muted-foreground hover:bg-accent hover:text-foreground',
-                  )}
                 >
                   {t(`composer:purge.thinkingModes.${g}`)}
                 </button>
@@ -656,78 +681,31 @@ export function PurgeSettingsPanel() {
           </div>
         </SettingRow>
 
+
         <SettingRow
           label={t('settings:purge.primerEnabledLabel')}
+          badge={<span className="settings-badge">{t('composer:purge.badges.midBreak')}</span>}
           description={t('settings:purge.primerEnabledDesc')}
         >
-          <input
-            type="checkbox"
-            checked={draftConfig.defaultStrategy.primerEnabled}
-            onChange={(e) => updateDefaultStrategy({ primerEnabled: e.target.checked })}
-            className="h-4 w-4 accent-[var(--brand)]"
-          />
+          <Toggle on={draftConfig.defaultStrategy.primerEnabled} onChange={(v) => updateDefaultStrategy({ primerEnabled: v })} />
         </SettingRow>
+
 
         <SettingRow
           label={t('settings:purge.scrubHistoryLabel')}
           description={t('settings:purge.scrubHistoryDesc')}
         >
-          <input
-            type="checkbox"
-            checked={draftConfig.defaultStrategy.scrubHistory}
-            onChange={(e) => updateDefaultStrategy({ scrubHistory: e.target.checked })}
-            className="h-4 w-4 accent-[var(--brand)]"
-          />
+          <Toggle on={draftConfig.defaultStrategy.scrubHistory} onChange={(v) => updateDefaultStrategy({ scrubHistory: v })} />
         </SettingRow>
 
-        <SettingRow
-          label={t('settings:purge.historyModeLabel')}
-          description={t('settings:purge.historyModeDesc')}
-        >
-          <select
-            className={cn(selectCls, 'min-w-[13rem]')}
-            value={draftConfig.defaultStrategy.historyMode}
-            onChange={(e) =>
-              updateDefaultStrategy({ historyMode: e.target.value as PurgeHistoryMode })
-            }
-          >
-            <option value="none">{t('composer:purge.historyModes.none')}</option>
-            <option value="push">{t('composer:purge.historyModes.push')}</option>
-            <option value="tunnel">{t('composer:purge.historyModes.tunnel')}</option>
-          </select>
-        </SettingRow>
-
-        <SettingRow
-          label={t('settings:purge.toolOutputRelayLabel')}
-          description={t('settings:purge.toolOutputRelayDesc')}
-        >
-          <input
-            type="checkbox"
-            disabled={
-              draftConfig.defaultStrategy.historyMode === 'tunnel' ||
-              draftConfig.defaultStrategy.thinkingGuidance === 'tool_cot'
-            }
-            checked={
-              draftConfig.defaultStrategy.toolOutputRelay ||
-              draftConfig.defaultStrategy.historyMode === 'tunnel' ||
-              draftConfig.defaultStrategy.thinkingGuidance === 'tool_cot'
-            }
-            onChange={(e) => updateDefaultStrategy({ toolOutputRelay: e.target.checked })}
-            className="h-4 w-4 accent-[var(--brand)] disabled:opacity-50"
-          />
-        </SettingRow>
 
         <SettingRow
           label={t('settings:purge.autoRetryLabel')}
           description={t('settings:purge.autoRetryDesc')}
         >
-          <input
-            type="checkbox"
-            checked={draftConfig.defaultStrategy.autoRetry}
-            onChange={(e) => updateDefaultStrategy({ autoRetry: e.target.checked })}
-            className="h-4 w-4 accent-[var(--brand)]"
-          />
+          <Toggle on={draftConfig.defaultStrategy.autoRetry} onChange={(v) => updateDefaultStrategy({ autoRetry: v })} />
         </SettingRow>
+
 
         <SettingRow
           label={t('settings:purge.fallbackModelLabel')}
@@ -747,11 +725,50 @@ export function PurgeSettingsPanel() {
           />
         </SettingRow>
 
+      </SettingsSection>
+      ) : null}
+
+      {show('advanced') ? (
+      <SettingsSection
+        title={t('settings:purge.advancedSection')}
+        description={t('settings:purge.advancedSectionDesc')}
+      >
         <SettingRow
-          label={`${t('settings:purge.cipherLevelLabel')} · ${t('composer:purge.badges.notRecommendedDrift')}`}
+          label={t('settings:purge.historyModeLabel')}
+          description={t('settings:purge.historyModeDesc')}
+        >
+          <select
+            className={cn(selectCls, 'min-w-[13rem]')}
+            value={draftConfig.defaultStrategy.historyMode}
+            onChange={(e) =>
+              updateDefaultStrategy({ historyMode: e.target.value as PurgeHistoryMode })
+            }
+          >
+            <option value="none">{t('composer:purge.historyModes.none')}</option>
+            <option value="push">{t('composer:purge.historyModes.push')}</option>
+            <option value="tunnel">{t('composer:purge.historyModes.tunnel')}</option>
+          </select>
+        </SettingRow>
+
+
+        <SettingRow
+          label={t('settings:purge.toolOutputRelayLabel')}
+          badge={<span className="settings-badge">{t('composer:purge.badges.midBreak')}</span>}
+          description={t('settings:purge.toolOutputRelayDesc')}
+        >
+          <Toggle on={draftConfig.defaultStrategy.toolOutputRelay ||
+              draftConfig.defaultStrategy.historyMode === 'tunnel' ||
+              draftConfig.defaultStrategy.thinkingGuidance === 'tool_cot'} disabled={draftConfig.defaultStrategy.historyMode === 'tunnel' ||
+              draftConfig.defaultStrategy.thinkingGuidance === 'tool_cot'} onChange={(v) => updateDefaultStrategy({ toolOutputRelay: v })} />
+        </SettingRow>
+
+
+        <SettingRow
+          label={t('settings:purge.cipherLevelLabel')}
+          badge={<span className="settings-badge" data-tone="warn">{t('composer:purge.badges.notRecommendedDrift')}</span>}
           description={t('settings:purge.cipherLevelDesc')}
         >
-          <div className="flex flex-wrap gap-1.5">
+          <div className="settings-seg">
             {PURGE_CIPHER_LEVELS.map((lv: PurgeCipherLevel) => {
               const active = draftConfig.defaultStrategy.cipherLevel === lv
               return (
@@ -760,14 +777,7 @@ export function PurgeSettingsPanel() {
                   type="button"
                   aria-pressed={active}
                   onClick={() => updateDefaultStrategy({ cipherLevel: lv })}
-                  className={cn(
-                    'settings-chip rounded-md border px-2.5 py-1.5 text-xs transition-all duration-motion-fast',
-                    active
-                      ? lv === 'off'
-                        ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
-                        : 'border-amber-500/45 bg-amber-500/15 font-medium text-amber-700 dark:text-amber-300'
-                      : 'border-border/50 text-muted-foreground hover:bg-accent hover:text-foreground',
-                  )}
+                  className={active && lv !== 'off' ? 'settings-seg-warn' : undefined}
                 >
                   {t(`composer:purge.cipherLevels.${lv}`)}
                 </button>
@@ -810,7 +820,9 @@ export function PurgeSettingsPanel() {
           </>
         )}
       </SettingsSection>
+      ) : null}
 
+      {show('persona') ? (
       <SettingsSection
         title={t('settings:purge.importSection')}
         description={t('settings:purge.importSectionDesc')}
@@ -869,6 +881,7 @@ export function PurgeSettingsPanel() {
           </div>
         </SettingRow>
       </SettingsSection>
+      ) : null}
     </div>
   )
 }

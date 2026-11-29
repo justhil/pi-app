@@ -84,8 +84,6 @@ export interface UiCustomization {
   composerMetricsMode: ComposerMetricsMode
   /** Show live tokens/sec readout while running. */
   composerShowTps: boolean
-  /** Show voice microphone button when input is empty. */
-  composerVoiceVisible: boolean
   /** Placement of the Worktree + Git branch context strip. */
   composerContextPosition: ComposerContextPosition
   /** Visual surface style of the context strip controls. */
@@ -149,7 +147,6 @@ export const DEFAULT_UI_CUSTOMIZATION: UiCustomization = {
   composerModelStripMode: 'full',
   composerMetricsMode: 'ring',
   composerShowTps: true,
-  composerVoiceVisible: true,
   composerContextPosition: 'below',
   composerContextStyle: 'minimal',
   composerContextSwapped: false,
@@ -253,10 +250,6 @@ export function normalizeUiCustomization(raw: unknown): UiCustomization {
     ),
     composerShowTps:
       typeof src.composerShowTps === 'boolean' ? src.composerShowTps : DEFAULT_UI_CUSTOMIZATION.composerShowTps,
-    composerVoiceVisible:
-      typeof src.composerVoiceVisible === 'boolean'
-        ? src.composerVoiceVisible
-        : DEFAULT_UI_CUSTOMIZATION.composerVoiceVisible,
     composerContextPosition: pickEnum(
       src.composerContextPosition,
       COMPOSER_CONTEXT_POSITIONS,
@@ -368,7 +361,6 @@ export function isDefaultUiCustomization(value: UiCustomization): boolean {
     value.composerModelStripMode === d.composerModelStripMode &&
     value.composerMetricsMode === d.composerMetricsMode &&
     value.composerShowTps === d.composerShowTps &&
-    value.composerVoiceVisible === d.composerVoiceVisible &&
     value.composerContextPosition === d.composerContextPosition &&
     value.composerContextStyle === d.composerContextStyle &&
     value.composerContextSwapped === d.composerContextSwapped &&
@@ -465,9 +457,8 @@ export const PI_CSS_RECIPES: readonly CssRecipeDescriptor[] = [
   {
     id: 'pill-send',
     labelKey: 'pillSend',
-    css: `/* Circular send & voice buttons */
+    css: `/* Circular send & stop buttons */
 [data-pi-slot="composer-send-btn"],
-[data-pi-slot="composer-voice-btn"],
 [data-pi-slot="composer-stop-btn"] {
   border-radius: 999px !important;
 }`,

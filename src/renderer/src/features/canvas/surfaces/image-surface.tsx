@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { useTranslation } from 'react-i18next'
 import type { CanvasImagePayload, CanvasSurface } from '@shared/canvas-types'
 import {
   CloudDownload,
@@ -88,6 +89,7 @@ function CompareSlider({
 }
 
 export function ImageSurface({ surface }: { surface: CanvasSurface }) {
+  const { t } = useTranslation()
   const payload = surface.payload as CanvasImagePayload
   const recordInteraction = useCanvasStore((s) => s.recordInteraction)
   const items = payload.images ?? []
@@ -165,7 +167,7 @@ export function ImageSurface({ surface }: { surface: CanvasSurface }) {
       `[画布图片 · ${surface.title}${dims}]${activeCaption ? `\n${activeCaption}` : ''}${primaryFilePath ? `\n路径: ${primaryFilePath}` : ''}`,
       files,
     )
-    toast.success('已引用图片上下文到输入框')
+    toast.success(t('canvas:image.quoted'))
   }
 
   return (
@@ -186,7 +188,7 @@ export function ImageSurface({ surface }: { surface: CanvasSurface }) {
             </span>
           ) : null}
           {primarySync.watching ? (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title="文件热重载已开启" />
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" title={t('canvas:hotReload')} />
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
@@ -197,7 +199,7 @@ export function ImageSurface({ surface }: { surface: CanvasSurface }) {
                 primarySync.reload()
                 if (mode === 'compare') compareSync.reload()
               }}
-              title="重新加载图片"
+              title={t('canvas:image.reload')}
               className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
             >
               <RefreshCw className={cn('h-3 w-3', primarySync.loading && 'animate-spin')} />
@@ -207,7 +209,7 @@ export function ImageSurface({ surface }: { surface: CanvasSurface }) {
             <button
               type="button"
               onClick={downloadCurrent}
-              title="下载图片"
+              title={t('canvas:image.download')}
               className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
             >
               <CloudDownload className="h-3.5 w-3.5" />
@@ -216,18 +218,18 @@ export function ImageSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={quote}
-            title="引用到对话"
+            title={t('canvas:quoteTitle')}
             className="ml-0.5 inline-flex h-6 items-center gap-1 rounded-md border border-border/50 bg-background px-2 text-[11px] font-medium text-foreground-secondary transition-colors hover:border-border hover:text-foreground"
           >
             <MessageSquarePlus className="h-3 w-3" />
-            <span>引用</span>
+            <span>{t('canvas:quote')}</span>
           </button>
         </div>
       </div>
 
       {(!primarySrc && (primaryMedia.error || primarySync.error)) || (mode === 'compare' && !compareSrc && (compareMedia.error || compareSync.error)) ? (
         <div className="border-b border-destructive/30 bg-destructive/[0.06] px-3 py-1.5 text-[11px] text-destructive">
-          图片读取失败：{primaryMedia.error || primarySync.error || compareMedia.error || compareSync.error}
+          {t('canvas:image.readFailed', { error: primaryMedia.error || primarySync.error || compareMedia.error || compareSync.error })}
         </div>
       ) : null}
 
@@ -256,7 +258,7 @@ export function ImageSurface({ surface }: { surface: CanvasSurface }) {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-foreground-secondary">
           <ImageIcon className="h-6 w-6 opacity-45" />
-          <span className="text-[12px]">{primarySync.loading ? '正在加载图片…' : '暂无可显示的图片'}</span>
+          <span className="text-[12px]">{primarySync.loading ? t('canvas:image.loading') : t('canvas:image.empty')}</span>
         </div>
       )}
 
@@ -274,7 +276,7 @@ export function ImageSurface({ surface }: { surface: CanvasSurface }) {
                   : 'border-border/40 bg-transparent text-foreground-secondary hover:border-border hover:text-foreground',
               )}
             >
-              <span>{item.label || `图 ${idx + 1}`}</span>
+              <span>{item.label || t('canvas:image.nth', { n: idx + 1 })}</span>
             </button>
           ))}
         </div>

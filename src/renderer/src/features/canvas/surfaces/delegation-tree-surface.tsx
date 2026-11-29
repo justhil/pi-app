@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
+import { useTranslation } from 'react-i18next'
+import i18n from '@renderer/lib/i18n'
 import type {
   CanvasDelegationNode,
   CanvasDelegationNodeState,
@@ -43,28 +45,28 @@ function stateBadge(state: CanvasDelegationNodeState) {
   switch (state) {
     case 'running':
       return {
-        label: '运行中',
+        label: i18n.t('canvas:delegation.state.running'),
         dot: 'bg-emerald-500 animate-pulse',
         ring: 'border-emerald-500/35 bg-background',
         text: 'text-emerald-600 dark:text-emerald-400',
       }
     case 'completed':
       return {
-        label: '已完成',
+        label: i18n.t('canvas:delegation.state.completed'),
         dot: 'bg-foreground-secondary/45',
         ring: 'border-border/45 bg-background',
         text: 'text-foreground-secondary',
       }
     case 'failed':
       return {
-        label: '失败',
+        label: i18n.t('canvas:delegation.state.failed'),
         dot: 'bg-destructive',
         ring: 'border-destructive/50 bg-destructive/[0.06]',
         text: 'text-destructive',
       }
     case 'pending':
       return {
-        label: '等待中',
+        label: i18n.t('canvas:delegation.state.pending'),
         dot: 'bg-amber-400',
         ring: 'border-border/50 border-dashed bg-transparent',
         text: 'text-amber-600 dark:text-amber-400',
@@ -124,11 +126,11 @@ export function buildLiveDelegationNodes(
       parentId: null,
       kind: 'session',
       agent: 'main-session',
-      role: '当前会话',
+      role: i18n.t('canvas:delegation.currentSession'),
       task:
         treeItems.length > 0
-          ? `共 ${treeItems.length} 组委派调用`
-          : `共 ${directDiskChildren.length} 个关联子会话`,
+          ? i18n.t('canvas:delegation.callGroups', { count: treeItems.length })
+          : i18n.t('canvas:delegation.linkedChildren', { count: directDiskChildren.length }),
       state: treeItems.some((i) => i.toolPhase === 'start' || i.toolPhase === 'update')
         ? 'running'
         : 'completed',
@@ -157,7 +159,7 @@ export function buildLiveDelegationNodes(
         kind: 'agent',
         agent: child.title || child.sessionId.slice(0, 8),
         role: 'nested-subagent',
-        task: child.firstMessage || child.title || '子会话任务',
+        task: child.firstMessage || child.title || i18n.t('canvas:delegation.childTask'),
         state: 'completed',
         sessionFile: child.sessionFile,
       })
@@ -178,9 +180,9 @@ export function buildLiveDelegationNodes(
         id: batchId,
         parentId: 'session-root',
         kind: 'batch',
-        agent: isChain ? `串行链 #${batchIdx + 1}` : `并行批次 #${batchIdx + 1}`,
+        agent: isChain ? i18n.t('canvas:delegation.chain', { n: batchIdx + 1 }) : i18n.t('canvas:delegation.parallel', { n: batchIdx + 1 }),
         role: view.mode || 'subagent',
-        task: `${view.taskCount || view.children.length} 个子任务`,
+        task: i18n.t('canvas:delegation.subtasks', { count: view.taskCount || view.children.length }),
         state: view.phase,
         startedAt: typeof item.timestamp === 'number' ? item.timestamp : undefined,
         activeTool: item.toolStatusLine || undefined,
@@ -197,7 +199,7 @@ export function buildLiveDelegationNodes(
         kind: isChain ? 'chain-step' : 'agent',
         stepIndex: isChain ? childIdx + 1 : undefined,
         agent: child.agent,
-        role: isChain ? `步骤 ${childIdx + 1}` : (view.mode || 'subagent'),
+        role: isChain ? i18n.t('canvas:delegation.step', { n: childIdx + 1 }) : (view.mode || 'subagent'),
         task: child.task || child.agent,
         state: child.state,
         toolCount: child.toolCount,
@@ -222,6 +224,7 @@ export function buildLiveDelegationNodes(
 type StateFilter = 'all' | 'running' | 'completed' | 'failed'
 
 export function DelegationTreeSurface({ surface }: { surface: CanvasSurface }) {
+  const { t } = useTranslation()
   const payload = surface.payload as CanvasDelegationPayload
   const timelineItems = useUIStore((s) => s.timelineItems)
   const sessions = useUIStore((s) => s.sessions)
@@ -297,14 +300,14 @@ export function DelegationTreeSurface({ surface }: { surface: CanvasSurface }) {
   const quoteSelected = () => {
     if (!selectedNode) return
     const lines = [
-      `[委派树节点 · ${selectedNode.agent}${selectedNode.role ? ` (${selectedNode.role})` : ''}]`,
-      `状态: ${stateBadge(selectedNode.state).label}`,
-      `任务: ${selectedNode.task}`,
+      `[${t('canvas:delegation.quote.node')} · ${selectedNode.agent}${selectedNode.role ? ` (${selectedNode.role})` : ''}]`,
+      `${t('canvas:delegation.quote.state')}: ${stateBadge(selectedNode.state).label}`,
+      `${t('canvas:delegation.quote.task')}: ${selectedNode.task}`,
     ]
-    if (selectedNode.error) lines.push(`错误: ${selectedNode.error}`)
-    else if (selectedNode.outputPreview) lines.push(`输出摘要: ${selectedNode.outputPreview}`)
+    if (selectedNode.error) lines.push(`${t('canvas:delegation.quote.error')}: ${selectedNode.error}`)
+    else if (selectedNode.outputPreview) lines.push(`${t('canvas:delegation.quote.output')}: ${selectedNode.outputPreview}`)
     quoteCanvasToComposer(lines.join('\n'))
-    toast.success('已引用委派节点到输入框')
+    toast.success(t('canvas:delegation.quoted'))
   }
 
   const renderBranch = (node: CanvasDelegationNode, depth = 0) => {
@@ -392,15 +395,15 @@ export function DelegationTreeSurface({ surface }: { surface: CanvasSurface }) {
       {/* Header summary + state filters */}
       <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/30 px-3 text-[11.5px]">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-medium text-foreground">{payload.title || '委派执行树'}</span>
+          <span className="truncate font-medium text-foreground">{payload.title || t('canvas:delegation.title')}</span>
           {nodes.length > 0 ? (
             <div className="flex items-center gap-0.5 text-[10.5px]">
               {(
                 [
-                  { id: 'all', label: '全部', count: null },
-                  { id: 'running', label: '运行', count: counts.running },
-                  { id: 'completed', label: '完成', count: counts.completed },
-                  { id: 'failed', label: '失败', count: counts.failed },
+                  { id: 'all', label: t('canvas:delegation.filter.all'), count: null },
+                  { id: 'running', label: t('canvas:delegation.filter.running'), count: counts.running },
+                  { id: 'completed', label: t('canvas:delegation.filter.completed'), count: counts.completed },
+                  { id: 'failed', label: t('canvas:delegation.filter.failed'), count: counts.failed },
                 ] as const
               ).map((tab) => (
                 <button
@@ -428,11 +431,11 @@ export function DelegationTreeSurface({ surface }: { surface: CanvasSurface }) {
           <button
             type="button"
             onClick={quoteSelected}
-            title="引用选中节点到对话"
+            title={t('canvas:delegation.quoteTitle')}
             className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border/50 bg-background px-2 text-[11px] font-medium text-foreground-secondary transition-colors hover:border-border hover:text-foreground"
           >
             <MessageSquarePlus className="h-3 w-3" />
-            <span>引用</span>
+            <span>{t('canvas:delegation.quote.button')}</span>
           </button>
         ) : null}
       </div>
@@ -440,11 +443,11 @@ export function DelegationTreeSurface({ surface }: { surface: CanvasSurface }) {
       {/* Tree Canvas */}
       {nodes.length === 0 ? (
         <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-[12px] text-foreground-secondary">
-          当前会话暂无子代理委派任务
+          {t('canvas:delegation.empty')}
         </div>
       ) : roots.length === 0 ? (
         <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-[12px] text-foreground-secondary">
-          该状态下暂无匹配节点
+          {t('canvas:delegation.noMatch')}
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pb-3.5 pt-2.5">
@@ -475,7 +478,7 @@ export function DelegationTreeSurface({ surface }: { surface: CanvasSurface }) {
                 className="inline-flex h-6 items-center gap-1 rounded-md bg-[var(--bg-2)] px-2 text-[11px] font-medium text-foreground hover:bg-[var(--bg-active)]"
               >
                 <ExternalLink className="h-3 w-3" />
-                <span>查看子会话</span>
+                <span>{t('canvas:delegation.openChild')}</span>
               </button>
             ) : (
               <span className="font-mono text-[10px] text-foreground-secondary/65">node:{selectedNode.id}</span>

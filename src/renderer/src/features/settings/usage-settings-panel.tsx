@@ -396,7 +396,7 @@ export function UsageSettingsPanel() {
                       <span style={{ flexGrow: total.output, background: '#8c5246' }} title={`${t('settings:usage.output')}: ${formatTokens(total.output)}`} />
                     </div>
                   ) : null}
-                  <div className="mt-1 text-[10.5px] tabular-nums text-muted-foreground">
+                  <div className="mt-1 text-[11px] tabular-nums text-muted-foreground">
                     {formatTokens(total.input)} in · {formatTokens(total.output)} out
                   </div>
                 </div>
@@ -407,7 +407,7 @@ export function UsageSettingsPanel() {
                   <div className="mt-0.5 font-mono text-[19px] font-semibold tracking-tight tabular-nums">
                     {total.calls.toLocaleString()}
                   </div>
-                  <div className="mt-0.5 text-[10.5px] tabular-nums text-muted-foreground">
+                  <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
                     {(total.errorCalls > 0 || total.abortedCalls > 0)
                       ? t('settings:usage.statusSummary', {
                           ok: total.successCalls,
@@ -424,7 +424,7 @@ export function UsageSettingsPanel() {
                   <div className={cn('mt-0.5 font-mono text-[19px] font-semibold tracking-tight tabular-nums', cacheHitTone(data.cacheHitRate))}>
                     {formatPct(data.cacheHitRate)}
                   </div>
-                  <div className="mt-0.5 text-[10.5px] tabular-nums text-muted-foreground">
+                  <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
                     {t('settings:usage.cacheRead')} {formatTokens(total.cacheRead)}
                     {total.cacheWrite > 0 ? ` · +${formatTokens(total.cacheWrite)}` : ''}
                   </div>
@@ -439,7 +439,7 @@ export function UsageSettingsPanel() {
                       <span className="ml-1 text-[11px] font-normal text-muted-foreground">tok/s</span>
                     ) : null}
                   </div>
-                  <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                  <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
                     {total.genTps != null && total.totalTps != null
                       ? t('settings:usage.tpsTotal', { value: formatTps(total.totalTps) })
                       : total.totalTps != null
@@ -458,7 +458,7 @@ export function UsageSettingsPanel() {
                       ? formatDurationMs(total.p50TtftMs ?? total.avgTtftMs)
                       : formatDurationMs(total.p50DurationMs ?? total.avgDurationMs)}
                   </div>
-                  <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                  <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
                     {total.ttftCalls > 0
                       ? `${t('settings:usage.p90', { value: formatDurationMs(total.p90TtftMs) })} · ${t('settings:usage.totalDuration')} ${formatDurationMs(total.p50DurationMs)}`
                       : total.avgDurationMs != null

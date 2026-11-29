@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Minus, Plus, RotateCcw, Target } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
 
@@ -27,6 +28,7 @@ export function CanvasViewport({
   /** Reset transform cleanly when the underlying content source changes. */
   resetKey?: string | number
 }) {
+  const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
@@ -144,8 +146,8 @@ export function CanvasViewport({
         <button
           type="button"
           onClick={() => zoomBy(1 / 1.2)}
-          title="缩小 (Ctrl+滚轮)"
-          aria-label="缩小"
+          title={t('canvas:viewport.zoomOutTitle')}
+          aria-label={t('canvas:viewport.zoomOut')}
           className="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-hover)] hover:text-foreground"
         >
           <Minus className="h-3 w-3" />
@@ -153,7 +155,7 @@ export function CanvasViewport({
         <button
           type="button"
           onClick={resetToOne}
-          title="重置 100%"
+          title={t('canvas:viewport.reset100')}
           className="min-w-[42px] rounded px-1 text-center font-mono text-[10.5px] tabular-nums hover:bg-[var(--bg-hover)] hover:text-foreground"
         >
           {Math.round(scale * 100)}%
@@ -161,8 +163,8 @@ export function CanvasViewport({
         <button
           type="button"
           onClick={() => zoomBy(1.2)}
-          title="放大 (Ctrl+滚轮)"
-          aria-label="放大"
+          title={t('canvas:viewport.zoomInTitle')}
+          aria-label={t('canvas:viewport.zoomIn')}
           className="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-hover)] hover:text-foreground"
         >
           <Plus className="h-3 w-3" />
@@ -171,8 +173,8 @@ export function CanvasViewport({
         <button
           type="button"
           onClick={fitToView}
-          title="适应窗口"
-          aria-label="适应窗口"
+          title={t('canvas:viewport.fit')}
+          aria-label={t('canvas:viewport.fit')}
           className="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-hover)] hover:text-foreground"
         >
           <Target className="h-3 w-3" />
@@ -180,8 +182,8 @@ export function CanvasViewport({
         <button
           type="button"
           onClick={resetToOne}
-          title="复位视角"
-          aria-label="复位视角"
+          title={t('canvas:viewport.resetView')}
+          aria-label={t('canvas:viewport.resetView')}
           className="flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-hover)] hover:text-foreground"
         >
           <RotateCcw className="h-3 w-3" />

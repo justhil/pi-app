@@ -22,6 +22,8 @@
     "tabs": "Вкладки",
     "expand": "Развернуть",
     "collapse": "Свернуть",
+    "expandOverChat": "Развернуть поверх чата",
+    "collapseFromChat": "Вернуть в панель",
     "more": "Ещё",
     "reopenTab": "Открыть закрытую вкладку",
     "nothingToReopen": "Нет недавно закрытых вкладок"

@@ -117,10 +117,6 @@
       0 0 0 1px color-mix(in srgb, var(--brand) 26%, transparent),
       0 1px 2px rgba(18, 24, 40, 0.06),
       0 8px 20px -10px rgba(18, 24, 40, 0.16);
-    --composer-shell-shadow-recording:
-      0 0 0 1px color-mix(in srgb, var(--brand) 16%, transparent),
-      0 1px 2px rgba(18, 24, 40, 0.06),
-      0 8px 20px -10px rgba(18, 24, 40, 0.16);
     --composer-shell-shadow-hero:
       0 1px 2px rgba(18, 24, 40, 0.06),
       0 10px 24px -12px rgba(18, 24, 40, 0.16);
@@ -271,10 +267,6 @@
       0 8px 18px -10px rgba(0, 0, 0, 0.45);
     --composer-shell-shadow-focus:
       0 0 0 1px color-mix(in srgb, var(--brand) 30%, transparent),
-      0 1px 2px rgba(0, 0, 0, 0.4),
-      0 8px 20px -10px rgba(0, 0, 0, 0.5);
-    --composer-shell-shadow-recording:
-      0 0 0 1px color-mix(in srgb, var(--brand) 16%, transparent),
       0 1px 2px rgba(0, 0, 0, 0.4),
       0 8px 20px -10px rgba(0, 0, 0, 0.5);
     --composer-shell-shadow-hero:
@@ -1413,137 +1405,6 @@
   }
   .composer-toolbar-send:not(:disabled):active {
     transform: scale(0.94);
-  }
-
-  /* Composer voice — ChatGPT / Codex dictation 克制态 */
-  .composer-shell--voice-recording {
-    border-color: color-mix(in srgb, var(--brand) 38%, var(--composer-shell-border));
-    box-shadow: var(--composer-shell-shadow-recording);
-    transition:
-      border-color var(--motion-normal) var(--motion-ease),
-      box-shadow var(--motion-normal) var(--motion-ease);
-  }
-  .composer-shell--voice-transcribing {
-    border-color: color-mix(in srgb, var(--brand) 22%, var(--composer-shell-border));
-    box-shadow: var(--composer-shell-shadow);
-    transition: border-color var(--motion-normal) var(--motion-ease);
-  }
-  .composer-voice-mic-wrap.is-recording .composer-voice-mic-btn {
-    animation: composer-voice-mic-breathe 1.5s var(--motion-ease) infinite;
-  }
-  .composer-voice-ripple {
-    position: absolute;
-    inset: 0;
-    border-radius: 0.375rem;
-    border: 1.5px solid color-mix(in srgb, var(--brand) 55%, transparent);
-    opacity: 0;
-    animation: composer-voice-ripple 1.75s var(--motion-ease) infinite;
-    pointer-events: none;
-  }
-  .composer-voice-ripple--delay {
-    animation-delay: 0.55s;
-  }
-  .composer-voice-overlay {
-    animation: composer-voice-fade-in var(--motion-normal) var(--motion-ease) both;
-  }
-  .composer-voice-live-bar {
-    display: block;
-    width: 2px;
-    height: 6px;
-    border-radius: 9999px;
-    background: color-mix(in srgb, var(--brand) 70%, var(--foreground));
-    transform-origin: bottom center;
-    animation: composer-voice-live 0.72s ease-in-out infinite alternate;
-  }
-  .composer-voice-eq-bar {
-    display: block;
-    width: 2px;
-    height: 4px;
-    border-radius: 9999px;
-    background: color-mix(in srgb, var(--foreground) 28%, transparent);
-    transform-origin: bottom center;
-    animation: composer-voice-eq 0.65s ease-in-out infinite alternate;
-  }
-  .composer-voice-shimmer {
-    background: linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--foreground) 35%, transparent) 0%,
-      color-mix(in srgb, var(--foreground) 55%, transparent) 45%,
-      color-mix(in srgb, var(--foreground) 35%, transparent) 90%
-    );
-    background-size: 200% 100%;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    animation: composer-voice-shimmer 1.6s ease-in-out infinite;
-  }
-  @keyframes composer-voice-mic-breathe {
-    0%,
-    100% {
-      transform: scale(1);
-    }
-    50% {
-      transform: scale(1.04);
-    }
-  }
-  @keyframes composer-voice-ripple {
-    0% {
-      transform: scale(1);
-      opacity: 0.55;
-    }
-    100% {
-      transform: scale(1.85);
-      opacity: 0;
-    }
-  }
-  @keyframes composer-voice-fade-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-  @keyframes composer-voice-live {
-    from {
-      transform: scaleY(0.25);
-      opacity: 0.45;
-    }
-    to {
-      transform: scaleY(1);
-      opacity: 1;
-    }
-  }
-  @keyframes composer-voice-eq {
-    from {
-      transform: scaleY(0.3);
-    }
-    to {
-      transform: scaleY(1);
-    }
-  }
-  @keyframes composer-voice-shimmer {
-    0% {
-      background-position: 100% 0;
-    }
-    100% {
-      background-position: -100% 0;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .composer-voice-mic-wrap.is-recording .composer-voice-mic-btn,
-    .composer-voice-ripple,
-    .composer-voice-live-bar,
-    .composer-voice-eq-bar,
-    .composer-voice-shimmer {
-      animation: none !important;
-    }
-    .composer-voice-shimmer {
-      color: var(--muted-foreground);
-      background: none;
-      -webkit-background-clip: unset;
-      background-clip: unset;
-    }
   }
 
   /* Overlay 进出场：backdrop 淡入 + 面板 rise/scale，所有 portal 弹窗共用 */
@@ -3597,6 +3458,8 @@
 .settings-card > .settings-row:hover { background: color-mix(in srgb, var(--bg-hover) 28%, transparent); }
 .settings-card > :not(.settings-row):not(.settings-flush) { padding: 14px 16px; }
 :where(.settings-card > .settings-flush) { padding: 0; }
+/* A collapsed expander has no height: drop its divider too, or it doubles the card's bottom edge. */
+.settings-card > .settings-expand-grid:not([data-open='true']) { border-top-color: transparent; }
 
 /* WSL runtime environment checklist (settings → 通用 → Agent 运行时). */
 .wsl-env-card { animation: wsl-check-in 220ms var(--motion-ease) both; }
@@ -3657,20 +3520,7 @@
   .wsl-env-card, .wsl-check-item, .wsl-env-skeleton > i { animation: none; }
 }
 .settings-nav-item { position: relative; transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
-.settings-nav-item::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 50%;
-  width: 3px;
-  height: 14px;
-  border-radius: 3px;
-  background: var(--brand);
-  opacity: 0;
-  transform: translateY(-50%) scaleY(0.3);
-  transition: opacity 180ms ease, transform 220ms var(--motion-ease);
-}
-.settings-nav-item[aria-current='page']::before { opacity: 1; transform: translateY(-50%) scaleY(1); }
+/* The selected item is shown by its fill alone, like the sidebar rows (no left accent bar). */
 .settings-nav-item .settings-nav-icon { transition: transform 200ms var(--motion-ease); }
 .settings-nav-item:hover .settings-nav-icon { transform: translateX(1px); }
 /* Long lists (skills, models): skip layout/paint for rows far outside the viewport. */
@@ -3679,7 +3529,7 @@
 .settings-virtual-row-sm { contain-intrinsic-size: auto 58px; }
 @media (prefers-reduced-motion: reduce) {
   .settings-page-enter { animation: none; }
-  .settings-nav-item::before, .settings-nav-item .settings-nav-icon { transition: none; }
+  .settings-nav-item .settings-nav-icon { transition: none; }
 }
 .settings-key {
   padding: 0 5px;
@@ -3705,60 +3555,376 @@
   background: color-mix(in srgb, var(--warning-semantic) 14%, transparent);
   color: color-mix(in srgb, var(--warning-semantic) 85%, var(--text-primary));
 }
-/* Model thinking bindings list (Settings → Models). */
-.model-binding-list { display: flex; flex-direction: column; gap: 6px; }
+/* Model thinking bindings (Settings → Models): grouped by provider, hairline rows, no nested boxes. */
+/* The block's header toggles it; it bleeds into the row padding so the hover fill reaches the card edge feel. */
+.model-bindings-head {
+  display: flex;
+  width: calc(100% + 16px);
+  align-items: center;
+  gap: 10px;
+  margin: -6px -8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  text-align: left;
+  transition: background-color var(--motion-fast) ease;
+}
+.model-bindings-head:hover { background: color-mix(in srgb, var(--bg-hover) 55%, transparent); }
+.model-bindings-head:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+.model-bindings-head[aria-expanded='true'] + * { margin-top: 18px; }
+.model-binding-table { display: flex; flex-direction: column; gap: 10px; }
+.model-binding-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 8px 4px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.model-binding-group-head > :last-child { opacity: .6; font-size: 11px; }
+.model-binding-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid color-mix(in srgb, var(--border-base) 70%, transparent);
+}
 .model-binding-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 42px;
-  padding: 5px 6px 5px 10px;
-  border: 1px solid color-mix(in srgb, var(--border-base) 80%, transparent);
-  border-radius: 9px;
-  background: var(--bg-base);
-  animation: settings-page-in 220ms var(--motion-ease) both;
-  transition: border-color var(--motion-fast) ease;
+  min-height: 36px;
+  padding: 2px 2px 2px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-base) 55%, transparent);
+  border-radius: 0;
+  transition: background-color var(--motion-fast) ease;
 }
-.model-binding-row:hover { border-color: color-mix(in srgb, var(--brand) 35%, var(--border-base)); }
-.model-binding-provider {
-  flex-shrink: 0;
-  max-width: 120px;
+.model-binding-row:hover { background: color-mix(in srgb, var(--bg-hover) 70%, transparent); }
+.model-binding-name {
+  min-width: 0;
+  flex: 1;
   overflow: hidden;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-3) 45%, transparent);
-  color: var(--text-secondary);
-  font-size: 11px;
+  color: var(--text-primary);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Model thinking bindings list (Settings → Models). */
-.model-binding-list { display: flex; flex-direction: column; gap: 6px; }
-.model-binding-row {
-  display: flex;
+.model-binding-missing {
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--warning-semantic, #d97706) 80%, var(--text-secondary));
+  font-size: 11px;
+}
+/* Level picker reads as plain text until hovered/focused, so the column is quiet. */
+.model-binding-level {
+  flex-shrink: 0;
+  width: 132px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+.model-binding-level:hover { border-color: var(--border-base); background: var(--bg-base); }
+.model-binding-level:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -1px; }
+.model-binding-level option { background: var(--bg-base); color: var(--text-primary); }
+.model-binding-remove {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
   align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 5px 6px 5px 10px;
-  border: 1px solid color-mix(in srgb, var(--border-base) 80%, transparent);
-  border-radius: 9px;
-  background: var(--bg-base);
-  animation: settings-page-in 220ms var(--motion-ease) both;
-  transition: border-color var(--motion-fast) ease;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  opacity: 0;
+  transition: opacity var(--motion-fast) ease, color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
-.model-binding-row:hover { border-color: color-mix(in srgb, var(--brand) 35%, var(--border-base)); }
-.model-binding-provider {
-  flex-shrink: 0;
-  max-width: 120px;
-  overflow: hidden;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-3) 45%, transparent);
+.model-binding-row:hover .model-binding-remove,
+.model-binding-remove:focus-visible { opacity: 1; }
+.model-binding-remove:hover { background: var(--bg-hover); color: hsl(var(--destructive)); }
+@media (hover: none) { .model-binding-remove { opacity: 1; } }
+/* Settings → Models → built-in providers: "configured / all" switch in the section header. */
+.sdk-provider-filter {
+  display: inline-flex;
+  height: 28px;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--border-base) 65%, transparent);
+  border-radius: 7px;
+  background: var(--bg-base);
+}
+.sdk-provider-filter > button {
+  padding: 0 9px;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.sdk-provider-filter > button:hover { color: var(--text-primary); }
+.sdk-provider-filter > button[aria-pressed='true'] { background: var(--bg-hover); color: var(--text-primary); }
+.sdk-provider-filter > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -1px; }
+/* Joined segmented control used by setting rows (one choice out of a few). */
+.settings-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid color-mix(in srgb, var(--border-base) 65%, transparent);
+  border-radius: 8px;
+  background: var(--bg-base);
+}
+.settings-seg > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.settings-seg > button:hover { color: var(--text-primary); }
+.settings-seg > button[aria-pressed='true'] { background: var(--bg-active); color: var(--text-primary); font-weight: 500; }
+.settings-seg > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -1px; }
+.settings-seg > button.settings-seg-warn[aria-pressed='true'] { background: color-mix(in srgb, #f59e0b 16%, transparent); color: #d97706; }
+.dark .settings-seg > button.settings-seg-warn[aria-pressed='true'] { color: #fcd34d; }
+.settings-seg > button:disabled { opacity: 0.45; cursor: not-allowed; }
+/* Compact segmented radio group inside popovers and menus (composer tools menu). */
+.menu-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-hover);
+}
+.menu-seg > button {
+  flex: 1 1 0;
+  min-height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
   color: var(--text-secondary);
   font-size: 11px;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
+.menu-seg > button:hover:not(:disabled) { color: var(--text-primary); }
+.menu-seg > button[aria-checked='true'] {
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-weight: 500;
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--border-base) 90%, transparent), 0 1px 2px rgb(0 0 0 / 0.06);
+}
+.dark .menu-seg > button[aria-checked='true'] { background: var(--bg-active); box-shadow: none; }
+.menu-seg > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -1px; }
+.menu-seg > button:disabled { opacity: 0.4; cursor: not-allowed; }
+/* Number fields: the native spinner is hidden everywhere; NumberInput draws themed steps. */
+input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.number-input-steps {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  bottom: 3px;
+  display: flex;
+  flex-direction: column;
+  width: 16px;
+  gap: 1px;
+  opacity: 0.45;
+  transition: opacity var(--motion-fast) ease;
+}
+.number-input:hover .number-input-steps,
+.number-input:focus-within .number-input-steps { opacity: 1; }
+.number-input-steps > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.number-input-steps > button:hover { background: var(--bg-hover); color: var(--text-primary); }
+.number-input-steps > button:active { background: var(--bg-active); }
+/* Checkboxes: themed box instead of the native one (visually hidden inputs are left alone). */
+input[type='checkbox']:not(.sr-only) {
+  --check-color: var(--brand);
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--text-secondary) 50%, transparent);
+  border-radius: 4px;
+  background: var(--bg-base);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+input[type='checkbox']:not(.sr-only)::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  background: #fff;
+  transform: scale(0);
+  transition: transform 120ms ease;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6 9.6 3.6' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+input[type='checkbox']:not(.sr-only):hover { border-color: color-mix(in srgb, var(--check-color) 70%, transparent); }
+input[type='checkbox']:not(.sr-only):checked,
+input[type='checkbox']:not(.sr-only):indeterminate { background: var(--check-color); border-color: var(--check-color); }
+input[type='checkbox']:not(.sr-only):checked::before { transform: scale(1); }
+input[type='checkbox']:not(.sr-only):indeterminate::before { transform: scale(1); mask: none; height: 2px; border-radius: 1px; }
+input[type='checkbox']:not(.sr-only):focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
+input[type='checkbox']:not(.sr-only):disabled { opacity: 0.45; cursor: default; }
+input[type='checkbox'].accent-destructive { --check-color: hsl(var(--destructive)); }
+/* Dropdowns: native <select> kept (keyboard, a11y, tests) but the open list is drawn
+   in the app's theme via customizable select. Per-instance classes still size the box. */
+@supports (appearance: base-select) {
+  select:not([multiple]):not([size]),
+  select:not([multiple]):not([size])::picker(select) {
+    appearance: base-select;
+  }
+  select:not([multiple]):not([size]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  select:not([multiple]):not([size]):disabled { opacity: 0.55; cursor: default; }
+  select:not([multiple]):not([size])::picker-icon {
+    content: '';
+    flex: none;
+    width: 12px;
+    height: 12px;
+    margin-inline-start: auto;
+    background: var(--text-secondary);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.6 6 7.6 9 4.6' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate var(--motion-fast) ease;
+  }
+  select:not([multiple]):not([size]):open::picker-icon { rotate: 180deg; }
+  select:not([multiple]):not([size])::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    max-height: min(320px, 60vh);
+    overflow-y: auto;
+    border: 1px solid hsl(var(--border) / 0.8);
+    border-radius: 8px;
+    background: var(--bg-1);
+    color: var(--text-primary);
+    box-shadow: 0 10px 28px -6px rgb(0 0 0 / 0.22), 0 2px 6px -2px rgb(0 0 0 / 0.12);
+    opacity: 1;
+    transition: opacity var(--motion-fast) ease, overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete;
+  }
+  @starting-style {
+    select:not([multiple]):not([size])::picker(select):popover-open { opacity: 0; }
+  }
+  select:not([multiple]):not([size]) option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    color: var(--text-primary);
+    font-weight: 400;
+    white-space: nowrap;
+    outline: none;
+    cursor: pointer;
+  }
+  select:not([multiple]):not([size]) option:hover,
+  select:not([multiple]):not([size]) option:focus-visible { background: var(--bg-hover); }
+  select:not([multiple]):not([size]) option:checked { font-weight: 500; }
+  select:not([multiple]):not([size]) option:disabled { opacity: 0.45; cursor: default; background: none; }
+  select:not([multiple]):not([size]) option::checkmark {
+    content: '';
+    order: 1;
+    flex: none;
+    width: 12px;
+    height: 12px;
+    margin-inline-start: auto;
+    background: var(--brand);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6 9.6 3.6' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  select:not([multiple]):not([size]) optgroup {
+    padding-top: 4px;
+    font-size: 0.85em;
+    font-weight: 600;
+    color: hsl(var(--text-tertiary-hsl));
+  }
+  select:not([multiple]):not([size]) optgroup + optgroup {
+    margin-top: 4px;
+    border-top: 1px solid hsl(var(--border) / 0.55);
+  }
+  select:not([multiple]):not([size]) optgroup option { font-size: calc(1em / 0.85); }
+}
+/* Page-level tabs (Appearance): one group of settings at a time. */
+.settings-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid var(--shell-hairline);
+}
+.settings-tabs > button {
+  position: relative;
+  padding: 7px 12px 9px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  transition: color var(--motion-fast) ease;
+}
+.settings-tabs > button:hover { color: var(--text-primary); }
+.settings-tabs > button[aria-selected='true'] { color: var(--text-primary); font-weight: 500; }
+.settings-tabs > button[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--brand);
+}
+.settings-tabs > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; border-radius: 6px; }
+/* Slider inside a setting row: fixed track width with the value on its right. */
+.settings-range { display: inline-flex; align-items: center; gap: 10px; }
+.settings-range > input[type='range'] { width: 180px; accent-color: var(--brand); }
+.settings-range > span { min-width: 46px; text-align: right; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; color: var(--text-secondary); }
+/* Sticks to the bottom of the settings scroller while the long list is on screen. */
+.sdk-provider-float {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  margin-top: 10px;
+  pointer-events: none;
+}
+.sdk-provider-float > button {
+  pointer-events: auto;
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--border-base) 80%, transparent);
+  border-radius: 999px;
+  background: var(--bg-base);
+  box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.35);
+  color: var(--text-primary);
+  font-size: 12px;
+  transition: background-color var(--motion-fast) ease;
+}
+.sdk-provider-float > button:hover { background: var(--bg-hover); }
+.sdk-provider-float > button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 /* Settings → Runtime: pi version tiles. */
 .pi-runtime-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .pi-runtime-tile {
@@ -4256,7 +4422,6 @@ html[data-composer-model-strip='model-only'] [data-pi-slot='composer-thinking-ch
 html[data-composer-model-strip='compact'] [data-pi-slot='composer-thinking-prefix'] { display: none; }
 html[data-composer-metrics='hidden'] [data-pi-slot='composer-metrics'] { display: none; }
 html[data-composer-tps='hidden'] [data-pi-slot='composer-tps'] { display: none; }
-html[data-composer-voice='hidden'] [data-pi-slot='composer-voice-wrap'] { display: none; }
 
 /* Navigation two-frame transition suppression (prevents stale slide-in ghosts on session switch) */
 [data-nav-suppress='true'],
@@ -4649,3 +4814,82 @@ html[data-win-material] .shell-track-right:not(.shell-track-collapsed):not(.shel
   background: color-mix(in srgb, var(--chat-bg) 88%, transparent) !important;
 }
 
+
+/* Customizable select (Chromium 135+, Electron 43): every <select> opens a rounded, theme-colored
+   list instead of the OS one (square corners, system blue, and white on dark when the field is
+   transparent). In @layer base so each select's own utility classes still win for the field. */
+@layer base {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+  select {
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  select::picker-icon {
+    content: '';
+    width: 10px;
+    height: 10px;
+    margin-inline-start: auto;
+    background-color: currentColor;
+    opacity: 0.55;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate 160ms ease;
+  }
+  select:open::picker-icon {
+    rotate: 180deg;
+  }
+  ::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    max-height: min(360px, 60vh);
+    overflow-y: auto;
+    border: 1px solid color-mix(in srgb, var(--border-base) 85%, transparent);
+    border-radius: 10px;
+    background: hsl(var(--popover));
+    box-shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.38);
+    /* A colored thin scrollbar drops the Windows arrow buttons. */
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-secondary) 35%, transparent) transparent;
+  }
+  /* Options inherit from the field (right-aligned, muted on inline pickers): reset to list text. */
+  select option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 4px 10px 4px 8px;
+    border-radius: 6px;
+    color: hsl(var(--popover-foreground));
+    font-size: 12.5px;
+    font-weight: 400;
+    text-align: start;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  select option:hover,
+  select option:focus-visible {
+    background: var(--bg-hover);
+    outline: none;
+  }
+  select option:checked {
+    background: color-mix(in srgb, var(--bg-hover) 70%, transparent);
+    font-weight: 500;
+  }
+  select option::checkmark {
+    color: var(--brand);
+  }
+  select option:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  select optgroup {
+    padding-top: 4px;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+}

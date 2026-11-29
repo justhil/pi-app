@@ -200,11 +200,11 @@ function StatsPillBar({ vm }: { vm: HomeUsageViewModel }) {
       className="grid grid-cols-2 gap-y-3 rounded-2xl border border-border/60 bg-card/30 px-2 py-3.5 sm:grid-cols-5 sm:gap-y-0 sm:divide-x sm:divide-border/50"
     >
       {stats.map((item) => (
-        <div key={item.label} className="flex flex-col items-center justify-center px-2 text-center">
+        <div key={item.label} className="flex flex-col items-center justify-start px-2 text-center">
           <span className="text-[14.5px] font-semibold tracking-tight tabular-nums text-foreground">
             {item.value}
           </span>
-          <span className="mt-0.5 text-[11.5px] text-foreground-secondary/70">{item.label}</span>
+          <span className="mt-0.5 text-[11.5px] leading-snug text-foreground-secondary/70">{item.label}</span>
         </div>
       ))}
     </div>
