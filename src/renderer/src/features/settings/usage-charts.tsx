@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { UsageBucket, UsageStatsBucket, UsageSummary } from '@shared/usage-summary'
 import { cn } from '@renderer/lib/utils'
@@ -87,11 +87,20 @@ const LAYERS: { key: Layer; color: string }[] = [
 ]
 
 function Tip({ x, w, children }: { x: number; w: number; children: ReactNode }) {
-  const left = w > 0 ? Math.min(Math.max(x, 84), Math.max(84, w - 84)) : x
+  // Settings cards clip overflow, so the tip sits inside the chart's top edge (not above it) and is
+  // clamped by its real width so long (e.g. Russian) text never runs past the card edge.
+  const ref = useRef<HTMLDivElement | null>(null)
+  const [half, setHalf] = useState(84)
+  useLayoutEffect(() => {
+    const tw = ref.current?.offsetWidth ?? 0
+    if (tw > 0 && Math.abs(tw / 2 + 4 - half) > 0.5) setHalf(tw / 2 + 4)
+  })
+  const left = w > 0 ? Math.min(Math.max(x, half), Math.max(half, w - half)) : x
   return (
     <div
+      ref={ref}
       style={{ left }}
-      className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 -translate-y-[calc(100%+6px)] whitespace-nowrap rounded-md border border-border bg-popover px-2.5 py-1.5 text-[11px] leading-[1.45] text-popover-foreground shadow-md"
+      className="pointer-events-none absolute top-1.5 z-10 -translate-x-1/2 whitespace-nowrap rounded-md border border-border bg-popover px-2.5 py-1.5 text-[11px] leading-[1.45] text-popover-foreground shadow-md"
     >
       {children}
     </div>
@@ -451,7 +460,7 @@ export function HourHeatmap({ heat, metric }: { heat: UsageSummary['heat']; metr
       <div className="flex flex-col gap-[3px]" data-testid="hour-heatmap-matrix">
         {[0, 1, 2, 3, 4, 5, 6].map((w) => (
           <div key={w} className="flex items-center gap-2">
-            <span className="w-5 shrink-0 text-right text-[10.5px] leading-none text-muted-foreground">
+            <span className="w-6 shrink-0 text-right text-[10.5px] leading-none text-muted-foreground">
               {t(`settings:usage.weekdayShort.${w}`)}
             </span>
             <div className="grid flex-1 gap-[3px]" style={HOUR_GRID_STYLE}>
@@ -473,7 +482,7 @@ export function HourHeatmap({ heat, metric }: { heat: UsageSummary['heat']; metr
           </div>
         ))}
         <div className="mt-1 flex items-center gap-2 font-mono text-[10px] tabular-nums text-muted-foreground">
-          <span className="w-5 shrink-0" />
+          <span className="w-6 shrink-0" />
           <div className="grid flex-1 gap-[3px]" style={HOUR_GRID_STYLE}>
             {Array.from({ length: 24 }, (_, hr) => (
               <span key={hr} className="leading-none">

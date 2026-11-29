@@ -3700,13 +3700,18 @@
   background: var(--bg-hover);
 }
 .menu-seg > button {
-  flex: 1 1 0;
+  flex: 1 1 auto;
+  /* Long labels (Russian) wrap between words inside their segment instead of widening the
+     popover; a segment never gets narrower than its longest word. */
+  min-width: min-content;
   min-height: 22px;
-  padding: 0 6px;
+  padding: 2px 6px;
   border-radius: 5px;
   color: var(--text-secondary);
   font-size: 11px;
-  white-space: nowrap;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
   transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 .menu-seg > button:hover:not(:disabled) { color: var(--text-primary); }

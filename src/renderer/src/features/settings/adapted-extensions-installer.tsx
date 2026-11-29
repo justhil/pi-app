@@ -260,10 +260,11 @@ export function AdaptedExtensionsInstaller({
             className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
             strokeWidth={2}
           />
-          <span className="truncate text-[13px] font-medium text-foreground">
+          {/* The title keeps its full width; the subtitle only shows when there is room. */}
+          <span className="shrink-0 text-[13px] font-medium text-foreground">
             {t('settings:extensions.curatedTitle')}
           </span>
-          <span className="hidden truncate text-[11.5px] text-muted-foreground sm:inline">
+          <span className="hidden min-w-0 truncate text-[11.5px] text-muted-foreground lg:inline">
             {t('settings:extensions.curatedSubtitle')}
           </span>
         </div>

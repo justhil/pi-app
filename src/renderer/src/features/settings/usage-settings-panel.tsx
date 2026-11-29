@@ -90,13 +90,13 @@ function ModelPerfTable({
       <table className="w-full border-collapse text-left text-[12px]">
         <thead>
           <tr className="border-b border-border/60 bg-[var(--bg-elevated)]/30 text-[11px] font-semibold tracking-wide text-muted-foreground">
-            <th className="px-4 py-2">{t('settings:usage.colModel')}</th>
-            <th className="px-3 py-2 text-right">{t('settings:usage.colCalls')}</th>
-            <th className="px-3 py-2 text-right">{t('settings:usage.colTokens')}</th>
-            <th className="px-3 py-2 text-right">{t('settings:usage.colCache')}</th>
-            <th className="px-3 py-2 text-right">{t('settings:usage.colLatency')}</th>
-            <th className="px-3 py-2 text-right">{t('settings:usage.colTps')}</th>
-            <th className="px-4 py-2 text-right">{t('settings:usage.colCost')}</th>
+            <th className="py-2 pl-3 pr-1.5">{t('settings:usage.colModel')}</th>
+            <th className="px-2 py-2 text-right">{t('settings:usage.colCalls')}</th>
+            <th className="px-2 py-2 text-right">{t('settings:usage.colTokens')}</th>
+            <th className="px-2 py-2 text-right">{t('settings:usage.colCache')}</th>
+            <th className="px-2 py-2 text-right">{t('settings:usage.colLatency')}</th>
+            <th className="px-2 py-2 text-right">{t('settings:usage.colTps')}</th>
+            <th className="py-2 pl-1.5 pr-3 text-right">{t('settings:usage.colCost')}</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border/50">
@@ -106,7 +106,7 @@ function ModelPerfTable({
               onClick={() => onSelectModel(m.model)}
               className="cursor-pointer transition-colors hover:bg-accent/40"
             >
-              <td className="max-w-[260px] px-4 py-2.5">
+              <td className="max-w-[260px] py-2.5 pl-3 pr-1.5">
                 <div className="truncate font-mono text-[12.5px] font-medium text-foreground" title={m.model}>
                   {m.model}
                 </div>
@@ -115,7 +115,7 @@ function ModelPerfTable({
                   className="mt-1.5 h-[2px] rounded-full bg-primary/50"
                 />
               </td>
-              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">
+              <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums">
                 <div className="text-foreground">{m.calls.toLocaleString()}</div>
                 {(m.errorCalls > 0 || m.abortedCalls > 0) ? (
                   <div className="text-[10px] text-amber-700 dark:text-amber-400">
@@ -125,13 +125,13 @@ function ModelPerfTable({
                   </div>
                 ) : null}
               </td>
-              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">
+              <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums">
                 <div className="font-medium text-foreground">{formatTokens(tokensOf(m))}</div>
                 <div className="text-[10.5px] text-muted-foreground">
                   {formatTokens(m.input)} / {formatTokens(m.output)}
                 </div>
               </td>
-              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">
+              <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums">
                 <div className={cn('font-medium', cacheHitTone(m.cacheHitRate))}>
                   {m.cacheRead > 0 ? formatPct(m.cacheHitRate) : '—'}
                 </div>
@@ -140,7 +140,7 @@ function ModelPerfTable({
                   {m.cacheWrite > 0 ? ` · +${formatTokens(m.cacheWrite)}` : ''}
                 </div>
               </td>
-              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">
+              <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums">
                 <div className={cn('text-[11.5px]', ttftTone(m.p50TtftMs ?? m.avgTtftMs))}>
                   {m.ttftCalls > 0 ? `${t('settings:usage.ttftShort')} ${formatDurationMs(m.p50TtftMs ?? m.avgTtftMs)}` : `${t('settings:usage.ttftShort')} —`}
                 </div>
@@ -148,7 +148,7 @@ function ModelPerfTable({
                   {formatDurationMs(m.p50DurationMs ?? m.avgDurationMs)}
                 </div>
               </td>
-              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">
+              <td className="whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums">
                 {m.genTps != null ? (
                   <>
                     <div className={cn('font-medium', tpsTone(m.genTps, true))}>{formatTps(m.genTps)} tok/s</div>
@@ -165,7 +165,7 @@ function ModelPerfTable({
                   <span className="text-muted-foreground">—</span>
                 )}
               </td>
-              <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-[12.5px] font-semibold tabular-nums text-foreground">
+              <td className="whitespace-nowrap py-2.5 pl-1.5 pr-3 text-right font-mono text-[12.5px] font-semibold tabular-nums text-foreground">
                 {formatCost(m.cost)}
               </td>
             </tr>
