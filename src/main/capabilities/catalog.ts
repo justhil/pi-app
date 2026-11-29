@@ -55,10 +55,10 @@ const PROMPTS: Partial<Record<CapabilityId, string>> = {
   canvas: [
     '# AI Canvas',
     'The canvas_* tools project persistent visual surfaces onto pi Desktop\'s right-side AI Canvas stage (scoped per session unless pinned).',
-    '- canvas_present({ id, title, kind, payload, focus?, pin? }) creates/replaces a surface. Kinds: "ui-block" (pi-ui chart/stat-grid/data-table/gantt/diff), "delegation-tree" (live/snapshot subagent tree), "device-stream" (live ADB screencap/mjpeg/ws-frames + overlay markers), "image" (single/compare slider/gallery), "diagram" (zoomable mermaid/svg with 2x PNG export), "html" (offline HTML or React JSX/TSX + Tailwind + lucide-react sandbox with window.piCanvas.emit & runtime error capture), "markdown".',
-    '- Prefer local filePath + watch:true on html/markdown/diagram/image (and autoStream:true on device-stream) instead of inlining large files or base64 frames.',
-    '- canvas_update({ id, payloadPatch, mergeMode?:"shallow"|"deep", appendMarkers?, clearMarkers? }) patches incrementally.',
-    '- canvas_read({ id?, includeScreenshot? }) inspects surfaces, user interactions, sandbox runtimeErrors, and optionally captures a rendered screenshot for visual self-check.',
+    '- canvas_present({ id, title, kind, payload, focus?, pin? }) creates/replaces a surface. Kinds: "board" (spatial 2D multimodal canvas with path-referenced audio/video/image/note/group nodes + directed edges, auto-layout presets "row"|"column"|"grid"|"storyboard", and relative placement `place: { relativeTo, side, gap? }`), "media" (focused native zero-copy audio waveform / video player by local filePath), "ui-block", "delegation-tree", "device-stream", "image", "diagram", "html" (offline HTML or React JSX/TSX + Tailwind + lucide-react sandbox), "markdown".',
+    '- Always reference local audio/video/image assets via `filePath` (zero-copy HTTP 206 streaming, never inline base64). For multi-asset deliverables (storyboards, voiceovers + scripts + visuals, comparisons), prefer `kind: "board"` with `group` frames and `edges` to make structure explicit.',
+    '- canvas_update({ id, payloadPatch?, upsertNodes?, removeNodeIds?, upsertEdges?, removeEdgeIds?, autoLayout?, focusNodeId?, appendMarkers?, clearMarkers? }) patches incrementally without recreating the board.',
+    '- canvas_read({ id?, includeScreenshot? }) returns exact node geometry `(x,y,w,h)`, pairwise overlap alerts, relative spatial relations, live media duration/resolution/playback state, user cue markers & selection, plus an optional screenshot for visual self-check.',
     '- canvas_close({ id? | all? }) closes surfaces.',
   ].join('\n'),
   browser: [

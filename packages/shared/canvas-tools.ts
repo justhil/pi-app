@@ -1,7 +1,7 @@
 export const CANVAS_NAMESPACE = {
   name: 'canvas',
   description:
-    'pi Desktop right-side AI Canvas: project interactive ui-blocks, live delegation trees, ADB device screens, images/comparisons, mermaid/svg diagrams, markdown docs, and HTML sandboxes',
+    'pi Desktop right-side AI Canvas: project spatial multimodal boards (audio/video/image/note/group + edges with zero-copy path streaming), native media players, ui-blocks, delegation trees, ADB screens, diagrams, markdown, and offline HTML/React sandboxes',
 }
 
 export interface CanvasToolDef {
@@ -16,7 +16,7 @@ export const CANVAS_TOOL_DEFS: readonly CanvasToolDef[] = [
     name: 'canvas_present',
     label: 'Present on Canvas',
     description:
-      'Project or replace an interactive surface on the pi Desktop right-side AI Canvas (ui-block, delegation-tree, device-stream, image, html, diagram, or markdown). Supports local filePath with optional watch hot-reload to avoid sending large content inline.',
+      'Project or replace an interactive surface on the pi Desktop right-side AI Canvas (board, media, ui-block, delegation-tree, device-stream, image, html, diagram, or markdown). Local audio/video/image files are referenced strictly by filePath (zero copy) with native streaming playback.',
     parameters: {
       type: 'object',
       properties: {
@@ -34,13 +34,13 @@ export const CANVAS_TOOL_DEFS: readonly CanvasToolDef[] = [
         },
         kind: {
           type: 'string',
-          enum: ['ui-block', 'delegation-tree', 'device-stream', 'image', 'html', 'diagram', 'markdown'],
-          description: 'Surface renderer type.',
+          enum: ['board', 'media', 'ui-block', 'delegation-tree', 'device-stream', 'image', 'html', 'diagram', 'markdown'],
+          description: 'Surface renderer type. Use "board" for spatial multi-item AI outputs (audio+video+image+note+group+edges), "media" for a single audio/video player.',
         },
         payload: {
           type: 'object',
           description:
-            'Kind-specific payload: ui-block {component, props}; delegation-tree {source:"live"|"snapshot", nodes?}; device-stream {deviceName, serial, platform, resolution, streamMode:"adb-screencap"|"mjpeg"|"ws-frames"|"manual", autoStream?, streamUrl?, frameDataUrl?, controlMode?, markers?}; image {mode?:"single"|"compare"|"gallery", src?, filePath?, compareFilePath?, images?, watch?}; html {mode?:"html"|"react", html?, code?, css?, files?, tailwind?, filePath?, watch?, viewport?} (offline JSX/TSX + Tailwind + lucide-react supported); diagram {format:"mermaid"|"svg", code?, filePath?, watch?}; markdown {markdown?, filePath?, watch?}.',
+            'Kind-specific payload: board {layout?:"free"|"row"|"column"|"grid"|"storyboard", columns?, gap?, nodes:[{id, type:"audio"|"video"|"image"|"note"|"group", x?, y?, w?, h?, groupId?, place?:{relativeTo, side:"right"|"bottom"|"left"|"top"|"inside", gap?}, title?, caption?, tone?, filePath?, src?, markdown?, markers?:[{id, timeSec, endSec?, label}]}], edges?:[{id, from, to, fromSide?, toSide?, label?, style?:"solid"|"dashed", arrow?:"end"|"both"|"none", tone?}]}; media {mode?:"single"|"board", filePath?, mediaKind?:"audio"|"video"|"image", title?, caption?, markers?, items?:[...]}; ui-block {component, props, raw?}; delegation-tree {source:"live"|"snapshot", nodes?}; device-stream {...}; image {mode?, src?, filePath?, compareFilePath?, images?, watch?}; html {mode?:"html"|"react", html?, code?, css?, files?, tailwind?, filePath?, watch?, viewport?}; diagram {format:"mermaid"|"svg", code?, filePath?, watch?}; markdown {markdown?, filePath?, watch?}.',
         },
         focus: {
           type: 'boolean',
@@ -48,7 +48,7 @@ export const CANVAS_TOOL_DEFS: readonly CanvasToolDef[] = [
         },
         pin: {
           type: 'boolean',
-          description: 'Keep this surface visible across session switches (useful for live device screens).',
+          description: 'Keep this surface visible across session switches (useful for live device screens or reference boards).',
         },
       },
       required: ['id', 'title', 'kind', 'payload'],
@@ -58,7 +58,7 @@ export const CANVAS_TOOL_DEFS: readonly CanvasToolDef[] = [
     name: 'canvas_update',
     label: 'Update Canvas Surface',
     description:
-      'Incrementally patch an existing Canvas surface (shallow or deep merge payloadPatch, append/clear device markers, or change title/subtitle) without recreating it.',
+      'Incrementally patch an existing Canvas surface without recreating it. On "board" surfaces, supports upsertNodes (with optional relative `place`), removeNodeIds, upsertEdges, removeEdgeIds, autoLayout, and focusNodeId.',
     parameters: {
       type: 'object',
       properties: {
@@ -73,6 +73,33 @@ export const CANVAS_TOOL_DEFS: readonly CanvasToolDef[] = [
           type: 'string',
           enum: ['shallow', 'deep'],
           description: 'Merge strategy for payloadPatch (default shallow; use deep for nested props).',
+        },
+        upsertNodes: {
+          type: 'array',
+          description: 'For board surfaces: insert or merge nodes by id; supports `place: { relativeTo, side, gap? }` for automatic non-overlapping placement.',
+        },
+        removeNodeIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'For board surfaces: remove node ids and any attached edges.',
+        },
+        upsertEdges: {
+          type: 'array',
+          description: 'For board surfaces: insert or update directed connector edges by id.',
+        },
+        removeEdgeIds: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'For board surfaces: remove edge ids.',
+        },
+        autoLayout: {
+          type: 'string',
+          enum: ['row', 'column', 'grid', 'storyboard'],
+          description: 'For board surfaces: deterministically re-pack nodes cleanly with zero overlap.',
+        },
+        focusNodeId: {
+          type: 'string',
+          description: 'For board surfaces: smoothly pan/zoom viewport to frame this node id (or "fit" to fit all nodes).',
         },
         appendMarkers: {
           type: 'array',
@@ -91,7 +118,7 @@ export const CANVAS_TOOL_DEFS: readonly CanvasToolDef[] = [
     name: 'canvas_read',
     label: 'Read Canvas State',
     description:
-      'Inspect open surfaces in the current session, user interaction state (tapped/swiped coordinates, selected node, sandbox HTML events/runtimeErrors), and optionally capture a visual screenshot for self-check.',
+      'Inspect open surfaces in the current session. For "board" surfaces, returns exact node coordinates (x,y,w,h), edges, pairwise overlap collisions, relative spatial relations, media duration/resolution/playback state, cue markers, and user selection; set includeScreenshot:true to visually inspect the rendered canvas.',
     parameters: {
       type: 'object',
       properties: {

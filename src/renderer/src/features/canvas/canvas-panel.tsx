@@ -17,10 +17,13 @@ import {
   Layers,
   Maximize2,
   MoreHorizontal,
+  Music,
+  Plus,
   RefreshCw,
   Smartphone,
   Sparkles,
   Trash2,
+  Upload,
   Wrench,
   X,
 } from '@renderer/components/icons'
@@ -38,6 +41,10 @@ import { DelegationTreeSurface } from './surfaces/delegation-tree-surface'
 import { SandboxHtmlSurface } from './surfaces/sandbox-html-surface'
 import { DiagramSurface, MarkdownSurface, UiBlockSurface } from './surfaces/ui-block-surface'
 import { ImageSurface } from './surfaces/image-surface'
+import { MediaSurface } from './surfaces/media-surface'
+import { SpatialBoardSurface } from './surfaces/spatial-board-surface'
+import { DEFAULT_NODE_SIZE } from './board-layout'
+import { inferMediaKindFromPath } from './media-playback'
 
 function SurfaceKindIcon({ kind, className }: { kind: CanvasSurfaceKind; className?: string }) {
   switch (kind) {
@@ -53,6 +60,10 @@ function SurfaceKindIcon({ kind, className }: { kind: CanvasSurfaceKind; classNa
       return <Boxes className={className} />
     case 'image':
       return <ImageIcon className={className} />
+    case 'media':
+      return <Music className={className} />
+    case 'board':
+      return <Layers className={className} />
     default:
       return <FileText className={className} />
   }
@@ -74,6 +85,10 @@ function SurfaceBody({ surface }: { surface: CanvasSurface }) {
       return <MarkdownSurface surface={surface} />
     case 'image':
       return <ImageSurface surface={surface} />
+    case 'media':
+      return <MediaSurface surface={surface} />
+    case 'board':
+      return <SpatialBoardSurface surface={surface} />
     default:
       return null
   }
@@ -108,6 +123,7 @@ export function CanvasPanel() {
   )
 
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const [panelDragOver, setPanelDragOver] = useState(false)
   const [adbScanning, setAdbScanning] = useState(false)
   const [adbPickerDevices, setAdbPickerDevices] = useState<AdbDeviceInfo[] | null>(null)
   const [adbScanError, setAdbScanError] = useState<string | null>(null)
@@ -134,6 +150,97 @@ export function CanvasPanel() {
       focus: true,
     })
     setMoreMenuOpen(false)
+  }
+
+  const createSpatialBoard = () => {
+    presentSurface({
+      id: `board-${Date.now().toString(36)}`,
+      title: '空间画板',
+      kind: 'board',
+      payload: { layout: 'free', nodes: [], edges: [] },
+      source: 'user',
+      sessionFile: historySessionFile ?? null,
+      focus: true,
+    })
+    setMoreMenuOpen(false)
+  }
+
+  const mountLocalMediaPaths = async (paths: string[]) => {
+    const registered: Array<{ absPath: string; fileName: string; mediaKind: 'audio' | 'video' | 'image' }> = []
+    for (const filePath of paths) {
+      const res = await ipcClient.invoke('canvas.media.register', {
+        filePath,
+        trustScope: 'user',
+      })
+      if (res?.ok && typeof res.absPath === 'string' && res.mediaKind) {
+        registered.push({
+          absPath: res.absPath,
+          fileName: String(res.fileName || res.absPath.split(/[\\/]/).pop() || 'media'),
+          mediaKind: res.mediaKind as 'audio' | 'video' | 'image',
+        })
+      }
+    }
+    if (registered.length === 0) {
+      toast.error('未识别到支持的音频、视频或图片文件')
+      return
+    }
+    if (registered.length === 1) {
+      const item = registered[0]
+      presentSurface({
+        id: `media-${Date.now().toString(36)}`,
+        title: item.fileName,
+        kind: item.mediaKind === 'image' ? 'image' : 'media',
+        payload:
+          item.mediaKind === 'image'
+            ? { mode: 'single', filePath: item.absPath }
+            : {
+                mode: 'single',
+                mediaKind: item.mediaKind,
+                filePath: item.absPath,
+                title: item.fileName,
+                trustScope: 'user',
+              },
+        source: 'user',
+        sessionFile: historySessionFile ?? null,
+        focus: true,
+      })
+      return
+    }
+    presentSurface({
+      id: `board-${Date.now().toString(36)}`,
+      title: `媒体画板 (${registered.length})`,
+      kind: 'board',
+      payload: {
+        layout: 'grid',
+        nodes: registered.map((item, idx) => ({
+          id: `${item.mediaKind}-${idx + 1}`,
+          type: item.mediaKind,
+          w: DEFAULT_NODE_SIZE[item.mediaKind].w,
+          h: DEFAULT_NODE_SIZE[item.mediaKind].h,
+          title: item.fileName,
+          filePath: item.absPath,
+          trustScope: 'user',
+        })),
+        edges: [],
+      },
+      source: 'user',
+      sessionFile: historySessionFile ?? null,
+      focus: true,
+    })
+  }
+
+  const pickLocalMediaForCanvas = async () => {
+    setMoreMenuOpen(false)
+    try {
+      const res = await ipcClient.invoke('canvas.media.pick', {})
+      if (!res?.ok || !Array.isArray(res.items) || res.items.length === 0) return
+      const paths = res.items
+        .map((it: { absPath?: string }) => it.absPath)
+        .filter((p: unknown): p is string => typeof p === 'string' && p.length > 0)
+      if (paths.length > 0) await mountLocalMediaPaths(paths)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
   }
 
   const mountAdbDevice = (device: AdbDeviceInfo) => {
@@ -230,6 +337,24 @@ export function CanvasPanel() {
               <button
                 type="button"
                 role="menuitem"
+                onClick={createSpatialBoard}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
+              >
+                <Layers className="h-3.5 w-3.5 text-foreground-secondary" />
+                <span>新建空间画板</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void pickLocalMediaForCanvas()}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
+              >
+                <Music className="h-3.5 w-3.5 text-foreground-secondary" />
+                <span>挂载本地语音/视频/图片…</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
                 onClick={mountLiveDelegationTree}
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
               >
@@ -312,7 +437,40 @@ export function CanvasPanel() {
   )
 
   return (
-    <div data-pi-slot="ai-canvas-panel" className="group/canvas relative flex h-full min-h-0 flex-col bg-[var(--bg-base)]">
+    <div
+      data-pi-slot="ai-canvas-panel"
+      onDragOver={(e) => {
+        if (activeSurface?.kind === 'board') return
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          if (!panelDragOver) setPanelDragOver(true)
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setPanelDragOver(false)
+      }}
+      onDrop={(e) => {
+        if (activeSurface?.kind === 'board') return
+        const files = Array.from(e.dataTransfer.files ?? [])
+        const mediaPaths: string[] = []
+        for (const f of files) {
+          try {
+            const p = window.piDesktop?.getPathForFile?.(f)
+            if (p && inferMediaKindFromPath(p)) mediaPaths.push(p)
+          } catch {
+            /* ignore */
+          }
+        }
+        if (mediaPaths.length > 0) {
+          e.preventDefault()
+          setPanelDragOver(false)
+          void mountLocalMediaPaths(mediaPaths)
+        } else {
+          setPanelDragOver(false)
+        }
+      }}
+      className="group/canvas relative flex h-full min-h-0 flex-col bg-[var(--bg-base)]"
+    >
       {/* Lightweight single-plane switcher fused with panel background */}
       {showCanvasHeader ? (
         <div
@@ -523,6 +681,22 @@ export function CanvasPanel() {
             <div className="flex flex-wrap items-center justify-center gap-1.5">
               <button
                 type="button"
+                onClick={createSpatialBoard}
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/55 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Plus className="h-3.5 w-3.5 text-foreground-secondary" />
+                <span>新建空间画板</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void pickLocalMediaForCanvas()}
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/55 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
+              >
+                <Music className="h-3.5 w-3.5 text-foreground-secondary" />
+                <span>挂载本地媒体</span>
+              </button>
+              <button
+                type="button"
                 onClick={mountLiveDelegationTree}
                 className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/55 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
               >
@@ -607,6 +781,13 @@ export function CanvasPanel() {
           </div>
         ) : activeSurface ? (
           <SurfaceBody surface={activeSurface} />
+        ) : null}
+        {panelDragOver ? (
+          <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-foreground/35 bg-[var(--bg-base)]/88 backdrop-blur-sm">
+            <Upload className="h-6 w-6 text-foreground/75" />
+            <div className="text-[12.5px] font-medium text-foreground">松开以路径挂载语音 / 视频 / 图片</div>
+            <div className="text-[11px] text-foreground-secondary">不复制原文件 · 原生流式播放</div>
+          </div>
         ) : null}
       </div>
     </div>

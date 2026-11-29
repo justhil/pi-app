@@ -11,6 +11,7 @@ import { cn } from '@renderer/lib/utils'
 import { CanvasViewport } from '../canvas-viewport'
 import { quoteCanvasToComposer, useCanvasStore } from '../canvas-store'
 import { useCanvasFileSync } from '../use-canvas-file-sync'
+import { useCanvasMediaUrl } from '../media-playback'
 
 function CompareSlider({
   leftSrc,
@@ -103,10 +104,17 @@ export function ImageSurface({ surface }: { surface: CanvasSurface }) {
 
   const activeItem = mode === 'gallery' ? items[Math.min(activeIdx, Math.max(0, items.length - 1))] : undefined
   const primaryFilePath = activeItem?.filePath ?? payload.filePath
+  const trustScope: 'user' | 'ai' = surface.source === 'user' ? 'user' : 'ai'
   const primarySync = useCanvasFileSync({
     filePath: primaryFilePath,
     watch: payload.watch !== false && Boolean(primaryFilePath),
     mode: 'image',
+  })
+  const primaryMedia = useCanvasMediaUrl({
+    filePath: primaryFilePath,
+    src: activeItem?.src ?? payload.src,
+    trustScope,
+    versionTag: primarySync.mtimeMs ?? undefined,
   })
 
   const compareSync = useCanvasFileSync({
@@ -114,9 +122,16 @@ export function ImageSurface({ surface }: { surface: CanvasSurface }) {
     watch: payload.watch !== false && mode === 'compare' && Boolean(payload.compareFilePath),
     mode: 'image',
   })
+  const compareMedia = useCanvasMediaUrl({
+    filePath: mode === 'compare' ? payload.compareFilePath : undefined,
+    src: payload.compareSrc,
+    trustScope,
+    versionTag: compareSync.mtimeMs ?? undefined,
+  })
 
-  const primarySrc = primarySync.dataUrl ?? activeItem?.src ?? payload.src ?? ''
-  const compareSrc = compareSync.dataUrl ?? payload.compareSrc ?? ''
+  // Prefer zero-copy `pi-canvas-media://` URL when available (no 12MB base64 ceiling), fall back to IPC dataUrl.
+  const primarySrc = primaryMedia.url || primarySync.dataUrl || activeItem?.src || payload.src || ''
+  const compareSrc = compareMedia.url || compareSync.dataUrl || payload.compareSrc || ''
   const activeCaption = activeItem?.caption ?? payload.caption
 
   useEffect(() => {
@@ -210,9 +225,9 @@ export function ImageSurface({ surface }: { surface: CanvasSurface }) {
         </div>
       </div>
 
-      {primarySync.error || compareSync.error ? (
+      {(!primarySrc && (primaryMedia.error || primarySync.error)) || (mode === 'compare' && !compareSrc && (compareMedia.error || compareSync.error)) ? (
         <div className="border-b border-destructive/30 bg-destructive/[0.06] px-3 py-1.5 text-[11px] text-destructive">
-          图片读取失败：{primarySync.error || compareSync.error}
+          图片读取失败：{primaryMedia.error || primarySync.error || compareMedia.error || compareSync.error}
         </div>
       ) : null}
 
