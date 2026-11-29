@@ -110,6 +110,9 @@ function EditWritePreview({ item, flat }: { item: ToolTimelineItem; flat?: boole
   }
 
   if (item.toolName === 'write' && newStr) {
+    if (flat) {
+      return <CodeBlockView code={newStr} lang={lang} previewLines={6} defaultExpanded={false} />
+    }
     return (
       <NativePreviewPanel itemRunId={item.runId}
         icon={<FileText className="h-3.5 w-3.5 shrink-0 text-amber-500" />}
@@ -159,6 +162,10 @@ function ReadPreview({ item, flat }: { item: ToolTimelineItem; flat?: boolean })
   const text = extractToolText(item.toolOutput || '').replace(/\n$/, '')
   if (!text) return null
   const lineCount = text.split('\n').length
+
+  if (flat) {
+    return <CodeBlockView code={text} lang={lang} previewLines={8} defaultExpanded={false} />
+  }
 
   return (
     <NativePreviewPanel itemRunId={item.runId}
@@ -258,6 +265,18 @@ function BashPreview({ item, flat }: { item: ToolTimelineItem; flat?: boolean })
   const output = extractToolText(item.toolOutput || '').replace(/\n$/, '')
   const exitHint = item.isError ? 'exit ≠ 0' : output ? t('timeline:statusDone') : ''
 
+  if (flat && output) {
+    return (
+      <CodeBlockView
+        code={output}
+        lang="bash"
+        previewLines={5}
+        defaultExpanded={false}
+        className={item.isError ? 'border-destructive/30' : undefined}
+      />
+    )
+  }
+
   return (
     <NativePreviewPanel itemRunId={item.runId}
       icon={<Terminal className="h-3.5 w-3.5 shrink-0 text-green-600" />}
@@ -286,6 +305,9 @@ function BashPreview({ item, flat }: { item: ToolTimelineItem; flat?: boolean })
 function LsPreview({ item, flat }: { item: ToolTimelineItem; flat?: boolean }) {
   const path = fullPathFromArgs(normalizeToolArgs(item.toolArgs)) || '.'
   const output = extractToolText(item.toolOutput || '')
+  if (flat) {
+    return <CodeBlockView code={output || '(empty)'} previewLines={10} defaultExpanded={false} />
+  }
   return (
     <NativePreviewPanel itemRunId={item.runId}
       icon={<FolderSearch className="h-3.5 w-3.5 text-foreground-secondary" />}

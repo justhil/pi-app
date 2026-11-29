@@ -31,7 +31,7 @@ export function NativePreviewPanel({
     return (
       <div
         className={cn(
-          'overflow-hidden rounded-[3px] border border-border/20 bg-[var(--bg-base)]/20',
+          'tool-preview-surface overflow-hidden rounded-lg border border-border/50',
         )}
       >
         {children}
@@ -42,7 +42,7 @@ export function NativePreviewPanel({
   // Legacy path: still no second interactive header — just body when defaultOpen.
   if (!defaultOpen) return null
   return (
-    <div className="overflow-hidden rounded-[3px] border border-border/25 bg-[var(--bg-base)]/25">
+    <div className="tool-preview-surface overflow-hidden rounded-lg border border-border/50">
       {children}
     </div>
   )
