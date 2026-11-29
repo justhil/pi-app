@@ -75,6 +75,7 @@ import {
   saveViewportMode,
   type ViewportMode,
 } from './viewport-mode'
+import { useEscapeClose } from '@renderer/hooks/use-escape-close'
 
 const isMod = (e: { metaKey: boolean; ctrlKey: boolean }) =>
   window.piDesktop?.platform === 'darwin' ? e.metaKey : e.ctrlKey
@@ -204,6 +205,10 @@ export function BrowserPanel() {
   const [stepsExpanded, setStepsExpanded] = useState(false)
   const [tabMenu, setTabMenu] = useState<TabContextMenuState | null>(null)
   const [bookmarkMenu, setBookmarkMenu] = useState<BookmarkContextMenuState | null>(null)
+  useEscapeClose(sendMenuOpen, () => setSendMenuOpen(false))
+  useEscapeClose(moreMenuOpen, () => setMoreMenuOpen(false))
+  useEscapeClose(tabMenu !== null, () => setTabMenu(null))
+  useEscapeClose(bookmarkMenu !== null, () => setBookmarkMenu(null))
   const [dragTabId, setDragTabId] = useState<string | null>(null)
   const [findOpen, setFindOpen] = useState(false)
   const [findText, setFindText] = useState('')

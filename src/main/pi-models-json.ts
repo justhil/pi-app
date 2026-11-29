@@ -6,6 +6,8 @@ import { resolveActiveSdk } from './sdk-loader'
 import { normalizeModelsConfig } from './models-config-normalize'
 import { validateModelsConfigWithSdk } from './active-sdk-models'
 import { resolveActiveAgentDir } from './agent-dir'
+import { mainLabel } from '@shared/main-labels'
+import { getMainUiLanguage } from '@shared/main-language'
 
 export type PiModelDefinition = {
   id: string
@@ -236,7 +238,7 @@ export async function writeModelsConfigWithSdk(
   } catch (error: unknown) {
     return {
       ok: false,
-      error: `原 models.json 无法解析，未写入: ${(error as { message?: string })?.message || 'JSON 解析失败'}`,
+      error: mainLabel(getMainUiLanguage(), 'models.unparsable', { reason: (error as { message?: string })?.message || mainLabel(getMainUiLanguage(), 'models.jsonParseFailed') }),
       path,
     }
   }
@@ -307,7 +309,7 @@ export async function fetchRemoteModelIds(input: {
   authHeader?: boolean
 }): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
   const baseUrl = input.baseUrl?.trim()
-  if (!baseUrl) return { ok: false, error: '缺少 baseUrl' }
+  if (!baseUrl) return { ok: false, error: mainLabel(getMainUiLanguage(), 'models.baseUrlMissing') }
   const key = resolveApiKeyForFetch(input.apiKey)
   const candidates = modelsListCandidateUrls(baseUrl)
   const headers: Record<string, string> = { Accept: 'application/json' }

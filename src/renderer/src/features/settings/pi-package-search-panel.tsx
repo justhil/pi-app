@@ -4,6 +4,7 @@ import { ExternalLink, Loader2, Plus, Search } from '@renderer/components/icons'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { btnOutline, inputCls } from './settings-controls'
+import { packageErrorText } from './package-errors'
 
 export type PackageHit = {
   name: string
@@ -52,14 +53,13 @@ export function PiPackageSearchPanel({
     try {
       const res = await ipcClient.invoke('packages.search', { query: query.trim() })
       if (!res?.ok) {
-        const text = String(res?.error || '')
-        setError(text === 'NPM_SEARCH_TIMEOUT' ? t('settings:packages.search.timeout') : t('settings:packages.search.failed', { error: text }))
+        setError(t('settings:packages.search.failed', { error: packageErrorText(t, res?.error) }))
         setHits([])
         return
       }
       setHits(Array.isArray(res.packages) ? res.packages : [])
     } catch (e: unknown) {
-      setError(t('settings:packages.search.failed', { error: e instanceof Error ? e.message : String(e) }))
+      setError(t('settings:packages.search.failed', { error: packageErrorText(t, e instanceof Error ? e.message : e) }))
     } finally {
       setSearching(false)
     }

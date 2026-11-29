@@ -6,6 +6,7 @@ import { useAdapterCatalog } from '@renderer/lib/adapter-catalog'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { npmPackageName, type PackageHit } from '@renderer/features/settings/pi-package-search-panel'
+import { packageErrorText } from '@renderer/features/settings/package-errors'
 
 const DEBOUNCE_MS = 450
 const COLLAPSED = 6
@@ -65,8 +66,7 @@ export function PluginsNpmSection({ query, onInstalled }: { query: string; onIns
       void ipcClient.invoke('packages.search', { query: term }).then((res) => {
         if (id !== request.current) return
         if (!res?.ok) {
-          const text = String(res?.error || '')
-          setError(text === 'NPM_SEARCH_TIMEOUT' ? t('settings:packages.search.timeout') : t('settings:packages.search.failed', { error: text }))
+          setError(t('settings:packages.search.failed', { error: packageErrorText(t, res?.error) }))
           setHits([])
           return
         }
@@ -74,7 +74,7 @@ export function PluginsNpmSection({ query, onInstalled }: { query: string; onIns
         setHits(Array.isArray(res.packages) ? res.packages : [])
       }).catch((e: unknown) => {
         if (id !== request.current) return
-        setError(t('settings:packages.search.failed', { error: e instanceof Error ? e.message : String(e) }))
+        setError(t('settings:packages.search.failed', { error: packageErrorText(t, e instanceof Error ? e.message : e) }))
         setHits([])
       }).finally(() => {
         if (id === request.current) setLoading(false)
@@ -89,7 +89,7 @@ export function PluginsNpmSection({ query, onInstalled }: { query: string; onIns
     try {
       const res = await ipcClient.invoke('packages.install', { source: `npm:${name}`, scope: 'global', ...(workspaceId ? { workspaceId } : {}) })
       if (!res?.ok) {
-        toast.error(t('settings:packages.installFailed', { error: String(res?.error || t('common:operationFailed')) }))
+        toast.error(t('settings:packages.installFailed', { error: packageErrorText(t, res?.error) }))
         return
       }
       toast.success(t('settings:packages.installed', { source: name }))
@@ -154,7 +154,7 @@ export function PluginsNpmSection({ query, onInstalled }: { query: string; onIns
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="truncate text-[13.5px] font-semibold text-foreground" title={hit.name}>{hit.name}</span>
+                    <span className="line-clamp-2 min-w-0 break-all text-[13.5px] font-semibold leading-snug text-foreground" title={hit.name}>{hit.name}</span>
                     {hit.homepage ? (
                       <button
                         type="button"

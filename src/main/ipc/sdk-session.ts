@@ -1,6 +1,8 @@
 import { pathToFileURL } from 'node:url'
 import { resolveActiveSdk, type SdkKind } from '../sdk-loader'
 import { listSessionsIncremental } from '../session-list-incremental'
+import { mainLabel } from '@shared/main-labels'
+import { getMainUiLanguage } from '@shared/main-language'
 
 export type SessionOnDiskRow = {
   id: string
@@ -83,10 +85,10 @@ export function warmSdkModules(userDataDir: string): void {
 type ProbedSdkModule = Record<string, unknown>
 
 export function validateSelectedSdkModule(sdk: ProbedSdkModule): void {
-  if (typeof sdk.getAgentDir !== 'function') throw new Error('SDK 缺少 getAgentDir export')
+  if (typeof sdk.getAgentDir !== 'function') throw new Error(mainLabel(getMainUiLanguage(), 'sdk.missingExport', { name: 'getAgentDir' }))
   const sessionManager = sdk.SessionManager as Record<string, unknown> | undefined
   if (!sessionManager || typeof sessionManager.create !== 'function') {
-    throw new Error('SDK 缺少 SessionManager.create export')
+    throw new Error(mainLabel(getMainUiLanguage(), 'sdk.missingExport', { name: 'SessionManager.create' }))
   }
   const hasRuntimeSessionFactory =
     typeof sdk.ModelRuntime === 'function' &&
@@ -94,7 +96,7 @@ export function validateSelectedSdkModule(sdk: ProbedSdkModule): void {
     typeof sdk.createAgentSessionServices === 'function' &&
     typeof sdk.createAgentSessionFromServices === 'function'
   if (!hasRuntimeSessionFactory) {
-    throw new Error('SDK 缺少 ModelRuntime session services，请切换到 Pi 0.83.0 或更高版本')
+    throw new Error(mainLabel(getMainUiLanguage(), 'sdk.tooOld'))
   }
 }
 
@@ -104,7 +106,7 @@ export async function probeSelectedSdk(target: SdkKind, userDataDir: string): Pr
   fallbackReason?: string
 }> {
   const active = resolveActiveSdk(userDataDir)
-  if (active.kind !== target) throw new Error(`预期 ${target}，实际 ${active.kind}`)
+  if (active.kind !== target) throw new Error(mainLabel(getMainUiLanguage(), 'sdk.kindMismatch', { expected: String(target), actual: String(active.kind) }))
   const sdk = await getActiveSdkModule(userDataDir)
   validateSelectedSdkModule(sdk as unknown as ProbedSdkModule)
   return { kind: active.kind, version: active.version, fallbackReason: active.fallbackReason }

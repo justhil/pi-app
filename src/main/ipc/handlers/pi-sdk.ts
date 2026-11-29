@@ -28,6 +28,8 @@ import { assertWslSdkAvailable } from '../../wsl/sdk-resolve'
 import { sessionPreviewProcess } from '../../session-preview-process'
 import { flattenRawPiSettings } from '../../../worker/pi-settings-snapshot'
 import { cleanupObsoleteGoogleAiPlanExtension } from '../../google-ai-plan/service'
+import { mainLabel } from '@shared/main-labels'
+import { getMainUiLanguage } from '@shared/main-language'
 
 function sendSdkRuntimeChanged(): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -54,10 +56,10 @@ async function verifySelectedSdk(target: 'builtin' | 'global' | 'user') {
       const sdk = await assertWslSdkAvailable(runtime.distro)
       return { kind: 'global' as const, version: sdk.version || '' }
     }
-    throw new Error('WSL 模式下仅支持全局版本，无法切换到其他环境')
+    throw new Error(mainLabel(getMainUiLanguage(), 'sdk.wslGlobalOnlySwitch'))
   }
   const active = await probeSelectedSdk(target, app.getPath('userData'))
-  if (workerManager.lastSdkFallback) throw new Error('Worker 加载目标 SDK 失败并回退到内置环境')
+  if (workerManager.lastSdkFallback) throw new Error(mainLabel(getMainUiLanguage(), 'sdk.workerFellBack'))
   return active
 }
 
@@ -78,7 +80,7 @@ export function registerPiSdkHandlers(): void {
   registerHandler('ipc:pi.models.set', async (req) => {
     const config = req?.config
     if (!config?.providers || typeof config.providers !== 'object') {
-      return { ok: false, path: '', error: '无效 config' }
+      return { ok: false, path: '', error: mainLabel(getMainUiLanguage(), 'models.invalidConfig') }
     }
     const r = await writeModelsConfig(config)
     if (!r.ok || !workerManager.isRunning) return r
@@ -86,7 +88,7 @@ export function registerPiSdkHandlers(): void {
       await workerManager.reloadModels()
       return r
     } catch (e) {
-      return { ...r, ok: false, error: `模型配置已写入，但重载失败: ${errorMessage(e)}` }
+      return { ...r, ok: false, error: mainLabel(getMainUiLanguage(), 'models.reloadFailed', { reason: errorMessage(e) }) }
     }
   })
 
@@ -128,7 +130,7 @@ export function registerPiSdkHandlers(): void {
     if (activeTurnError) return { ok: false, error: activeTurnError }
     const runtime = getAgentRuntimeConfig()
     if (runtime.mode === 'wsl' && runtime.distro) {
-      return { ok: false, error: 'WSL 模式下不支持独立环境安装；请在发行版内直接 npm i -g 管理 SDK 版本' }
+      return { ok: false, error: mainLabel(getMainUiLanguage(), 'sdk.wslNoStandaloneInstall') }
     }
     const registry = await listRegistryVersions()
     if (!isAllowedSdkVersion(version, registry)) {

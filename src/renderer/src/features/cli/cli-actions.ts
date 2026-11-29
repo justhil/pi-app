@@ -27,7 +27,8 @@ function shareErrorText(error: string | undefined): string {
     case 'RADIUS_NOT_CONFIGURED':
       return t('composer:cli.shareNoRadius')
     default:
-      return error || ''
+      // `GIST_FAILED: …` / `RADIUS_UPLOAD_FAILED: …`: keep what gh or Radius said, not the code.
+      return (error || '').replace(/^[A-Z][A-Z_]{3,}:\s*/, '')
   }
 }
 
@@ -52,7 +53,7 @@ export async function importSession(): Promise<void> {
   const res = await ipcClient.invoke('session.importFile', target).catch((e: unknown) => ({ ok: false, error: String(e) }))
   if (res?.cancelled) return
   if (!res?.ok || !res.sessionFile) {
-    const reason = res?.error === 'IMPORT_NOT_SESSION' ? t('composer:cli.importNotSession') : res?.error
+    const reason = res?.error === 'IMPORT_NOT_SESSION' ? t('composer:cli.importNotSession') : res?.error === 'IMPORT_NOT_FOUND' ? t('composer:cli.importNotFound') : res?.error
     toast.error(t('composer:cli.importFailed'), { description: reason })
     return
   }

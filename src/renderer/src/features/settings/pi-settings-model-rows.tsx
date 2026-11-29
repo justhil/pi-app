@@ -35,27 +35,32 @@ const BUDGET_LEVELS = ['minimal', 'low', 'medium', 'high'] as const
 export function ThinkingBudgetsControl({ value, disabled, onChange }: { value: unknown; disabled?: boolean; onChange: (next: Record<string, number>) => void }) {
   const budgets = value && typeof value === 'object' ? (value as Record<string, number>) : {}
   return (
-    <fieldset disabled={disabled} className="grid w-[min(30rem,80vw)] grid-cols-2 gap-1.5 sm:grid-cols-4">
-      {BUDGET_LEVELS.map((level) => (
-        // One cell per level: name on the left, value on the right, like the other rows.
-        <label
-          key={level}
-          className="flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-input bg-background pl-2 pr-1 focus-within:ring-2 focus-within:ring-ring"
-        >
-          <span className="shrink-0 font-mono text-[11px] text-foreground-secondary">{level}</span>
-          <Count
-            label={`thinkingBudgets.${level}`}
-            value={budgets[level]}
-            placeholder="—"
-            className="h-full min-w-0 flex-1 border-0 bg-transparent px-1 text-right text-[12px] tabular-nums outline-none placeholder:text-foreground-tertiary"
-            onCommit={(v) => {
-              const next = { ...budgets }
-              if (v === undefined) delete next[level]
-              else next[level] = v
-              onChange(next)
-            }}
-          />
-        </label>
+    // Two pairs that wrap as a unit: four in a row when there is room, otherwise 2 x 2 (never 3 + 1).
+    <fieldset disabled={disabled} className="flex w-[30rem] max-w-full flex-wrap gap-1.5">
+      {[BUDGET_LEVELS.slice(0, 2), BUDGET_LEVELS.slice(2)].map((pair) => (
+        <div key={pair[0]} className="grid min-w-[13rem] flex-1 grid-cols-2 gap-1.5">
+          {pair.map((level) => (
+            // One cell per level: name on the left, value on the right, like the other rows.
+            <label
+              key={level}
+              className="flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-input bg-background pl-2 pr-1 focus-within:ring-2 focus-within:ring-ring"
+            >
+              <span className="shrink-0 font-mono text-[11px] text-foreground-secondary">{level}</span>
+              <Count
+                label={`thinkingBudgets.${level}`}
+                value={budgets[level]}
+                placeholder="—"
+                className="h-full min-w-0 flex-1 border-0 bg-transparent px-1 text-right text-[12px] tabular-nums outline-none placeholder:text-foreground-tertiary"
+                onCommit={(v) => {
+                  const next = { ...budgets }
+                  if (v === undefined) delete next[level]
+                  else next[level] = v
+                  onChange(next)
+                }}
+              />
+            </label>
+          ))}
+        </div>
       ))}
     </fieldset>
   )
@@ -93,7 +98,7 @@ export function CompactionOverridesControl({
     onChange({ ...overrides, [key]: {} })
   }
   return (
-    <fieldset disabled={disabled} className="w-[min(30rem,80vw)] space-y-1" data-compaction-overrides="">
+    <fieldset disabled={disabled} className="w-[30rem] max-w-full space-y-1" data-compaction-overrides="">
       {entries.length > 0 ? (
         <div className="grid grid-cols-[1fr_6.5rem_6.5rem_1.5rem] gap-1 text-[10.5px] text-muted-foreground/70">
           <span>{t('settings:pi.overrideModel')}</span>

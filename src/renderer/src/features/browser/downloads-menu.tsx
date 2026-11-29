@@ -4,6 +4,7 @@ import type { BrowserDownloadInfo } from '@shared/browser-types'
 import { CloudDownload, FolderOpen, X } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
 import { browserActions, useBrowserStore } from './browser-store'
+import { useEscapeClose } from '@renderer/hooks/use-escape-close'
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`
@@ -85,6 +86,7 @@ export function DownloadsMenu({ buttonClass }: { buttonClass: string }) {
   const { t } = useTranslation('browser')
   const downloads = useBrowserStore((s) => s.downloads)
   const [open, setOpen] = useState(false)
+  useEscapeClose(open, () => setOpen(false))
   const list = Object.values(downloads).sort((a, b) => b.startedAt - a.startedAt)
   const active = list.filter((d) => d.state === 'progressing').length
 

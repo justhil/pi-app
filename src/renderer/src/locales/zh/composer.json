@@ -473,6 +473,7 @@
       "loginFailed": "登录失败",
       "logoutFailed": "登出失败",
       "wsl": "WSL 模式下请在 WSL 终端里运行 pi，用 /login 登录"
-    }
+    },
+    "importNotFound": "找不到这个文件"
   }
 }

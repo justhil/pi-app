@@ -475,6 +475,7 @@
       "loginFailed": "Не удалось войти",
       "logoutFailed": "Не удалось выйти",
       "wsl": "В режиме WSL войдите через /login в pi внутри терминала WSL"
-    }
+    },
+    "importNotFound": "Файл не найден"
   }
 }

@@ -7,6 +7,7 @@ import { cn } from '@renderer/lib/utils'
 import { Seg } from './settings-page-shared'
 import { btnCompact, btnDanger, btnOutline, btnPrimary, inputCls } from './settings-controls'
 import { npmPackageName, PiPackageSearchPanel } from './pi-package-search-panel'
+import { packageErrorText } from './package-errors'
 
 type Scope = 'global' | 'project'
 
@@ -18,8 +19,6 @@ export type ConfiguredPackage = {
 }
 
 type PackageUpdate = { source: string; displayName: string; type: string; scope: string }
-
-const KNOWN_ERRORS = new Set(['PACKAGE_NO_PROJECT', 'PACKAGE_NOT_FOUND', 'MODELS_REFRESH_TIMEOUT', 'SDK_UNSUPPORTED'])
 
 /** Same matching the SDK uses for "is this the package I asked about": the source string itself. */
 function updateFor(pkg: ConfiguredPackage, updates: PackageUpdate[]): PackageUpdate | undefined {
@@ -47,10 +46,7 @@ export function PiPackagesSection({ workspaceId, onChanged }: { workspaceId: str
   const generation = useRef(0)
   const scopeArg = workspaceId ? { workspaceId } : {}
 
-  const errorText = (error: unknown): string => {
-    const text = String(error || '')
-    return KNOWN_ERRORS.has(text) ? t(`settings:packages.error.${text}`) : text || t('common:operationFailed')
-  }
+  const errorText = (error: unknown): string => packageErrorText(t, error)
 
   const reload = useCallback(() => {
     const request = ++generation.current
@@ -179,7 +175,7 @@ export function PiPackagesSection({ workspaceId, onChanged }: { workspaceId: str
   return (
     <section data-pi-slot="pi-packages" className="mb-3 rounded-lg border border-border/60 bg-card/40 p-3">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[16rem] flex-1">
           <div className="text-[13.5px] font-medium">{t('settings:packages.title')}</div>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground [text-wrap:pretty]">{t('settings:packages.description')}</p>
         </div>

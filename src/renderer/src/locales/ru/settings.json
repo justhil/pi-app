@@ -1872,7 +1872,10 @@
       "PACKAGE_NO_PROJECT": "Проект не открыт — установить для этого проекта нельзя",
       "PACKAGE_NOT_FOUND": "Такой пакет не найден",
       "MODELS_REFRESH_TIMEOUT": "Обновление каталогов моделей заняло слишком долго",
-      "SDK_UNSUPPORTED": "Эта версия pi такое не поддерживает"
+      "SDK_UNSUPPORTED": "Эта версия pi такое не поддерживает",
+      "PACKAGE_SOURCE_REQUIRED": "Нужно указать источник пакета",
+      "NPM_SEARCH_HTTP": "npm вернул ошибку (HTTP {{status}}); попробуйте позже",
+      "NPM_SEARCH_TIMEOUT": "истекло время ожидания — проверьте сеть"
     },
     "search": {
       "label": "Поиск пакетов pi",

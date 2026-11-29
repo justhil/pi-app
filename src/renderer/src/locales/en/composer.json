@@ -474,6 +474,7 @@
       "loginFailed": "Sign-in failed",
       "logoutFailed": "Sign-out failed",
       "wsl": "In WSL mode, sign in with /login in pi inside a WSL terminal"
-    }
+    },
+    "importNotFound": "That file could not be found"
   }
 }

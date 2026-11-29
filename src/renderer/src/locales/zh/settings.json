@@ -1863,7 +1863,10 @@
       "PACKAGE_NO_PROJECT": "没有打开项目，不能装到当前项目",
       "PACKAGE_NOT_FOUND": "没找到这个包",
       "MODELS_REFRESH_TIMEOUT": "刷新模型目录超时",
-      "SDK_UNSUPPORTED": "当前 pi 版本不支持这个操作"
+      "SDK_UNSUPPORTED": "当前 pi 版本不支持这个操作",
+      "PACKAGE_SOURCE_REQUIRED": "这个操作需要填写包地址",
+      "NPM_SEARCH_HTTP": "npm 返回了错误（HTTP {{status}}），稍后再试",
+      "NPM_SEARCH_TIMEOUT": "请求超时，请检查网络"
     },
     "search": {
       "label": "搜索 pi 包",

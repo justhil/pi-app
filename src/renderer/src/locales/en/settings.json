@@ -1868,7 +1868,10 @@
       "PACKAGE_NO_PROJECT": "No project is open, so it cannot be installed for this project",
       "PACKAGE_NOT_FOUND": "No matching package found",
       "MODELS_REFRESH_TIMEOUT": "Refreshing model catalogs timed out",
-      "SDK_UNSUPPORTED": "This pi version does not support that"
+      "SDK_UNSUPPORTED": "This pi version does not support that",
+      "PACKAGE_SOURCE_REQUIRED": "This needs a package source",
+      "NPM_SEARCH_HTTP": "npm returned an error (HTTP {{status}}); try again later",
+      "NPM_SEARCH_TIMEOUT": "timed out; check your network"
     },
     "search": {
       "label": "Search pi packages",
