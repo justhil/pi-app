@@ -24,7 +24,8 @@ export function TopBar({ onBack, title, projectName }: TopBarProps) {
   const isSettings = !!onBack
   return (
     <div
-      className="electron-drag flex h-9 shrink-0 items-center justify-between pl-2.5 pr-0"
+      // Settings gets a taller bar so Back is not pressed against the window edge; window controls stay flush top.
+      className={cn('electron-drag flex shrink-0 items-center justify-between pr-0', isSettings ? 'h-11 pl-3' : 'h-9 pl-2.5')}
       style={{ background: 'var(--surface-frame)' }}
     >
       <div className="electron-no-drag flex min-w-0 items-center gap-2">
@@ -68,7 +69,7 @@ export function TopBar({ onBack, title, projectName }: TopBarProps) {
           </>
         )}
       </div>
-      <div className="electron-no-drag flex h-9 shrink-0 items-center gap-1">
+      <div className="electron-no-drag flex h-9 shrink-0 items-center gap-1 self-start">
         {showRightToggle && (
           <button
             type="button"
