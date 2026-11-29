@@ -284,5 +284,5 @@ export function usePluginsHubData() {
     [catalog?.adapters, extensions, i18n.language, installCurated, installingId, requestExtensionConfig, t],
   )
 
-  return { installedRows, curatedCards }
+  return { installedRows, curatedCards, reloadAll }
 }

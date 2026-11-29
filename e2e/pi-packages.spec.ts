@@ -105,4 +105,47 @@ test.describe('pi packages', () => {
       registry.close()
     }
   })
+
+  test('the plugins page also finds pi packages on npm while searching', async () => {
+    test.setTimeout(150_000)
+    const registry = http.createServer((_req, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({
+        objects: [
+          { package: { name: 'pi-github-demo', version: '2.0.0', description: 'GitHub tools for pi', publisher: { username: 'demo' } }, downloads: { weekly: 4200 } },
+          { package: { name: 'pi-web-access', version: '0.48.0', description: 'Already featured' }, downloads: { weekly: 150000 } },
+          { package: { name: 'pi-already-here', version: '0.1.0', description: 'Configured already' }, downloads: { weekly: 5 } },
+        ],
+      }))
+    })
+    await new Promise<void>((resolve) => registry.listen(0, '127.0.0.1', resolve))
+    process.env.PI_DESKTOP_NPM_SEARCH_URL = `http://127.0.0.1:${(registry.address() as AddressInfo).port}/-/v1/search`
+    const model = startScriptedModel(() => ({ text: 'ok' }), [])
+    const agent = await launchAgentApp(await listen(model))
+    const { win } = agent
+    const settingsFile = path.join(agent.home, '.pi', 'agent', 'settings.json')
+    fs.writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')), packages: ['npm:pi-already-here'] }))
+    try {
+      await agent.newSession()
+      await win.getByText('Plugins', { exact: true }).first().click()
+      await win.getByTestId('plugins-hub-page').locator('input[type="search"]').fill('GitHub')
+      const section = win.locator('[data-pi-slot="plugins-npm-section"]')
+      await expect(section).toContainText('pi packages on npm')
+      const hits = section.locator('[data-pi-slot="plugins-npm-hit"]')
+      await expect(hits).toHaveCount(2, { timeout: 30_000 })
+      await expect(hits.nth(0)).toContainText('pi-github-demo')
+      await expect(hits.nth(0)).toContainText('GitHub tools for pi')
+      await expect(hits.nth(0).getByRole('button', { name: 'Install pi-github-demo' })).toBeEnabled()
+      await expect(hits.nth(1)).toContainText('pi-already-here')
+      await expect(hits.nth(1).getByTitle('Installed')).toBeVisible()
+      // A featured package is shown once, under Featured integrations.
+      await expect(section).not.toContainText('Already featured')
+      if (process.env.SHOT) await win.screenshot({ path: process.env.SHOT.replace('.png', '-hub.png') })
+    } finally {
+      delete process.env.PI_DESKTOP_NPM_SEARCH_URL
+      await agent.close()
+      model.close()
+      registry.close()
+    }
+  })
 })

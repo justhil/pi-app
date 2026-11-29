@@ -634,6 +634,11 @@
     "install": "Install",
     "installed": "Installed",
     "emptyInstalled": "No active plugins or skills yet",
-    "emptyMatch": "No matching plugins found"
+    "emptyMatch": "No matching plugins found",
+    "npmSection": "pi packages on npm",
+    "npmSectionHint": "Same source as pi.dev/packages; installs for all projects",
+    "npmSearching": "Searching npm…",
+    "npmEmpty": "No matching pi packages on npm either",
+    "showAllCount": "Show all {{count}}"
   }
 }

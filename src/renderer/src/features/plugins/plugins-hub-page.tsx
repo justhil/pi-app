@@ -15,6 +15,7 @@ import { OverlayScrollHost } from '@renderer/components/ui/overlay-scrollbar'
 import { openSettingsToPage } from '@renderer/lib/agent-purge-store'
 import { cn } from '@renderer/lib/utils'
 import { CuratedIntegrationItem, InstalledPluginItem } from './plugins-hub-items'
+import { PluginsNpmSection } from './plugins-hub-npm-section'
 import { usePluginsHubData, type PluginCategory } from './use-plugins-hub-data'
 
 function AddDropdownMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -142,7 +143,7 @@ function PluginsToolbar({
 
 export function PluginsHubPage() {
   const { t } = useTranslation()
-  const { installedRows, curatedCards } = usePluginsHubData()
+  const { installedRows, curatedCards, reloadAll } = usePluginsHubData()
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<PluginCategory>('all')
   const [showAllInstalled, setShowAllInstalled] = useState(false)
@@ -230,6 +231,10 @@ export function PluginsHubPage() {
               {visibleCurated.map((card) => <CuratedIntegrationItem key={card.id} card={card} />)}
             </div>
           </section>
+        ) : null}
+
+        {category === 'all' || category === 'extensions' ? (
+          <PluginsNpmSection query={query} onInstalled={() => void reloadAll()} />
         ) : null}
       </div>
     </OverlayScrollHost>

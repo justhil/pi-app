@@ -644,6 +644,11 @@
     "install": "Установить",
     "installed": "Установлено",
     "emptyInstalled": "Пока нет активных плагинов или навыков",
-    "emptyMatch": "Подходящие плагины не найдены"
+    "emptyMatch": "Подходящие плагины не найдены",
+    "npmSection": "Пакеты pi в npm",
+    "npmSectionHint": "Тот же источник, что pi.dev/packages; ставится для всех проектов",
+    "npmSearching": "Поиск в npm…",
+    "npmEmpty": "В npm подходящих пакетов pi тоже нет",
+    "showAllCount": "Показать все ({{count}})"
   }
 }
