@@ -5,6 +5,7 @@ import i18n from '@renderer/lib/i18n'
 import { cn } from '@renderer/lib/utils'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { QuestionnaireDialog, type AskQuestionPayload } from './questionnaire-dialog'
+import { QuestionnaireCountdownBadge } from './questionnaire-countdown-badge'
 import { hasRichMarkdownSyntax, QuestionnaireMarkdown } from './questionnaire-markdown'
 import { ImageReviewDialog, type ImageReviewPayload } from './image-review-dialog'
 import { ExtensionDialogShell } from './extension-dialog-shell'
@@ -112,10 +113,21 @@ function mapRewindOption(raw: string, t: (key: string) => string): RewindOptionD
   }
 }
 
+function splitPromptTitle(rawTitle: string): { heading: string; details?: string } {
+  const normalized = (rawTitle || '').replace(/\r\n/g, '\n').trim()
+  const nl = normalized.indexOf('\n')
+  if (nl < 0) return { heading: normalized }
+  const heading = normalized.slice(0, nl).trim()
+  const details = normalized.slice(nl + 1).trim()
+  return details ? { heading, details } : { heading }
+}
+
 /** Option list for ui.select: controlled hover + keyboard highlight, localized rewind options. */
 function SelectDialog({
   title,
   options,
+  deadlineAt,
+  timeoutMs,
   suspendable,
   onPick,
   onSuspend,
@@ -123,6 +135,8 @@ function SelectDialog({
 }: {
   title: string
   options: string[]
+  deadlineAt?: number
+  timeoutMs?: number
   suspendable: boolean
   onPick: (value: string) => void
   onSuspend: () => void
@@ -132,8 +146,17 @@ function SelectDialog({
   const listRef = useRef<HTMLDivElement>(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const isRewindPrompt = title === 'Restore Options'
-  const displayTitle = isRewindPrompt ? t('extension:rewindPrompt.title') : title
-  const displaySubtitle = isRewindPrompt ? t('extension:rewindPrompt.subtitle') : undefined
+  const split = splitPromptTitle(title)
+  const displayTitle = isRewindPrompt ? t('extension:rewindPrompt.title') : split.heading
+  const displaySubtitle = isRewindPrompt ? (
+    t('extension:rewindPrompt.subtitle')
+  ) : split.details ? (
+    hasRichMarkdownSyntax(split.details) ? (
+      <QuestionnaireMarkdown content={split.details} compact plainHeadings />
+    ) : (
+      <p className="whitespace-pre-wrap break-words">{split.details}</p>
+    )
+  ) : undefined
 
   useEffect(() => {
     setActiveIndex(0)
@@ -183,7 +206,8 @@ function SelectDialog({
     <ExtensionDialogShell
       title={displayTitle}
       subtitle={displaySubtitle}
-      maxWidthClass="max-w-[440px]"
+      headerRight={<QuestionnaireCountdownBadge deadlineAt={deadlineAt} timeoutMs={timeoutMs} compact />}
+      maxWidthClass={split.details && split.details.length > 140 ? 'max-w-xl' : 'max-w-[440px]'}
       suspendable={suspendable}
       onSuspend={suspendable ? onSuspend : onCancel}
     >
@@ -358,10 +382,75 @@ function InputDialog({
   )
 }
 
+function EditorDialog({
+  title,
+  prefill,
+  suspendable,
+  onSubmit,
+  onSuspend,
+  onCancel,
+}: {
+  title: string
+  prefill?: string
+  suspendable: boolean
+  onSubmit: (value: string) => void
+  onSuspend: () => void
+  onCancel: () => void
+}) {
+  const { t } = useTranslation()
+  const [value, setValue] = useState(prefill ?? '')
+  return (
+    <ExtensionDialogShell
+      title={title}
+      maxWidthClass="max-w-lg"
+      suspendable={suspendable}
+      onSuspend={suspendable ? onSuspend : onCancel}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          onSubmit(value)
+        }}
+      >
+        <textarea
+          autoFocus
+          rows={5}
+          placeholder={t('extension:qOtherPlaceholder')}
+          className="mb-4 w-full resize-y rounded-lg border border-input bg-background px-3 py-2 text-[13px] leading-relaxed outline-none transition-colors focus:border-primary/55"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault()
+              onSubmit(value)
+            }
+          }}
+        />
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            className="rounded-lg border border-border px-3 py-1.5 text-[12.5px] font-medium text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground"
+            onClick={onCancel}
+          >
+            {t('extension:cancel')}
+          </button>
+          <button
+            type="submit"
+            className="rounded-lg bg-primary px-3.5 py-1.5 text-[12.5px] font-medium text-primary-foreground transition-opacity hover:opacity-90"
+          >
+            {t('extension:confirm')}
+          </button>
+        </div>
+      </form>
+    </ExtensionDialogShell>
+  )
+}
+
 export function ExtensionUIHost() {
   const pending = useExtensionUIStore((s) => s.activePending)
   const inlineHostMounted = useExtensionUIStore((s) => s.inlineHostMounted)
   const inlineQuestionnaireExpandedModal = useExtensionUIStore((s) => s.inlineQuestionnaireExpandedModal)
+  const setInlineQuestionnaireExpandedModal = useExtensionUIStore((s) => s.setInlineQuestionnaireExpandedModal)
   const clearAfterRespond = useExtensionUIStore((s) => s.clearAfterRespond)
 
   const cancelWorker = (id: string) => {
@@ -396,6 +485,11 @@ export function ExtensionUIHost() {
           key={pending.id}
           requestId={pending.id}
           questions={pending.questions}
+          deadlineAt={pending.deadlineAt}
+          timeoutMs={pending.timeoutMs}
+          onCollapseToInline={
+            inlineHostMounted ? () => setInlineQuestionnaireExpandedModal(false) : undefined
+          }
           onSubmit={(result) => {
             const s = useExtensionUIStore.getState().suspended
             const tid = findToolContextForUi().timelineItemId || s?.timelineItemId
@@ -427,6 +521,8 @@ export function ExtensionUIHost() {
           key={pending.id}
           title={pending.title}
           options={pending.options}
+          deadlineAt={pending.deadlineAt}
+          timeoutMs={pending.timeoutMs}
           suspendable={canSuspend}
           onPick={(value) => answer({ value })}
           onSuspend={suspendActiveDialog}
@@ -441,6 +537,18 @@ export function ExtensionUIHost() {
           message={pending.message}
           suspendable={canSuspend}
           onAnswer={(confirmed) => answer({ confirmed })}
+          onSuspend={suspendActiveDialog}
+          onCancel={() => cancelWorker(pending.id)}
+        />
+      )
+    case 'editor':
+      return (
+        <EditorDialog
+          key={pending.id}
+          title={pending.title}
+          prefill={pending.prefill}
+          suspendable={canSuspend}
+          onSubmit={(value) => answer({ value })}
           onSuspend={suspendActiveDialog}
           onCancel={() => cancelWorker(pending.id)}
         />

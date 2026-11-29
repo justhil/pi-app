@@ -3,8 +3,15 @@ import { persist, createJSONStorage } from 'zustand/middleware'
 import type {
   CanvasAdbFrameEvent,
   CanvasAdbStatusEvent,
+  CanvasBoardEdge,
+  CanvasBoardLayout,
+  CanvasBoardNode,
+  CanvasBoardPayload,
+  CanvasBoardViewportState,
   CanvasDevicePayload,
   CanvasMarkdownPayload,
+  CanvasMediaPayload,
+  CanvasNodeRuntimeMeta,
   CanvasOverlayMarker,
   CanvasSurface,
   CanvasSurfaceKind,
@@ -15,6 +22,11 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import { sessionFilesEqual } from '@renderer/lib/session-file-key'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useRightDockStore } from '@renderer/stores/right-dock-store'
+import {
+  applyBoardPatch,
+  computeBoardSpatialReport,
+  normalizeBoardPayload,
+} from './board-layout'
 
 export type CanvasLayoutMode = 'single' | 'grid'
 
@@ -36,6 +48,12 @@ export interface UpdateSurfaceInput {
   subtitle?: string
   payloadPatch?: Record<string, unknown>
   mergeMode?: 'shallow' | 'deep'
+  upsertNodes?: CanvasBoardNode[]
+  removeNodeIds?: string[]
+  upsertEdges?: CanvasBoardEdge[]
+  removeEdgeIds?: string[]
+  autoLayout?: Exclude<CanvasBoardLayout, 'free'>
+  focusNodeId?: string
   appendMarkers?: CanvasOverlayMarker[]
   clearMarkers?: boolean
   focus?: boolean
@@ -70,6 +88,8 @@ const VALID_KINDS = new Set<CanvasSurfaceKind>([
   'diagram',
   'markdown',
   'image',
+  'media',
+  'board',
 ])
 
 const MAX_PERSISTED_SURFACES = 24
@@ -143,6 +163,31 @@ function sanitizePayloadForPersist(kind: CanvasSurfaceKind, payload: CanvasSurfa
       })
     }
   }
+  if (kind === 'media') {
+    if (typeof copy.src === 'string' && copy.src.startsWith('data:') && copy.src.length > MAX_PERSISTED_DATA_URL_CHARS) {
+      delete copy.src
+    }
+    if (Array.isArray(copy.items)) {
+      copy.items = copy.items.map((item) => {
+        if (!isPlainRecord(item)) return item
+        const next = { ...item }
+        if (typeof next.src === 'string' && next.src.startsWith('data:') && next.src.length > MAX_PERSISTED_DATA_URL_CHARS) {
+          delete next.src
+        }
+        return next
+      })
+    }
+  }
+  if (kind === 'board' && Array.isArray(copy.nodes)) {
+    copy.nodes = copy.nodes.map((node) => {
+      if (!isPlainRecord(node)) return node
+      const next = { ...node }
+      if (typeof next.src === 'string' && next.src.startsWith('data:') && next.src.length > MAX_PERSISTED_DATA_URL_CHARS) {
+        delete next.src
+      }
+      return next
+    })
+  }
   return copy as unknown as CanvasSurfacePayload
 }
 
@@ -204,12 +249,16 @@ export const useCanvasStore = create<CanvasState>()(
       presentSurface: (input) => {
         const now = Date.now()
         const existing = get().surfaces.find((s) => s.id === input.id)
+        const normalizedPayload: CanvasSurfacePayload =
+          input.kind === 'board'
+            ? normalizeBoardPayload(input.payload as CanvasBoardPayload)
+            : input.payload
         const nextSurface: CanvasSurface = {
           id: input.id,
           title: input.title,
           subtitle: input.subtitle,
           kind: input.kind,
-          payload: input.payload,
+          payload: normalizedPayload,
           source: input.source ?? 'ai',
           pinned: input.pinned ?? existing?.pinned ?? false,
           sessionFile: input.sessionFile !== undefined ? input.sessionFile : (existing?.sessionFile ?? null),
@@ -253,7 +302,27 @@ export const useCanvasStore = create<CanvasState>()(
               : undefined
             working.markers = upsertOverlayMarkers(baseMarkers, patch.appendMarkers)
           }
-          mergedPayload = working as unknown as CanvasSurfacePayload
+          if (existing.kind === 'board') {
+            const hasBoardOps =
+              Boolean(patch.upsertNodes?.length) ||
+              Boolean(patch.removeNodeIds?.length) ||
+              Boolean(patch.upsertEdges?.length) ||
+              Boolean(patch.removeEdgeIds?.length) ||
+              Boolean(patch.autoLayout) ||
+              Boolean(patch.focusNodeId)
+            mergedPayload = hasBoardOps
+              ? applyBoardPatch(working as unknown as CanvasBoardPayload, {
+                  upsertNodes: patch.upsertNodes,
+                  removeNodeIds: patch.removeNodeIds,
+                  upsertEdges: patch.upsertEdges,
+                  removeEdgeIds: patch.removeEdgeIds,
+                  autoLayout: patch.autoLayout,
+                  focusNodeId: patch.focusNodeId,
+                })
+              : normalizeBoardPayload(working as unknown as CanvasBoardPayload)
+          } else {
+            mergedPayload = working as unknown as CanvasSurfacePayload
+          }
         }
         const updated: CanvasSurface = {
           ...existing,
@@ -494,6 +563,10 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
         focus: shouldFocusForeground,
       })
       if (shouldFocusForeground) revealCanvasStage()
+      const boardReport =
+        surface.kind === 'board'
+          ? computeBoardSpatialReport(surface.payload as CanvasBoardPayload)
+          : null
       replyText(
         JSON.stringify({
           ok: true,
@@ -502,6 +575,14 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
           title: surface.title,
           focused: shouldFocusForeground,
           backgrounded: wantsFocus && !foreground,
+          ...(boardReport
+            ? {
+                nodeCount: boardReport.nodeCount,
+                edgeCount: boardReport.edgeCount,
+                bounds: boardReport.bounds,
+                overlaps: boardReport.overlaps,
+              }
+            : {}),
         }),
       )
       return
@@ -515,6 +596,14 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
       }
       const wantsFocus = Boolean(args.focus)
       const shouldFocusForeground = wantsFocus && foreground
+      const autoLayoutArg = args.autoLayout
+      const autoLayout =
+        autoLayoutArg === 'row' ||
+        autoLayoutArg === 'column' ||
+        autoLayoutArg === 'grid' ||
+        autoLayoutArg === 'storyboard'
+          ? autoLayoutArg
+          : undefined
       const updated = store.updateSurface(id, {
         title: typeof args.title === 'string' ? args.title : undefined,
         subtitle: typeof args.subtitle === 'string' ? args.subtitle : undefined,
@@ -523,6 +612,12 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
             ? (args.payloadPatch as Record<string, unknown>)
             : undefined,
         mergeMode: args.mergeMode === 'deep' ? 'deep' : 'shallow',
+        upsertNodes: Array.isArray(args.upsertNodes) ? (args.upsertNodes as CanvasBoardNode[]) : undefined,
+        removeNodeIds: Array.isArray(args.removeNodeIds) ? (args.removeNodeIds as string[]) : undefined,
+        upsertEdges: Array.isArray(args.upsertEdges) ? (args.upsertEdges as CanvasBoardEdge[]) : undefined,
+        removeEdgeIds: Array.isArray(args.removeEdgeIds) ? (args.removeEdgeIds as string[]) : undefined,
+        autoLayout,
+        focusNodeId: typeof args.focusNodeId === 'string' ? args.focusNodeId : undefined,
         appendMarkers: Array.isArray(args.appendMarkers)
           ? (args.appendMarkers as CanvasOverlayMarker[])
           : undefined,
@@ -534,7 +629,24 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
         return
       }
       if (shouldFocusForeground) revealCanvasStage()
-      replyText(JSON.stringify({ ok: true, id: updated.id, updatedAt: updated.updatedAt }))
+      const boardReport =
+        updated.kind === 'board'
+          ? computeBoardSpatialReport(updated.payload as CanvasBoardPayload)
+          : null
+      replyText(
+        JSON.stringify({
+          ok: true,
+          id: updated.id,
+          updatedAt: updated.updatedAt,
+          ...(boardReport
+            ? {
+                nodeCount: boardReport.nodeCount,
+                edgeCount: boardReport.edgeCount,
+                overlaps: boardReport.overlaps,
+              }
+            : {}),
+        }),
+      )
       return
     }
 
@@ -546,17 +658,49 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
         ? store.surfaces
         : selectVisibleSurfaces(store.surfaces, scopeSession, false)
       const list = id ? scoped.filter((s) => s.id === id) : scoped
-      const summary = list.map((s) => ({
-        id: s.id,
-        title: s.title,
-        kind: s.kind,
-        source: s.source,
-        pinned: Boolean(s.pinned),
-        sessionFile: s.sessionFile ?? null,
-        active: s.id === store.activeSurfaceId,
-        interactionState: s.interactionState ?? null,
-        updatedAt: s.updatedAt,
-      }))
+      const summary = list.map((s) => {
+        const inter = (s.interactionState ?? {}) as Record<string, unknown>
+        let spatial: ReturnType<typeof computeBoardSpatialReport> | undefined
+        if (s.kind === 'board') {
+          const runtimeMeta = (inter.nodeRuntimeMeta ?? {}) as Record<string, CanvasNodeRuntimeMeta>
+          const viewport = (inter.viewport ?? null) as CanvasBoardViewportState | null
+          const selectedNodeIds = Array.isArray(inter.selectedNodeIds) ? (inter.selectedNodeIds as string[]) : []
+          const activePlayingNodeId =
+            typeof inter.activePlayingNodeId === 'string' ? inter.activePlayingNodeId : null
+          spatial = computeBoardSpatialReport(
+            s.payload as CanvasBoardPayload,
+            runtimeMeta,
+            viewport,
+            selectedNodeIds,
+            activePlayingNodeId,
+          )
+        }
+        let mediaSummary: unknown
+        if (s.kind === 'media') {
+          const mp = s.payload as CanvasMediaPayload
+          mediaSummary = {
+            mode: mp.mode ?? (mp.items && mp.items.length > 1 ? 'board' : 'single'),
+            items:
+              mp.items ??
+              (mp.filePath || mp.src
+                ? [{ id: 'primary', mediaKind: mp.mediaKind, filePath: mp.filePath, title: mp.title, markers: mp.markers }]
+                : []),
+          }
+        }
+        return {
+          id: s.id,
+          title: s.title,
+          kind: s.kind,
+          source: s.source,
+          pinned: Boolean(s.pinned),
+          sessionFile: s.sessionFile ?? null,
+          active: s.id === store.activeSurfaceId,
+          ...(spatial ? { spatial } : {}),
+          ...(mediaSummary ? { media: mediaSummary } : {}),
+          interactionState: s.interactionState ?? null,
+          updatedAt: s.updatedAt,
+        }
+      })
       const textPayload = JSON.stringify(
         {
           activeSurfaceId: store.activeSurfaceId,

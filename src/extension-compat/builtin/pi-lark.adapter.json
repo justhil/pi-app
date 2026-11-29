@@ -24,6 +24,10 @@
     "ru": {
       "displayName": "Lark / Feishu",
       "description": "Календарь, документы, диск, таблицы, задачи, почта Lark (Feishu) и другое через lark-cli"
+    },
+    "ja": {
+      "displayName": "Lark / Feishu",
+      "description": "lark-cli を使って Lark（飛書）のカレンダー、ドキュメント、ドライブ、シート、タスク、メールなどを操作できます。"
     }
   }
 }

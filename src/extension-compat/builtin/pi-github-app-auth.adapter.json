@@ -24,6 +24,10 @@
     "ru": {
       "displayName": "Вход через GitHub App",
       "description": "Команды git и gh, которые запускает pi, входят как GitHub App, не трогая ваши личные учётные данные GitHub"
+    },
+    "ja": {
+      "displayName": "GitHub App ログイン",
+      "description": "pi が実行する git と gh を GitHub App として認証します。個人の GitHub 認証情報とは別に管理されます。"
     }
   }
 }

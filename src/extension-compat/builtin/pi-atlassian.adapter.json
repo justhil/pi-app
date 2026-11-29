@@ -24,6 +24,10 @@
     "ru": {
       "displayName": "Jira и Confluence",
       "description": "Поиск и обновление задач Atlassian Jira и страниц Confluence"
+    },
+    "ja": {
+      "displayName": "Jira と Confluence",
+      "description": "Atlassian の Jira 課題や Confluence ページを検索、更新できます。"
     }
   }
 }

@@ -24,6 +24,10 @@
     "ru": {
       "displayName": "Gmail",
       "description": "Чтение, поиск, написание и отправка писем через Gmail API"
+    },
+    "ja": {
+      "displayName": "Gmail",
+      "description": "Gmail API を使ってメールの閲覧、検索、作成、送信ができます。"
     }
   }
 }

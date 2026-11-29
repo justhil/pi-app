@@ -77,17 +77,13 @@ function CodeBlockViewImpl({
       ref={surfaceRef}
       data-scroll-active={scrollActive ? 'true' : undefined}
       className={cn(
-        'code-surface group overflow-hidden rounded-md border border-border/45 transition-colors',
+        'code-surface group overflow-hidden rounded-lg border border-border/50 transition-colors',
         scrollActive && 'border-primary/45 ring-1 ring-primary/20',
         className,
       )}
-      style={{ background: 'var(--code-bg, color-mix(in srgb, var(--bg-2) 55%, transparent))' }}
     >
-      <div
-        className="flex items-center justify-between border-b border-border/30 px-2 py-0.5"
-        style={{ background: 'color-mix(in srgb, var(--bg-3) 28%, transparent)' }}
-      >
-        <span className="font-mono text-[10px] uppercase tracking-wide text-foreground-secondary/55">
+      <div className="code-surface-bar flex items-center justify-between border-b border-border/35 px-2.5 py-1">
+        <span className="font-mono text-[10px] uppercase tracking-wide text-foreground-secondary/65">
           {lang || t('timeline:code')}
         </span>
         <button
@@ -95,7 +91,7 @@ function CodeBlockViewImpl({
           onClick={copy}
           aria-label={copied ? t('timeline:copied') : t('timeline:copy')}
           title={copied ? t('timeline:copied') : t('timeline:copy')}
-          className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary/50 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:text-foreground"
+          className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary/55 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[var(--bg-hover)] hover:text-foreground"
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
         </button>
@@ -104,18 +100,18 @@ function CodeBlockViewImpl({
         data-independent-scroll={scrollActive ? '' : undefined}
         onClick={() => setScrollActive(true)}
         className={cn(
-          'native-code-shiki text-[11px] leading-[1.45]',
+          'native-code-shiki text-[11.5px] leading-[1.5]',
           scrollActive ? 'overflow-auto overscroll-contain' : 'overflow-hidden',
-          expanded ? maxHeightExpanded : 'max-h-40',
+          expanded ? maxHeightExpanded : cn('max-h-40', needsFold && 'code-surface-fade-mask'),
         )}
       >
         {html != null ? (
           <div
-            className="p-2 [&_pre]:m-0 [&_pre]:bg-transparent [&_code]:text-[11px]"
+            className="px-2.5 py-2 [&_pre]:m-0 [&_pre]:bg-transparent [&_code]:text-[11.5px]"
             dangerouslySetInnerHTML={{ __html: sanitizeHtml(html) }}
           />
         ) : (
-          <pre className="p-2 font-mono text-foreground-secondary whitespace-pre-wrap break-all">
+          <pre className="px-2.5 py-2 font-mono text-foreground-secondary whitespace-pre-wrap break-all">
             {code.slice(0, 2000)}
           </pre>
         )}
@@ -126,7 +122,7 @@ function CodeBlockViewImpl({
           onClick={() => setExpanded(!expanded)}
           aria-label={expanded ? t('timeline:collapse') : t('timeline:expand', { count: lines.length })}
           title={expanded ? t('timeline:collapse') : t('timeline:expand', { count: lines.length })}
-          className="flex w-full items-center justify-center border-t border-border/30 py-0.5 text-foreground-secondary/45 hover:text-foreground-secondary"
+          className="code-surface-fold-btn flex w-full items-center justify-center border-t border-border/35 py-1 text-foreground-secondary/65 transition-colors hover:text-foreground"
         >
           <ChevronDown className={cn('h-3 w-3 transition-transform', expanded && 'rotate-180')} />
         </button>

@@ -27,6 +27,7 @@ describe('canvas follows the UI language', () => {
     ['en', 'The canvas is empty', 'Live delegation tree'],
     ['ru', 'Холст пуст', 'Живое дерево делегирования'],
     ['zh', '画布为空', '实时委派树'],
+    ['ja', 'キャンバスは空です', 'リアルタイム委任ツリー'],
   ] as const)('renders the empty canvas in %s', async (lng, emptyTitle, treeButton) => {
     await i18n.changeLanguage(lng)
     render(<CanvasPanel />)

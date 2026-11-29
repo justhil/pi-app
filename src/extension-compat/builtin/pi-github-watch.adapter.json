@@ -24,6 +24,10 @@
     "ru": {
       "displayName": "Наблюдение за GitHub",
       "description": "Следит за комментариями и запусками Actions на GitHub из текущей сессии"
+    },
+    "ja": {
+      "displayName": "GitHub の監視",
+      "description": "現在のセッションから GitHub のコメントや Actions の実行状況を追跡します。"
     }
   }
 }

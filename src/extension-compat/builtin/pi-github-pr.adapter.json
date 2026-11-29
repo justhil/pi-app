@@ -24,6 +24,10 @@
     "ru": {
       "displayName": "Статус GitHub PR",
       "description": "Показывает ревью, проверки и комментарии pull request на GitHub для текущей ветки"
+    },
+    "ja": {
+      "displayName": "GitHub PR の状態",
+      "description": "現在のブランチに対応する GitHub プルリクエストのレビュー、チェック、コメントの状況を表示します。"
     }
   }
 }

@@ -8,6 +8,175 @@ export type CanvasSurfaceKind =
   | 'diagram'
   | 'markdown'
   | 'image'
+  | 'media'
+  | 'board'
+
+export type CanvasMediaKind = 'audio' | 'video' | 'image'
+
+export interface CanvasMediaMarker {
+  id: string
+  timeSec: number
+  endSec?: number
+  label: string
+  color?: string
+}
+
+export interface CanvasMediaItem {
+  id: string
+  mediaKind?: CanvasMediaKind
+  filePath?: string
+  src?: string
+  title?: string
+  caption?: string
+  poster?: string
+  startSec?: number
+  endSec?: number
+  loop?: boolean
+  muted?: boolean
+  markers?: CanvasMediaMarker[]
+  trustScope?: 'user' | 'ai'
+}
+
+export interface CanvasMediaPayload {
+  mode?: 'single' | 'board'
+  /** Shorthand single-item fields (normalized into `items[0]` when `items` is omitted). */
+  mediaKind?: CanvasMediaKind
+  filePath?: string
+  src?: string
+  title?: string
+  caption?: string
+  markers?: CanvasMediaMarker[]
+  trustScope?: 'user' | 'ai'
+  items?: CanvasMediaItem[]
+}
+
+export type CanvasBoardNodeType = 'audio' | 'video' | 'image' | 'note' | 'group'
+export type CanvasBoardEdgeSide = 'auto' | 'top' | 'right' | 'bottom' | 'left'
+export type CanvasBoardTone = 'neutral' | 'blue' | 'emerald' | 'amber' | 'rose' | 'violet'
+export type CanvasBoardLayout = 'free' | 'row' | 'column' | 'grid' | 'storyboard'
+
+export interface CanvasBoardPlace {
+  relativeTo: string
+  side: 'right' | 'bottom' | 'left' | 'top' | 'inside'
+  gap?: number
+}
+
+export interface CanvasBoardNode {
+  id: string
+  type: CanvasBoardNodeType
+  x?: number
+  y?: number
+  w?: number
+  h?: number
+  zIndex?: number
+  groupId?: string
+  place?: CanvasBoardPlace
+  title?: string
+  caption?: string
+  tone?: CanvasBoardTone
+  locked?: boolean
+  /** Path-referenced local media (never copied). */
+  filePath?: string
+  src?: string
+  trustScope?: 'user' | 'ai'
+  /** For `image` nodes */
+  alt?: string
+  fit?: 'contain' | 'cover'
+  /** For `audio` / `video` nodes */
+  poster?: string
+  startSec?: number
+  endSec?: number
+  loop?: boolean
+  muted?: boolean
+  markers?: CanvasMediaMarker[]
+  /** For `note` nodes */
+  markdown?: string
+  noteStyle?: 'card' | 'sticky' | 'label'
+}
+
+export interface CanvasBoardEdge {
+  id: string
+  from: string
+  to: string
+  fromSide?: CanvasBoardEdgeSide
+  toSide?: CanvasBoardEdgeSide
+  label?: string
+  style?: 'solid' | 'dashed'
+  arrow?: 'end' | 'both' | 'none'
+  tone?: CanvasBoardTone
+}
+
+export interface CanvasBoardPayload {
+  layout?: CanvasBoardLayout
+  columns?: number
+  gap?: number
+  nodes: CanvasBoardNode[]
+  edges?: CanvasBoardEdge[]
+  focusNodeId?: string
+  focusNonce?: number
+}
+
+export interface CanvasNodeRuntimeMeta {
+  status: 'loading' | 'ready' | 'missing' | 'error'
+  error?: string
+  absPath?: string
+  mimeType?: string
+  sizeBytes?: number
+  durationSec?: number
+  currentTimeSec?: number
+  playing?: boolean
+  naturalWidth?: number
+  naturalHeight?: number
+}
+
+export interface CanvasBoardViewportState {
+  panX: number
+  panY: number
+  zoom: number
+  stageWidth: number
+  stageHeight: number
+}
+
+export interface CanvasBoardOverlap {
+  a: string
+  b: string
+  overlapPx2: number
+}
+
+export interface CanvasBoardSpatialReport {
+  layout: CanvasBoardLayout
+  nodeCount: number
+  edgeCount: number
+  bounds: { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number } | null
+  viewport: CanvasBoardViewportState | null
+  overlaps: CanvasBoardOverlap[]
+  relations: string[]
+  outOfViewportNodeIds: string[]
+  brokenMediaNodeIds: string[]
+  selectedNodeIds: string[]
+  activePlayingNodeId: string | null
+  nodes: Array<{
+    id: string
+    type: CanvasBoardNodeType
+    title?: string
+    caption?: string
+    groupId?: string
+    x: number
+    y: number
+    w: number
+    h: number
+    center: { x: number; y: number }
+    filePath?: string
+    markers?: CanvasMediaMarker[]
+    runtime?: CanvasNodeRuntimeMeta
+  }>
+  edges: Array<{
+    id: string
+    from: string
+    to: string
+    label?: string
+  }>
+}
 
 export interface CanvasOverlayMarker {
   id: string
@@ -146,6 +315,8 @@ export type CanvasSurfacePayload =
   | CanvasDiagramPayload
   | CanvasMarkdownPayload
   | CanvasImagePayload
+  | CanvasMediaPayload
+  | CanvasBoardPayload
 
 export interface CanvasSurface {
   id: string

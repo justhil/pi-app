@@ -24,6 +24,10 @@
     "ru": {
       "displayName": "Notion",
       "description": "Чтение, поиск и управление страницами, базами данных и содержимым Notion"
+    },
+    "ja": {
+      "displayName": "Notion",
+      "description": "Notion のページ、データベース、コンテンツを閲覧、検索、管理できます。"
     }
   }
 }

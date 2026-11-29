@@ -16,6 +16,12 @@ import {
   watchCanvasFile,
 } from '../../canvas/canvas-file-service'
 import { exportSvgToPng } from '../../canvas/svg-png-exporter'
+import {
+  clearAllCanvasMediaGrants,
+  pickCanvasMediaFiles,
+  registerCanvasMediaPath,
+  revokeCanvasMediaToken,
+} from '../../canvas/media-protocol'
 import { getMainWindow } from '../../window'
 
 const toolResponseSchema = z.object({
@@ -78,6 +84,16 @@ const fileUnwatchSchema = z.object({
   watchId: z.string().min(1).max(256),
 })
 
+const mediaRegisterSchema = z.object({
+  filePath: z.string().min(1).max(2048),
+  workspaceRoot: z.string().max(2048).nullable().optional(),
+  trustScope: z.enum(['user', 'ai']).optional(),
+})
+
+const mediaRevokeSchema = z.object({
+  token: z.string().min(1).max(128),
+})
+
 const adbEmptySchema = z.object({}).optional()
 
 const adbStartStreamSchema = z.object({
@@ -129,6 +145,7 @@ export function registerCanvasHandlers(): void {
     app.once('before-quit', () => {
       stopAllAdbStreams()
       unwatchAllCanvasFiles()
+      clearAllCanvasMediaGrants()
     })
   }
 
@@ -199,6 +216,22 @@ export function registerCanvasHandlers(): void {
 
   registerHandlerWithSchema('ipc:canvas.file.unwatch', fileUnwatchSchema, async (req) => {
     return { ok: unwatchCanvasFile(req.watchId) }
+  })
+
+  registerHandlerWithSchema('ipc:canvas.media.register', mediaRegisterSchema, async (req) => {
+    return registerCanvasMediaPath({
+      filePath: req.filePath,
+      workspaceRoot: req.workspaceRoot,
+      trustScope: req.trustScope,
+    })
+  })
+
+  registerHandlerWithSchema('ipc:canvas.media.pick', adbEmptySchema, async () => {
+    return pickCanvasMediaFiles()
+  })
+
+  registerHandlerWithSchema('ipc:canvas.media.revoke', mediaRevokeSchema, async (req) => {
+    return { ok: revokeCanvasMediaToken(req.token) }
   })
 
   registerHandlerWithSchema('ipc:canvas.adb.listDevices', adbEmptySchema, async () => {

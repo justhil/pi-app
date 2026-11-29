@@ -35,6 +35,9 @@
   "qOtherHintMulti": "Write your own answer instead of picking options",
   "qOtherPlaceholder": "Type your answer",
   "qMultiHint": "Select all that apply",
+  "qRecommended": "Recommended",
+  "qAutopilotCountdown": "Auto in {{time}}",
+  "qAutopilotCountdownHint": "If unanswered within {{time}}, the extension autopilot will answer automatically",
   "qPrevious": "Back",
   "qNext": "Next",
   "qSubmit": "Submit",
@@ -48,6 +51,9 @@
   "qPreviewCopy": "Copy preview",
   "qExpandText": "Show more",
   "qCollapseText": "Show less",
+  "qExpandToModal": "Expand to dialog",
+  "qCollapseToInline": "Collapse to inline card (Esc)",
+  "qCollapseToInlineShort": "Dock",
   "qKeys": "1–9 pick · Enter next · Esc answer later",
   "qKeysLast": "1–9 pick · Enter submit · Esc answer later",
   "selectKeys": "↑↓/1–9 pick · Enter confirm · Esc answer later",
@@ -101,6 +107,5 @@
   },
   "alertTitle": {
     "waitingAction": "pi Desktop · waiting for your action"
-  },
-  "expandDialog": "Expand into a dialog"
+  }
 }

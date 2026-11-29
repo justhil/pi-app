@@ -27,6 +27,7 @@
     "usage": "Usage"
   },
   "general": {
+    "appAndRightPanels": "App & Right Panels",
     "title": "General",
     "description": "Startup, updates and notifications.",
     "startup": "Startup",
@@ -108,6 +109,7 @@
     "langZh": "中文",
     "langEn": "English",
     "langRu": "Русский",
+    "langJa": "日本語",
     "recentProjects": "Recent projects",
     "activeSessionsDrawer": "Sidebar active sessions drawer",
     "activeSessionsDrawerDesc": "Show running, unread, and last-hour sessions above Settings in the left sidebar.",
@@ -310,7 +312,7 @@
       },
       "recipes": {
         "hoverToolbar": "Fade secondary toolbar items when unfocused",
-        "pillSend": "Circular send & voice buttons",
+        "pillSend": "Circular send button",
         "wideCode": "Crisp elevated code block border",
         "editorialHeadings": "Subtle bottom divider under H2 headings",
         "glassActivityRail": "Accent capsule on active activity-rail icons",

@@ -140,18 +140,12 @@ function CodeBlock({
         'code-surface group relative my-2.5 rounded-lg border border-border/55 transition-colors',
         !isExpandedFoldable && 'overflow-hidden',
       )}
-      style={{ background: 'var(--code-bg, color-mix(in srgb, var(--bg-2) 55%, transparent))' }}
     >
       <div
         className={cn(
-          'flex items-center justify-between gap-2 border-b border-border/35 px-3 py-1',
-          isExpandedFoldable && 'sticky top-0 z-10 rounded-t-[7px] backdrop-blur-sm',
+          'code-surface-bar flex items-center justify-between gap-2 border-b border-border/35 px-3 py-1',
+          isExpandedFoldable && 'code-surface-bar--sticky sticky top-0 z-10 rounded-t-[7px] backdrop-blur-sm',
         )}
-        style={{
-          background: isExpandedFoldable
-            ? 'color-mix(in srgb, var(--bg-2) 92%, var(--bg-base))'
-            : 'color-mix(in srgb, var(--bg-3) 26%, transparent)',
-        }}
       >
         <div className="flex min-w-0 items-center gap-1.5 font-mono text-[10.5px] tracking-wide text-foreground-secondary/65">
           <span className="uppercase">{lang || t('timeline:code')}</span>
@@ -191,7 +185,7 @@ function CodeBlock({
           <div
             className={cn(
               'native-code-shiki px-3 py-2.5 text-[12.5px] leading-[1.55] font-mono [&_pre]:m-0 [&_pre]:bg-transparent [&_pre]:overflow-x-auto [&_code]:text-[12.5px]',
-              isCollapsed ? 'max-h-[19.25rem] overflow-hidden' : 'overflow-x-auto overflow-y-visible',
+              isCollapsed ? 'code-surface-fade-mask max-h-[19.25rem] overflow-hidden' : 'overflow-x-auto overflow-y-visible',
             )}
             dangerouslySetInnerHTML={{ __html: sanitizeHtml(html) }}
           />
@@ -199,22 +193,12 @@ function CodeBlock({
           <pre
             className={cn(
               'px-3 py-2.5 text-[12.5px] leading-[1.55] font-mono',
-              isCollapsed ? 'max-h-[19.25rem] overflow-hidden' : 'overflow-x-auto overflow-y-visible',
+              isCollapsed ? 'code-surface-fade-mask max-h-[19.25rem] overflow-hidden' : 'overflow-x-auto overflow-y-visible',
             )}
             style={{ margin: 0, color: 'var(--text-primary)' }}
           >
             <code>{code}</code>
           </pre>
-        )}
-        {isCollapsed && (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-12"
-            style={{
-              background:
-                'linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--bg-2) 86%, var(--bg-base)) 100%)',
-            }}
-          />
         )}
       </div>
       {needsFold && (
@@ -224,7 +208,7 @@ function CodeBlock({
           aria-expanded={expanded}
           aria-label={expanded ? t('timeline:collapse') : t('timeline:expand', { count: lineCount })}
           className={cn(
-            'flex w-full items-center justify-center gap-1.5 border-t border-border/35 py-1 text-[11.5px] text-foreground-secondary/75 transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground',
+            'code-surface-fold-btn flex w-full items-center justify-center gap-1.5 border-t border-border/35 py-1.5 text-[11.5px] font-medium text-foreground-secondary/80 transition-colors hover:text-foreground',
             isExpandedFoldable && 'rounded-b-[7px]',
           )}
         >

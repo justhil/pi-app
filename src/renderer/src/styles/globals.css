@@ -9,6 +9,11 @@
 }
 
 @layer base {
+  :root:lang(ja) {
+    --font-sans-base: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', Meiryo, 'Noto Sans CJK JP', sans-serif;
+    --font-serif-base: 'Tiempos Text', 'Source Serif 4', Georgia, 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', serif;
+  }
+
   :root {
     /* Motion tokens (桌面端反馈提速: 150/200/240ms, cubic-bezier(0.22,1,0.36,1)) */
     --motion-fast: 130ms;
@@ -40,7 +45,7 @@
     --prose-h3-size: 1.1em;
     --prose-h4-size: 1.04em;
     --chat-bg: var(--bg-base);
-    --code-bg: transparent;
+    --code-bg: color-mix(in srgb, var(--bg-1) 88%, var(--bg-base));
 
     /* ── 参考桌面客户端 AOU Purple brand palette (light) ── */
     --aou-1: #eff0f6;
@@ -3826,6 +3831,8 @@ input[type='checkbox'].accent-destructive { --check-color: hsl(var(--destructive
     background: var(--bg-1);
     color: var(--text-primary);
     box-shadow: 0 10px 28px -6px rgb(0 0 0 / 0.22), 0 2px 6px -2px rgb(0 0 0 / 0.12);
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-secondary) 35%, transparent) transparent;
     opacity: 1;
     transition: opacity var(--motion-fast) ease, overlay var(--motion-fast) allow-discrete, display var(--motion-fast) allow-discrete;
   }
@@ -4042,8 +4049,72 @@ input[type='checkbox'].accent-destructive { --check-color: hsl(var(--destructive
 .branch-row:disabled:not(.branch-row--current) { opacity: 0.5; }
 .branch-row:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
 
-/* Code blocks in chat (theme: code block background) */
-.code-surface { background: var(--code-bg); }
+/* Code blocks & tool output cards in chat (paper-lifted by default, frosted over wallpaper) */
+.code-surface,
+.tool-preview-surface {
+  background: var(--code-bg, color-mix(in srgb, var(--bg-1) 88%, var(--bg-base)));
+}
+.code-surface-bar {
+  background: color-mix(in srgb, var(--bg-2) 64%, var(--bg-base));
+}
+.code-surface-bar--sticky {
+  background: color-mix(in srgb, var(--bg-2) 92%, var(--bg-base));
+}
+.code-surface-fold-btn {
+  background: color-mix(in srgb, var(--bg-2) 52%, var(--bg-base));
+}
+.code-surface-fold-btn:hover {
+  background: var(--bg-hover);
+}
+.code-surface-fade-mask {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
+}
+html.dark {
+  --code-bg: color-mix(in srgb, var(--bg-1) 84%, var(--bg-base));
+}
+html:not(.dark)[data-bg='on'] .code-surface,
+html:not(.dark)[data-bg='on'] .tool-preview-surface {
+  background: rgba(255, 255, 255, 0.74) !important;
+  border-color: rgba(15, 23, 42, 0.09) !important;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(8px) saturate(1.15);
+}
+html:not(.dark)[data-bg='on'] .code-surface-bar,
+html:not(.dark)[data-bg='on'] .code-surface-bar--sticky {
+  background: rgba(248, 250, 252, 0.62) !important;
+  border-color: rgba(15, 23, 42, 0.07) !important;
+}
+html:not(.dark)[data-bg='on'] .code-surface-fold-btn {
+  background: rgba(248, 250, 252, 0.56) !important;
+  border-color: rgba(15, 23, 42, 0.07) !important;
+}
+html:not(.dark)[data-bg='on'] .code-surface-fold-btn:hover {
+  background: rgba(255, 255, 255, 0.86) !important;
+}
+html.dark[data-bg='on'] .code-surface,
+html.dark[data-bg='on'] .tool-preview-surface {
+  background: rgba(24, 26, 32, 0.72) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(8px) saturate(1.15);
+}
+html.dark[data-bg='on'] .code-surface-bar,
+html.dark[data-bg='on'] .code-surface-bar--sticky {
+  background: rgba(255, 255, 255, 0.045) !important;
+  border-color: rgba(255, 255, 255, 0.075) !important;
+}
+html.dark[data-bg='on'] .code-surface-fold-btn {
+  background: rgba(255, 255, 255, 0.04) !important;
+  border-color: rgba(255, 255, 255, 0.075) !important;
+}
+html.dark[data-bg='on'] .code-surface-fold-btn:hover {
+  background: rgba(255, 255, 255, 0.09) !important;
+}
 
 /* Settings → Appearance: preset cards */
 .theme-preset-card { border: 1px solid transparent; transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease; }
@@ -4751,82 +4822,3 @@ html[data-win-material] .shell-track-right:not(.shell-track-collapsed):not(.shel
   background: color-mix(in srgb, var(--chat-bg) 88%, transparent) !important;
 }
 
-
-/* Customizable select (Chromium 135+, Electron 43): every <select> opens a rounded, theme-colored
-   list instead of the OS one (square corners, system blue, and white on dark when the field is
-   transparent). In @layer base so each select's own utility classes still win for the field. */
-@layer base {
-  select,
-  ::picker(select) {
-    appearance: base-select;
-  }
-  select {
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-  }
-  select::picker-icon {
-    content: '';
-    width: 10px;
-    height: 10px;
-    margin-inline-start: auto;
-    background-color: currentColor;
-    opacity: 0.55;
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
-    transition: rotate 160ms ease;
-  }
-  select:open::picker-icon {
-    rotate: 180deg;
-  }
-  ::picker(select) {
-    margin-block: 4px;
-    padding: 4px;
-    max-height: min(360px, 60vh);
-    overflow-y: auto;
-    border: 1px solid color-mix(in srgb, var(--border-base) 85%, transparent);
-    border-radius: 10px;
-    background: hsl(var(--popover));
-    box-shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.38);
-    /* A colored thin scrollbar drops the Windows arrow buttons. */
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--text-secondary) 35%, transparent) transparent;
-  }
-  /* Options inherit from the field (right-aligned, muted on inline pickers): reset to list text. */
-  select option {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 28px;
-    padding: 4px 10px 4px 8px;
-    border-radius: 6px;
-    color: hsl(var(--popover-foreground));
-    font-size: 12.5px;
-    font-weight: 400;
-    text-align: start;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  select option:hover,
-  select option:focus-visible {
-    background: var(--bg-hover);
-    outline: none;
-  }
-  select option:checked {
-    background: color-mix(in srgb, var(--bg-hover) 70%, transparent);
-    font-weight: 500;
-  }
-  select option::checkmark {
-    color: var(--brand);
-  }
-  select option:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  select optgroup {
-    padding-top: 4px;
-    color: var(--text-secondary);
-    font-size: 11.5px;
-    font-weight: 600;
-  }
-}

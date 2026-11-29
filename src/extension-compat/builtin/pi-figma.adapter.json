@@ -24,6 +24,10 @@
     "ru": {
       "displayName": "Figma",
       "description": "Читает макеты Figma в краткий контекст дизайна, со сводками, связанными с Jira"
+    },
+    "ja": {
+      "displayName": "Figma",
+      "description": "Figma のデザインを読み取って要点をまとめ、Jira の課題と関連付けることができます。"
     }
   }
 }
