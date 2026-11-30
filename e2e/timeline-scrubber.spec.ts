@@ -45,9 +45,10 @@ test.describe('timeline scrubber', () => {
       await expect(rail).toHaveAttribute('aria-valuenow', '1')
 
       // Drag snaps through the marks; releasing in the middle lands on a middle question.
-      await win.mouse.move(box.x + box.width / 2, box.y + 7)
+      const dragBox = (await rail.boundingBox())!
+      await win.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + 7)
       await win.mouse.down()
-      await win.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 })
+      await win.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2, { steps: 6 })
       await win.mouse.up()
       const mid = Number(await rail.getAttribute('aria-valuenow'))
       expect(mid).toBeGreaterThan(2)

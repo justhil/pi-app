@@ -34,17 +34,23 @@ test('annotation mode scrolls without stalling', async () => {
   try {
     const win = await app.firstWindow({ timeout: 45_000 })
     await win.waitForFunction(() => !!(window as unknown as { __piE2E?: unknown }).__piE2E, null, { timeout: 45_000 })
+    const address = win.getByRole('combobox', { name: /Address bar|地址栏/ })
+    const launchpadBrowser = win
+      .locator('[data-pi-slot="right-dock-launchpad"]')
+      .getByRole('button', { name: /^(Browser|浏览器)$/ })
     await expect
       .poll(async () => {
         await win.evaluate(() => {
           const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { getState: () => Record<string, unknown>; setState: (s: object) => void } } }).__piE2E
-          useUIStore.setState({ rightPanelPrefs: { ...(useUIStore.getState().rightPanelPrefs as object), browser: true }, activePanel: 'browser', rightPanelCollapsed: false, rightPanelExpandedOnNarrow: true, rightPanelWidth: 560 })
+          useUIStore.setState({ rightPanelPrefs: { ...(useUIStore.getState().rightPanelPrefs as object), browser: true }, rightPanelCollapsed: false, rightPanelExpandedOnNarrow: true, rightPanelWidth: 560 })
         })
+        if ((await launchpadBrowser.count()) > 0) {
+          await launchpadBrowser.first().click().catch(() => {})
+        }
         await win.waitForTimeout(300)
-        return win.getByRole('combobox', { name: /Address bar|地址栏/ }).count()
+        return address.count()
       }, { timeout: 30_000 })
       .toBe(1)
-    const address = win.getByRole('combobox', { name: /Address bar|地址栏/ })
     await address.fill(`${base}/`)
     await address.press('Enter')
     await win.waitForTimeout(1500)
@@ -95,7 +101,7 @@ test('annotation mode scrolls without stalling', async () => {
 
     // Leave annotation mode; open a second tab, then close tabs with the middle button.
     await win.keyboard.press('Escape')
-    await win.getByRole('button', { name: /Exit|退出/ }).first().click().catch(() => {})
+    await win.getByRole('button', { name: /Exit|退出/ }).first().click({ timeout: 1_000 }).catch(() => {})
     // A single tab has no strip; "New tab" is a toolbar button until a second tab exists.
     const tabs = win.locator('[data-browser-tab]')
     await expect(tabs).toHaveCount(0)
