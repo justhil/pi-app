@@ -111,6 +111,7 @@ export const IPC_INVOKE_CHANNELS = [
   'ipc:git.branches',
   'ipc:git.restoreStash',
   'ipc:git.switchBranch',
+  'ipc:github.accountStatus',
   'ipc:github.branchPr',
   'ipc:github.listPrs',
   'ipc:github.listIssues',

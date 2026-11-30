@@ -129,6 +129,16 @@ Renderer 内部事件 `pi-desktop:composer-attach-files` 的 `detail` 为 `{ fil
 - 文件用 `shell.trashItem` 移到回收站，可以还原。Skill 文件夹若是 git 仓库或 Skill 根目录本身，返回 `SKILL_DELETE_UNSAFE`，不删。
 - 包里的扩展跟着包一起卸载（`ipc:packages.remove`）。删除后 Main 让运行中的会话重新加载资源。
 
+## GitHub 登录状态（`ipc:github.accountStatus`）
+
+| Channel | Request | Response |
+|---------|---------|----------|
+| `ipc:github.accountStatus` | 无 | `{ ok, gh: { installed, version?, accounts: { host, login, active, ok, tokenSource?, scopes, gitProtocol? }[], error? }, git: { installed, userName?, userEmail?, credentialHelper? } }` |
+
+- Main 只读运行 `gh --version`、`gh auth status --json hosts`（旧版 gh 退回解析 `gh auth status` 文本）和 `git config --get user.name / user.email / credential.helper`，不读也不返回令牌。
+- 反映的是本机（Windows 主机）上的 git / gh，也就是 Agent 执行 git、gh 命令时用的登录。
+- 测试可用环境变量 `PI_DESKTOP_GITHUB_STATUS_FIXTURE`（JSON）代替真实检测。
+
 ## 回归
 
 `scripts/tests/ipc-channel-sync.test.mjs` — allowlist ↔ `registerHandler` 双向一致。

@@ -16,6 +16,7 @@ import { openSettingsToPage } from '@renderer/lib/agent-purge-store'
 import { cn } from '@renderer/lib/utils'
 import { CuratedIntegrationItem, InstalledPluginItem } from './plugins-hub-items'
 import { PluginsNpmSection } from './plugins-hub-npm-section'
+import { PluginsGitHubAccount } from './plugins-github-account'
 import { usePluginsHubData, type PluginCategory } from './use-plugins-hub-data'
 
 function AddDropdownMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -211,6 +212,8 @@ export function PluginsHubPage() {
             </div>
           )}
         </section>
+
+        {category === 'all' && (!q || 'github git'.includes(q) || q.includes('git')) ? <PluginsGitHubAccount /> : null}
 
         {filteredCurated.length > 0 ? (
           <section className="mt-9">
