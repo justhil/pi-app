@@ -269,13 +269,19 @@ export function BrowserPanel() {
     const el = areaRef.current
     if (!el) return
     const update = () => {
-      const r = el.getBoundingClientRect()
-      setArea({ width: r.width, height: r.height })
+      // Use CSS layout dimensions (clientWidth/clientHeight), not getBoundingClientRect(),
+      // because getBoundingClientRect() is pre-scaled by `html { zoom }` and feeding it back
+      // into child inline styles would square the zoom factor (z * z) under UI zoom.
+      setArea({ width: el.clientWidth, height: el.clientHeight })
     }
     update()
     const ro = new ResizeObserver(update)
     ro.observe(el)
-    return () => ro.disconnect()
+    window.addEventListener('resize', update)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', update)
+    }
   }, [])
 
   const covered = useOverlayCovering(viewportRef)

@@ -178,19 +178,25 @@ test.describe('built-in browser panel', () => {
       for (const zoom of ['1', '1.1', '0.9']) {
         await window.evaluate((z) => {
           document.documentElement.style.zoom = z
+          document.documentElement.style.setProperty('--ui-zoom', z)
           window.dispatchEvent(new Event('resize'))
         }, zoom)
-        await window.waitForTimeout(300)
-        const b = (await viewState(app))[0].bounds
-        const hits = await window.evaluate(({ x, y, w, h }) => {
-          const inside = (px: number, py: number) => !!document.elementFromPoint(px, py)?.closest('[data-browser-viewport]')
-          // 8px inset: the panel resize handle overlaps the panel's left edge by a few px.
-          return [inside(x + 8, y + 8), inside(x + w - 8, y + h - 8), !inside(x - 8, y + 8) || !inside(x + 8, y - 8)]
-        }, { x: b.x, y: b.y, w: b.width, h: b.height })
-        expect(hits, `zoom ${zoom}`).toEqual([true, true, true])
+        await expect
+          .poll(async () => {
+            const [view] = await viewState(app)
+            if (!view) return [false, false, false]
+            const { x, y, width: w, height: h } = view.bounds
+            return window.evaluate(({ x, y, w, h }) => {
+              const inside = (px: number, py: number) => !!document.elementFromPoint(px, py)?.closest('[data-browser-viewport]')
+              // 8px inset: the panel resize handle overlaps the panel's left edge by a few px.
+              return [inside(x + 8, y + 8), inside(x + w - 8, y + h - 8), !inside(x - 8, y + 8) || !inside(x + 8, y - 8)]
+            }, { x, y, w, h })
+          }, { message: `zoom ${zoom}`, timeout: 5_000 })
+          .toEqual([true, true, true])
       }
       await window.evaluate(() => {
         document.documentElement.style.zoom = '1'
+        document.documentElement.style.setProperty('--ui-zoom', '1')
         window.dispatchEvent(new Event('resize'))
       })
 

@@ -13,6 +13,7 @@ import { invalidateAdapterCatalog, prepareAdapterCatalog, loadAdapterCatalog } f
 import { listMissingRuntimePackages, appendMissingGitPackagesToSettings } from '../../pi-packages-sync'
 import { errorMessage } from '@shared/error-message'
 import { resolveExtensionDeleteTarget } from '../../extension-delete-target'
+import { authorizeProjectCwd } from '../../trusted-workspace'
 import { extensionDeleteSchema } from '../schemas'
 import { mainLabel } from '@shared/main-labels'
 import { getMainUiLanguage } from '@shared/main-language'
@@ -76,8 +77,16 @@ export function registerExtensionHandlers(): void {
 
   // A global/project extension file or folder goes to the Recycle Bin; package extensions leave with their package.
   registerHandlerWithSchema('ipc:extensions.delete', extensionDeleteSchema, async (req) => {
-    const cwd = req.workspaceId || workerManager.cwd || configStore.get('currentProject') || null
-    const target = resolveExtensionDeleteTarget(req.extensionId, { agentDir: resolveActiveAgentDir(), cwd })
+    await awaitWslVm()
+    let cwd: string | null = null
+    if (req.workspaceId) {
+      const auth = authorizeProjectCwd(req.workspaceId)
+      if (!auth.ok) return { ok: false, error: 'EXTENSION_DELETE_NOT_ALLOWED' }
+      cwd = auth.cwd
+    } else {
+      cwd = workerManager.cwd || configStore.get('currentProject') || null
+    }
+    const target = await resolveExtensionDeleteTarget(req.extensionId, { agentDir: resolveActiveAgentDir(), cwd })
     if (!target) return { ok: false, error: 'EXTENSION_DELETE_NOT_ALLOWED' }
     try {
       await shell.trashItem(target)

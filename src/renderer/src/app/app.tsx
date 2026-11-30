@@ -518,6 +518,7 @@ export default function App() {
           </div>
         </div>
         {paletteAndShortcuts}
+        <AppToaster />
         <GlobalTooltipHost />
         <AppUpdateHost />
         <CloseDecisionDialog />

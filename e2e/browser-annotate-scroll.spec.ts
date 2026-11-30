@@ -89,7 +89,7 @@ test('annotation mode scrolls without stalling', async () => {
       await win.mouse.wheel(0, 100)
       await win.waitForTimeout(16)
     }
-    await expect.poll(() => pageScrollY(app), { timeout: 5000 }).toBe(1500)
+    await expect.poll(async () => Math.round(await pageScrollY(app)), { timeout: 5000 }).toBe(1500)
     await win.waitForTimeout(800)
     const m = await win.evaluate(() => (window as unknown as { __m: object }).__m)
     console.log('[annotate-scroll]', JSON.stringify(m))

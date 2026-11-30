@@ -32,8 +32,14 @@ const detailSchema = z.object({
 export function registerGitHubHandlers(): void {
   // The plugins page shows which account the agent's git / gh commands will use.
   registerHandler('ipc:github.accountStatus', async () => {
-    const fixture = process.env.PI_DESKTOP_GITHUB_STATUS_FIXTURE
-    if (fixture) return { ok: true, ...(JSON.parse(fixture) as GitHubAccountStatus) }
+    const fixture = process.env.PI_E2E === '1' ? process.env.PI_DESKTOP_GITHUB_STATUS_FIXTURE : undefined
+    if (fixture) {
+      try {
+        return { ok: true, ...(JSON.parse(fixture) as GitHubAccountStatus) }
+      } catch {
+        // Ignore malformed test fixture and fall through to live detection.
+      }
+    }
     return { ok: true, ...(await readGitHubAccountStatus()) }
   })
 

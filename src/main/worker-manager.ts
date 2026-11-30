@@ -31,7 +31,7 @@ import {
 } from './worker-manager-pool'
 import type { WorkerInitResult, WorkerSlot } from './worker-manager-types'
 import { normalizeSessionKey, workspacePoolKey } from './worker-session-key'
-import { isWslWindowsPath, windowsPathToWsl, wslWindowsPathDistro } from '@shared/wsl-path'
+import { isWslWindowsPath, windowsPathToWsl, wslPathToWindows, wslWindowsPathDistro } from '@shared/wsl-path'
 import { isSshWindowsPath } from './ssh/ssh-exec'
 import { mainLabel } from '@shared/main-labels'
 import { getMainUiLanguage } from '@shared/main-language'
@@ -965,8 +965,14 @@ export class WorkerManager {
     return { ok: r.ok === true, target: r.target as string | undefined, name: r.name as string | undefined }
   }
   async skillDeleteTarget(key: string): Promise<{ path: string; name: string }> {
+    const slot = this.foregroundSlot()
     const r = await this.request('skillDeleteTarget', { key })
-    return { path: String(r.path || ''), name: String(r.name || '') }
+    const rawPath = String(r.path || '')
+    const hostPath =
+      rawPath && slot?.runtime.mode === 'wsl' && slot.runtime.distro && rawPath.startsWith('/')
+        ? wslPathToWindows(slot.runtime.distro, rawPath)
+        : rawPath
+    return { path: hostPath, name: String(r.name || '') }
   }
   async getPromptTemplatesList(): Promise<WorkerPromptTemplate[]> {
     const r = await this.request('getPromptTemplatesList')
@@ -1196,7 +1202,23 @@ export class WorkerManager {
     opts?: { timeoutMs?: number },
   ): Promise<WorkerResponsePayload> {
     const slot = await this.resolveSlotForRpc(data.sessionFile)
-    return slotRequest(slot, type, data, opts)
+    const wslDistro = slot.runtime.mode === 'wsl' ? slot.runtime.distro : null
+    const payload: Record<string, unknown> = { ...data }
+    if (wslDistro) {
+      if (typeof payload.sessionFile === 'string') payload.sessionFile = windowsPathToWsl(wslDistro, payload.sessionFile)
+      if (typeof payload.outputPath === 'string') payload.outputPath = windowsPathToWsl(wslDistro, payload.outputPath)
+      if (typeof payload.inputPath === 'string') payload.inputPath = windowsPathToWsl(wslDistro, payload.inputPath)
+    }
+    const r = await slotRequest(slot, type, payload, opts)
+    if (wslDistro) {
+      if (type === 'exportSession' && typeof r.path === 'string' && r.path.startsWith('/')) {
+        return { ...r, path: wslPathToWindows(wslDistro, r.path) }
+      }
+      if (type === 'importSession' && typeof r.sessionFile === 'string' && r.sessionFile.startsWith('/')) {
+        return { ...r, sessionFile: wslPathToWindows(wslDistro, r.sessionFile) }
+      }
+    }
+    return r
   }
 
   async runExtensionCommand(text: string): Promise<void> {
