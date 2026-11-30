@@ -1,0 +1,38 @@
+{
+  "id": "pi-lark",
+  "displayName": "飞书 / Lark",
+  "description": "飞书日历、文档、云盘、表格、任务、邮件等，通过飞书官方的 lark-cli 访问",
+  "setup": "需要飞书开放平台的应用：在 open.feishu.cn 创建应用拿到 App ID 和 App Secret，写进agent 目录 settings.json 的 \"pi-lark\" 项（appId、appSecret）。lark-cli 会自动安装。",
+  "match": {
+    "names": [
+      "@amaster.ai/pi-lark"
+    ]
+  },
+  "install": {
+    "source": "npm:@amaster.ai/pi-lark",
+    "homepage": "https://github.com/TGYD-helige/pi"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "飞书 / Lark",
+      "description": "飞书日历、文档、云盘、表格、任务、邮件等，通过飞书官方的 lark-cli 访问",
+      "setup": "需要飞书开放平台的应用：在 open.feishu.cn 创建应用拿到 App ID 和 App Secret，写进agent 目录 settings.json 的 \"pi-lark\" 项（appId、appSecret）。lark-cli 会自动安装。"
+    },
+    "en": {
+      "displayName": "Lark / Feishu",
+      "description": "Lark (Feishu) calendar, docs, drive, sheets, tasks, mail and more through the official lark-cli",
+      "setup": "Needs a Feishu/Lark open platform app: create one at open.feishu.cn (or open.larksuite.com) and put its App ID and App Secret under \"pi-lark\" (appId, appSecret) in settings.json in the agent folder. lark-cli installs itself."
+    },
+    "ru": {
+      "displayName": "Lark / Feishu",
+      "description": "Календарь, документы, диск, таблицы, задачи, почта Lark (Feishu) и другое через официальный lark-cli",
+      "setup": "Нужно приложение открытой платформы Feishu/Lark: создайте его на open.feishu.cn (или open.larksuite.com) и укажите App ID и App Secret в разделе \"pi-lark\" (appId, appSecret) файла settings.json в папке агента. lark-cli устанавливается сам."
+    },
+    "ja": {
+      "displayName": "Lark / Feishu",
+      "description": "公式の lark-cli を使って Lark（飛書）のカレンダー、ドキュメント、ドライブ、シート、タスク、メールなどを操作できます。",
+      "setup": "open.feishu.cn または open.larksuite.com でアプリを作成してください。エージェントフォルダーの settings.json にある「pi-lark」の appId と appSecret に、App ID と App Secret を設定します。lark-cli は自動でインストールされます。"
+    }
+  }
+}

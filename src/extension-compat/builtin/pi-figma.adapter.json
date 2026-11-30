@@ -1,0 +1,38 @@
+{
+  "id": "pi-figma",
+  "displayName": "Figma",
+  "description": "读取 Figma 设计稿，生成精简的设计上下文，也能关联 Jira 任务",
+  "setup": "需要 Figma 个人访问令牌：在 Figma 的“设置 → 安全 → 个人访问令牌”里创建，写进 ~/.pi/sf/figma/config.json 的 apiToken（或设置 FIGMA_TOKEN 环境变量）。",
+  "match": {
+    "names": [
+      "@pi-stef/figma"
+    ]
+  },
+  "install": {
+    "source": "npm:@pi-stef/figma",
+    "homepage": "https://sfiorini.github.io/pi-stef/packages/figma.html"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "Figma",
+      "description": "读取 Figma 设计稿，生成精简的设计上下文，也能关联 Jira 任务",
+      "setup": "需要 Figma 个人访问令牌：在 Figma 的“设置 → 安全 → 个人访问令牌”里创建，写进 ~/.pi/sf/figma/config.json 的 apiToken（或设置 FIGMA_TOKEN 环境变量）。"
+    },
+    "en": {
+      "displayName": "Figma",
+      "description": "Reads Figma designs into compact design context, with Jira-linked summaries",
+      "setup": "Needs a Figma personal access token: create one under Settings → Security → Personal access tokens and put it as apiToken in ~/.pi/sf/figma/config.json (or set FIGMA_TOKEN)."
+    },
+    "ru": {
+      "displayName": "Figma",
+      "description": "Читает макеты Figma в краткий контекст дизайна, со сводками, связанными с Jira",
+      "setup": "Нужен персональный токен доступа Figma: создайте его в «Settings → Security → Personal access tokens» и укажите как apiToken в ~/.pi/sf/figma/config.json (или задайте FIGMA_TOKEN)."
+    },
+    "ja": {
+      "displayName": "Figma",
+      "description": "Figma のデザインを読み取って要点をまとめ、Jira の課題と関連付けることができます。",
+      "setup": "Figma の「Settings」→「Security」→「Personal access tokens」で個人アクセストークンを作成し、~/.pi/sf/figma/config.json の apiToken に設定してください。環境変数 FIGMA_TOKEN も使えます。"
+    }
+  }
+}

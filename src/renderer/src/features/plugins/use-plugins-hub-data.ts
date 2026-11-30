@@ -34,6 +34,8 @@ export interface CuratedPluginCard {
   id: string
   title: string
   description: string
+  /** Steps needed after installing (sign-in, key, setup command), when the plugin has any. */
+  setup?: string
   metaLine: string
   installed: boolean
   installing: boolean
@@ -192,6 +194,7 @@ function mapCuratedCards(
         id: adapter.id,
         title,
         description: text.description || adapter.description || '',
+        setup: text.setup,
         metaLine: `${t('common:pluginsHub.badgeAdapted')} · ${adapter.install!.source}`,
         installed: isAdaptedPluginInstalled(adapter, extensions),
         installing: installingId === adapter.id,
@@ -284,5 +287,5 @@ export function usePluginsHubData() {
     [catalog?.adapters, extensions, i18n.language, installCurated, installingId, requestExtensionConfig, t],
   )
 
-  return { installedRows, curatedCards }
+  return { installedRows, curatedCards, reloadAll }
 }

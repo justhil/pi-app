@@ -5,6 +5,7 @@ import { ChevronDown, Monitor, Plus, Undo2 } from '@renderer/components/icons'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { capabilityKey, useSessionCapabilitiesStore } from '@renderer/lib/session-capabilities'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { useEscapeClose } from '@renderer/hooks/use-escape-close'
 
 type ChromeManagedTab = { tabId: string; title: string; url: string; borrowed?: boolean }
 type ChromeUserTab = { chromeTabId: number; title: string; url: string }
@@ -23,6 +24,7 @@ export function ChromeModeBanner() {
   const [tabs, setTabs] = useState<ChromeManagedTab[]>([])
   const [userTabs, setUserTabs] = useState<ChromeUserTab[]>([])
   const [pickerOpen, setPickerOpen] = useState(false)
+  useEscapeClose(pickerOpen, () => setPickerOpen(false))
   const [connected, setConnected] = useState(true)
 
   const refresh = useCallback(() => {

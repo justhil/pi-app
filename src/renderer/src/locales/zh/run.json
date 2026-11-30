@@ -49,7 +49,7 @@
   "contextBreakdown": "上下文",
   "contextEmpty": "发送消息后显示占比",
   "role": {
-    "system": "System",
+    "system": "系统",
     "user": "用户",
     "assistant": "助手",
     "tool": "工具",

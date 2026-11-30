@@ -1,0 +1,38 @@
+{
+  "id": "pi-github-pr",
+  "displayName": "GitHub PR 状态",
+  "description": "在状态栏显示当前分支拉取请求的编号、检查结果、审查状态和评论数",
+  "setup": "需要先安装 GitHub CLI（gh）并运行 gh auth login 登录；用的是你自己的 GitHub 账号，不另外保存令牌。",
+  "match": {
+    "names": [
+      "@narumitw/pi-github-pr"
+    ]
+  },
+  "install": {
+    "source": "npm:@narumitw/pi-github-pr",
+    "homepage": "https://github.com/narumiruna/pi-extensions"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "GitHub PR 状态",
+      "description": "在状态栏显示当前分支拉取请求的编号、检查结果、审查状态和评论数",
+      "setup": "需要先安装 GitHub CLI（gh）并运行 gh auth login 登录；用的是你自己的 GitHub 账号，不另外保存令牌。"
+    },
+    "en": {
+      "displayName": "GitHub PR status",
+      "description": "Shows the current branch's pull request number, checks, review state and comment count in the status bar",
+      "setup": "Install the GitHub CLI (gh) and run gh auth login first; it uses your own GitHub account and stores no token of its own."
+    },
+    "ru": {
+      "displayName": "Статус GitHub PR",
+      "description": "Показывает в строке состояния номер pull request текущей ветки, проверки, статус ревью и число комментариев",
+      "setup": "Сначала установите GitHub CLI (gh) и выполните gh auth login; используется ваш аккаунт GitHub, своих токенов расширение не хранит."
+    },
+    "ja": {
+      "displayName": "GitHub PR の状態",
+      "description": "現在のブランチのプルリクエスト番号、チェック結果、レビュー状況、コメント数をステータスバーに表示します。",
+      "setup": "先に GitHub CLI（gh）をインストールし、gh auth login でログインしてください。個人の GitHub アカウントを使用し、プラグイン独自のトークンは保存しません。"
+    }
+  }
+}

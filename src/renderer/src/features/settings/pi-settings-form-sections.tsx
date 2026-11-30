@@ -7,6 +7,7 @@ import { inputCls, selectCls } from './settings-controls'
 import { type PiSettingsSnapshot } from './pi-settings-shared'
 import { CompactionOverridesControl, ThinkingBudgetsControl } from './pi-settings-model-rows'
 import { PI_BUILTIN_TOOLS, resolveDefaultTools, withTool } from './default-tools'
+import { PiSettingsParitySections } from './pi-settings-parity-sections'
 
 const IS_WINDOWS = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
 
@@ -22,7 +23,7 @@ export function versionAtLeast(version: string | undefined, minimum: string): bo
   return true
 }
 
-function NumberField({
+export function NumberField({
   value,
   fallback,
   epochKey,
@@ -125,9 +126,12 @@ export function PiSettingsFormSections({
             onChange={(next) => queuePatch({ thinkingBudgets: next })}
           />
         </SettingRow>
-        <SettingRow label={t('settings:pi.cacheNotices')} description={t('settings:pi.cacheNoticesDesc')} settingKey="showCacheMissNotices">
-          <Toggle on={!!ui?.showCacheMissNotices} disabled={!ui} onChange={(v) => queuePatch({ showCacheMissNotices: v })} />
-        </SettingRow>
+        {/* pi 1.6.1+ has one switch per notice (see PiSettingsParitySections); older runtimes one flag. */}
+        {ui?.notices ? null : (
+          <SettingRow label={t('settings:pi.cacheNotices')} description={t('settings:pi.cacheNoticesDesc')} settingKey="showCacheMissNotices">
+            <Toggle on={!!ui?.showCacheMissNotices} disabled={!ui} onChange={(v) => queuePatch({ showCacheMissNotices: v })} />
+          </SettingRow>
+        )}
       </SettingsSection>
       ) : null}
 
@@ -411,6 +415,7 @@ export function PiSettingsFormSections({
         </SettingRow>
       </SettingsSection>
       ) : null}
+      <PiSettingsParitySections ui={ui} formEpoch={formEpoch} queuePatch={queuePatch} show={show} />
     </>
   )
 }

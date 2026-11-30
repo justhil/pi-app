@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { useEscapeClose } from '@renderer/hooks/use-escape-close'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { SessionCliMenuItems } from '@renderer/features/cli/session-cli-menu-items'
 import {
   Copy,
   FileDiff,
@@ -42,6 +44,7 @@ export function MainChatHeader({
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
+  useEscapeClose(menuOpen, () => setMenuOpen(false))
   const [renameDraft, setRenameDraft] = useState('')
 
   const rightHidden = useRightPanelHidden()
@@ -238,6 +241,8 @@ export function MainChatHeader({
                     <Copy className="h-3.5 w-3.5 opacity-75" />
                     <span>{t('common:sidebar.copySessionPath')}</span>
                   </button>
+                  <div className="my-1 h-px bg-border/50" />
+                  <SessionCliMenuItems onPick={() => setMenuOpen(false)} />
                   <div className="my-1 h-px bg-border/50" />
                   <button
                     type="button"

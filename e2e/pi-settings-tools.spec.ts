@@ -3,6 +3,20 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { launchAgentApp, listen, startScriptedModel, type Seen } from './helpers/scripted-agent'
 
+/** A settings file can be caught mid-write (empty or partial): read that as "not yet" so polls retry. */
+type SavedJson = {
+  defaultTools?: string[]
+  cacheWarming?: string
+  providers?: Record<string, { models?: Array<{ promptCache?: unknown }> }>
+}
+function readJsonSafe(file: string): SavedJson | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
 test.describe('pi settings · tools', () => {
   test('built-in tools, codemode and tool search save to settings.json', async () => {
     test.setTimeout(90_000)
@@ -29,7 +43,7 @@ test.describe('pi settings · tools', () => {
       await win.getByRole('button', { name: 'Save', exact: true }).click()
 
       const file = path.join(agent.home, '.pi', 'agent', 'settings.json')
-      await expect.poll(() => JSON.parse(fs.readFileSync(file, 'utf8')).defaultTools, { timeout: 10_000 }).toEqual([
+      await expect.poll(() => readJsonSafe(file)?.defaultTools, { timeout: 10_000 }).toEqual([
         '-bash',
         '+grep',
         '+codemode',
@@ -57,7 +71,7 @@ test.describe('pi settings · tools', () => {
       await win.waitForTimeout(300)
       if (process.env.SHOT) await win.screenshot({ path: process.env.SHOT.replace('.png', '-cache.png') })
       const file = path.join(agent.home, '.pi', 'agent', 'settings.json')
-      await expect.poll(() => JSON.parse(fs.readFileSync(file, 'utf8')).cacheWarming, { timeout: 10_000 }).toBe('idle')
+      await expect.poll(() => readJsonSafe(file)?.cacheWarming, { timeout: 10_000 }).toBe('idle')
       await win.keyboard.press('Escape')
       await win.locator('[data-composer-tools]').click()
       await expect(win.locator('[data-cache-warming]')).toHaveAttribute('data-cache-warming', 'idle')
@@ -135,7 +149,7 @@ test.describe('pi settings · tools', () => {
       await win.getByRole('button', { name: 'Save', exact: true }).click()
       const file = path.join(agent.home, '.pi', 'agent', 'models.json')
       await expect
-        .poll(() => JSON.parse(fs.readFileSync(file, 'utf8')).providers.mock.models[0].promptCache, { timeout: 10_000 })
+        .poll(() => readJsonSafe(file)?.providers?.mock?.models?.[0]?.promptCache, { timeout: 10_000 })
         .toEqual({ short: 300 })
       const entry = JSON.parse(fs.readFileSync(file, 'utf8')).providers.mock.models[0]
       expect(entry.samplingParams).toEqual({ temperature: 0.7 })

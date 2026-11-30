@@ -1,0 +1,38 @@
+{
+  "id": "pi-slack-me",
+  "displayName": "Slack",
+  "description": "以你本人的身份读频道、私信和搜索结果，也能发、改、删消息（会先让你确认）",
+  "setup": "需要 Slack 用户令牌（xoxp- 开头）：在 api.slack.com 新建应用、添加 User Token Scopes 并安装到工作区，把令牌设为环境变量 SLACK_USER_TOKEN 后重启 pi Desktop。有的工作区需要管理员批准。",
+  "match": {
+    "names": [
+      "@estebanforge/pi-slack-me"
+    ]
+  },
+  "install": {
+    "source": "npm:@estebanforge/pi-slack-me",
+    "homepage": "https://github.com/EstebanForge/pi-extensions"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "Slack",
+      "description": "以你本人的身份读频道、私信和搜索结果，也能发、改、删消息（会先让你确认）",
+      "setup": "需要 Slack 用户令牌（xoxp- 开头）：在 api.slack.com 新建应用、添加 User Token Scopes 并安装到工作区，把令牌设为环境变量 SLACK_USER_TOKEN 后重启 pi Desktop。有的工作区需要管理员批准。"
+    },
+    "en": {
+      "displayName": "Slack",
+      "description": "Reads channels, DMs and search results as you, and can post, edit or delete messages (asks first)",
+      "setup": "Needs a Slack user token (starts with xoxp-): create an app at api.slack.com, add User Token Scopes, install it to the workspace, set the token as the SLACK_USER_TOKEN environment variable and restart pi Desktop. Some workspaces need admin approval."
+    },
+    "ru": {
+      "displayName": "Slack",
+      "description": "Читает каналы, личные сообщения и поиск от вашего имени, может отправлять, править и удалять сообщения (сначала спрашивает)",
+      "setup": "Нужен пользовательский токен Slack (начинается с xoxp-): создайте приложение на api.slack.com, добавьте User Token Scopes, установите его в рабочее пространство, задайте токен в переменной SLACK_USER_TOKEN и перезапустите pi Desktop. В некоторых пространствах нужно одобрение администратора."
+    },
+    "ja": {
+      "displayName": "Slack",
+      "description": "自分の Slack アカウントでチャンネル、DM、検索結果を閲覧できます。メッセージの投稿、編集、削除は確認してから実行します。",
+      "setup": "xoxp- で始まる Slack ユーザートークンが必要です。api.slack.com でアプリを作成し、User Token Scopes を追加してワークスペースにインストールしてください。トークンを環境変数 SLACK_USER_TOKEN に設定し、pi Desktop を再起動します。ワークスペースによっては管理者の承認が必要です。"
+    }
+  }
+}

@@ -6,7 +6,8 @@
       "ready": "Ready",
       "running": "Running",
       "failed": "Failed"
-    }
+    },
+    "workbenchNav": "Workbench navigation"
   },
   "sidebar": {
     "sessions": "Sessions",
@@ -607,6 +608,30 @@
     }
   },
   "pluginsHub": {
+    "github": {
+      "section": "Accounts on this computer",
+      "refresh": "Check again",
+      "checking": "Checking the GitHub sign-in…",
+      "failed": "Could not check. Try again with the button on the right.",
+      "signedIn": "GitHub CLI is signed in as {{login}} ({{host}})",
+      "tokenInvalid": "GitHub CLI remembers {{login}}, but the sign-in has expired. Run gh auth login in a terminal.",
+      "signedOut": "GitHub CLI is not signed in. Run gh auth login in a terminal.",
+      "ghMissing": "GitHub CLI (gh) is not installed. Pushing still works; to let the agent read PRs and issues, install gh and run gh auth login.",
+      "tokenKeyring": "token in the system keyring",
+      "tokenFile": "token in the gh config file",
+      "tokenEnv": "token from the {{name}} environment variable",
+      "scopes": "Scopes: {{scopes}}",
+      "author": "Commit author: {{name}}{{email}}",
+      "authorMissing": "No commit author set. Run git config --global user.name and user.email in a terminal.",
+      "push": "Push / pull sign-in: {{helper}}",
+      "helperManager": "Git Credential Manager (kept in the system credential store)",
+      "helperStore": "plain-text file ~/.git-credentials",
+      "helperCache": "memory cache, asks again after a while",
+      "helperKeychain": "macOS Keychain",
+      "helperNone": "not set, pushes may ask for your account each time",
+      "gitMissing": "Git was not found.",
+      "note": "When the agent runs git or gh, it uses these sign-ins from this computer. pi itself stores no GitHub account."
+    },
     "title": "Plugins",
     "searchPlaceholder": "Search",
     "filterAll": "All",
@@ -633,6 +658,11 @@
     "install": "Install",
     "installed": "Installed",
     "emptyInstalled": "No active plugins or skills yet",
-    "emptyMatch": "No matching plugins found"
+    "emptyMatch": "No matching plugins found",
+    "npmSection": "pi packages on npm",
+    "npmSectionHint": "Same source as pi.dev/packages; installs for all projects",
+    "npmSearching": "Searching npm…",
+    "npmEmpty": "No matching pi packages on npm either",
+    "showAllCount": "Show all {{count}}"
   }
 }

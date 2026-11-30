@@ -55,10 +55,9 @@ function ComposerModelStripImpl({
         aria-label={t('composer:thinkingChip', { level: thinkLabel })}
         className={cn(chip, 'shrink-0', thinkingPickerOpen && 'bg-[var(--bg-active)] text-foreground')}
       >
-        <span className="max-w-[88px] truncate">
-          <span data-pi-slot="composer-thinking-prefix" className="opacity-60">{t('composer:thinkingPrefix')} </span>
-          {thinkLabel}
-        </span>
+        {/* Only the prefix may shrink; the level itself (the useful part) always stays readable. */}
+        <span data-pi-slot="composer-thinking-prefix" className="min-w-0 max-w-[88px] truncate opacity-60">{t('composer:thinkingPrefix')}</span>
+        <span className="shrink-0">{thinkLabel}</span>
         <ChevronDown className="h-3 w-3 shrink-0 opacity-50" />
       </button>
     </div>

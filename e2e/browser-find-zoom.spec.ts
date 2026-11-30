@@ -12,12 +12,15 @@ test('find in page and page zoom', async () => {
   const model = startScriptedModel(() => ({ text: 'ok' }), seen)
   const agent = await launchAgentApp(await listen(model))
   const { win, app } = agent
+  // Pick the view showing the test site: the window can hold other web views too, and reading
+  // the wrong one leaves the zoom stuck at 1.
   const pageZoom = () =>
-    app.evaluate(({ BrowserWindow }) => {
+    app.evaluate(({ BrowserWindow }, site) => {
       const w = BrowserWindow.getAllWindows()[0]
-      const v = w.contentView.children.find((c) => 'webContents' in c && (c as Electron.WebContentsView).webContents.id !== w.webContents.id) as Electron.WebContentsView
+      const views = w.contentView.children.filter((c) => 'webContents' in c && (c as Electron.WebContentsView).webContents.id !== w.webContents.id) as Electron.WebContentsView[]
+      const v = views.find((c) => c.webContents.getURL().startsWith(site)) ?? views[0]
       return v.webContents.getZoomFactor()
-    })
+    }, base)
   try {
     // The app opens on the home page, which has no right panel: start a conversation first.
     await agent.newSession()

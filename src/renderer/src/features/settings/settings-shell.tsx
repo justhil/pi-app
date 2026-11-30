@@ -54,7 +54,7 @@ export function SettingsPageHeader({
       <div className="min-w-0">
         <h2 className="text-[19px] font-semibold leading-7 tracking-[-0.02em] text-foreground">{title}</h2>
         {description ? (
-          <p className="mt-1 max-w-2xl text-[13px] leading-[1.6] text-foreground-secondary/85">{description}</p>
+          <p className="mt-1 max-w-2xl text-[13px] leading-[1.6] text-foreground-secondary/85 [text-wrap:pretty]">{description}</p>
         ) : null}
       </div>
       {action ? <div className="shrink-0 pt-0.5">{action}</div> : null}

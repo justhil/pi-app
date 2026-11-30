@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'fs'
 import { join, basename, dirname, resolve } from 'path'
 import { resolveActiveAgentDir } from './agent-dir'
+import { mainLabel } from '@shared/main-labels'
+import { getMainUiLanguage } from '@shared/main-language'
 
 export type ResourceSource = 'project' | 'global' | 'settings' | 'package' | 'unknown'
 
@@ -139,7 +141,7 @@ export function listPromptsOnDisk(cwd: string): PromptListItem[] {
 
 export function readTextFileSafe(path: string): { content: string; path: string } {
   const resolved = resolve(path)
-  if (!existsSync(resolved)) throw new Error('文件不存在')
+  if (!existsSync(resolved)) throw new Error(mainLabel(getMainUiLanguage(), 'resources.fileMissing'))
   return { content: readFileSync(resolved, 'utf-8'), path: resolved }
 }
 

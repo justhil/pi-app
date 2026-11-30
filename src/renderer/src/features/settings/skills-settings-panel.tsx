@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import {
   AlertCircle,
   BookOpen,
@@ -13,6 +14,7 @@ import {
   Search,
   Sparkles,
   Terminal,
+  Trash2,
   Wrench,
   type AppIconComponent,
 } from '@renderer/components/icons'
@@ -23,7 +25,7 @@ import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
 import { SettingsEmpty } from '@renderer/features/settings/settings-page-shared'
 import { useSettingsDirtySlice } from '@renderer/features/settings/use-settings-dirty-slice'
 import { notifySettingsDirtyChanged } from '@renderer/features/settings/settings-dirty-registry'
-import { btnOutline, btnPrimary, inputCls, textareaCls } from '@renderer/features/settings/settings-controls'
+import { btnDanger, btnOutline, btnPrimary, inputCls, textareaCls } from '@renderer/features/settings/settings-controls'
 import { SKILL_ICON_KEYS, type SkillIconKey } from '@shared/skill-catalog'
 
 type SkillRow = {
@@ -124,6 +126,7 @@ export function SkillsSettingsPanel() {
   const [descDraft, setDescDraft] = useState('')
   const [descError, setDescError] = useState('')
   const [pendingAction, setPendingAction] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Feedback>(null)
   const loadSeq = useRef(0)
 
@@ -342,6 +345,34 @@ export function SkillsSettingsPanel() {
         kind: 'error',
         message: error instanceof Error ? error.message : String(error),
       })
+    } finally {
+      setPendingAction(null)
+    }
+  }
+
+  const deleteErrorText = (error: string): string => {
+    if (error.includes('SKILL_READ_ONLY')) return t('settings:skills.deleteReadOnly')
+    if (error.includes('SKILL_DELETE_UNSAFE')) return t('settings:skills.deleteUnsafe')
+    if (error.includes('PROJECT_NOT_TRUSTED')) return t('settings:skills.deleteUntrusted')
+    return t('settings:skills.deleteFailed', { error })
+  }
+
+  // User/project skills go to the Recycle Bin; the button asks once more first.
+  const remove = async (row: SkillRow) => {
+    if (confirmDelete !== row.key) {
+      setConfirmDelete(row.key)
+      return
+    }
+    setConfirmDelete(null)
+    setPendingAction(`delete:${row.key}`)
+    setFeedback(null)
+    try {
+      const response = await ipcClient.invoke('skills.delete', { key: row.key })
+      if (!response?.ok) throw new Error(deleteErrorText(String(response?.error || '')))
+      toast.success(t('settings:skills.deleted', { name: row.alias || row.name }))
+      await load(true, true)
+    } catch (error) {
+      setFeedback({ key: row.key, kind: 'error', message: error instanceof Error ? error.message : String(error) })
     } finally {
       setPendingAction(null)
     }
@@ -596,6 +627,23 @@ export function SkillsSettingsPanel() {
                               </button>
                             ) : null}
                           </div>
+                        </div>
+                      ) : null}
+
+                      {skill.movable ? (
+                        <div className="mt-4 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                          <button
+                            type="button"
+                            data-pi-slot="skill-delete"
+                            className={cn(btnDanger, 'min-h-11 justify-center sm:justify-start')}
+                            disabled={pendingAction != null}
+                            onClick={() => void remove(skill)}
+                            onBlur={() => setConfirmDelete((cur) => (cur === skill.key ? null : cur))}
+                          >
+                            {pendingAction === `delete:${skill.key}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                            {confirmDelete === skill.key ? t('settings:skills.confirmDelete') : t('settings:skills.delete')}
+                          </button>
+                          <span className="text-xs text-muted-foreground">{t('settings:skills.deleteHint')}</span>
                         </div>
                       ) : null}
 

@@ -14,11 +14,27 @@ import { ensureAvailableModels } from '@renderer/lib/available-models-cache'
 import { commitSessionDisplayMeta } from '@renderer/lib/session-display-meta'
 import { sessionFilesEqual } from '@renderer/lib/session-file-key'
 import { enterBlankSession } from '@renderer/lib/blank-session-transition'
+import {
+  copyLastAssistant,
+  exportSession,
+  importSession,
+  openSettingsPage,
+  reloadResources,
+  renameSession,
+  shareSession,
+  showAuth,
+  showBugReport,
+  showChangelog,
+  showSessionInfo,
+} from '@renderer/features/cli/cli-actions'
 
 /** App-native builtins handled directly in the renderer (not forwarded as plain prompt text). */
 const APP_BUILTIN = new Set([
   'model', 'thinking', 'clear', 'compact', 'new', 'fork', 'clone',
   'help', 'settings', 'review', 'run', 'tree', 'skills', 'prompts',
+  // Terminal-pi built-ins with a desktop counterpart (/mcp and /llama come from extensions).
+  'export', 'import', 'share', 'session', 'copy', 'reload', 'changelog', 'login', 'logout',
+  'resume', 'name', 'scoped-models', 'trust', 'hotkeys', 'quit', 'bug',
 ])
 
 export function isExecutableBuiltin(input: string): boolean {
@@ -195,7 +211,23 @@ export async function executeSlashCommand(
     case 'review': { showRightPanelTab('review'); toast.info(i18n.t('composer:toast.panelSwitched', { panel: i18n.t('common:panel.review') })); return true }
     case 'run': { showRightPanelTab('run'); toast.info(i18n.t('composer:toast.panelSwitched', { panel: i18n.t('common:panel.run') })); return true }
     case 'tree': { setActivePanel('tree'); return true }
-    case 'settings': { toast.info(i18n.t('composer:toast.openSettingsFromSidebar')); return true }
+    case 'settings': { openSettingsPage('general'); return true }
+    case 'scoped-models': { openSettingsPage('models'); return true }
+    case 'trust': { openSettingsPage('pi'); return true }
+    case 'export': { await exportSession(arg.toLowerCase().endsWith('.jsonl') || arg.toLowerCase() === 'jsonl' ? 'jsonl' : 'html'); return true }
+    case 'import': { await importSession(); return true }
+    case 'share': { await shareSession(); return true }
+    case 'session': { await showSessionInfo(); return true }
+    case 'copy': { await copyLastAssistant(); return true }
+    case 'reload': { await reloadResources(); return true }
+    case 'changelog': { await showChangelog(); return true }
+    case 'login': { showAuth('login', arg); return true }
+    case 'logout': { showAuth('logout', arg); return true }
+    case 'name': { await renameSession(arg); return true }
+    case 'bug': { showBugReport(); return true }
+    case 'resume': { toast.info(i18n.t('composer:cli.resumeHint')); return true }
+    case 'hotkeys': { window.dispatchEvent(new CustomEvent('pi-desktop:open-shortcuts')); return true }
+    case 'quit': { toast.info(i18n.t('composer:cli.quitHint')); return true }
     case 'skills':
     case 'prompts':
     case 'help': {

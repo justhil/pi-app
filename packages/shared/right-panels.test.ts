@@ -26,7 +26,7 @@ describe('CORE_RIGHT_PANEL_CATALOG tree icon', () => {
     const tree = CORE_RIGHT_PANEL_CATALOG.find((item) => item.id === 'tree')
     const review = CORE_RIGHT_PANEL_CATALOG.find((item) => item.id === 'review')
     expect(tree?.icon).toBe('ListTree')
-    expect(review?.icon).toBe('GitBranch')
+    expect(review?.icon).toBe('FileDiff')
   })
 })
 

@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   applySkillOverrides: vi.fn(),
   writeSkillDescription: vi.fn(),
   transferSkill: vi.fn(),
+  skillDeleteTarget: vi.fn(),
+  trashItem: vi.fn(),
   start: vi.fn(),
   listAgentsContextFiles: vi.fn(() => []),
   listPiBuiltinPromptFiles: vi.fn(() => []),
@@ -48,10 +50,12 @@ vi.mock('../../worker-manager', () => ({
     applySkillOverrides: mocks.applySkillOverrides,
     writeSkillDescription: mocks.writeSkillDescription,
     transferSkill: mocks.transferSkill,
+    skillDeleteTarget: mocks.skillDeleteTarget,
     start: mocks.start,
     awaitReady: async () => {},
   }),
 }))
+vi.mock('electron', () => ({ shell: { trashItem: mocks.trashItem } }))
 vi.mock('../../config-store', () => ({
   configStore: {
     get: vi.fn((key: string) => {
@@ -111,6 +115,8 @@ describe('system prompt resource preview', () => {
     mocks.applySkillOverrides.mockReset()
     mocks.writeSkillDescription.mockReset()
     mocks.transferSkill.mockReset()
+    mocks.skillDeleteTarget.mockReset()
+    mocks.trashItem.mockReset().mockResolvedValue(undefined)
     mocks.start.mockReset()
     mocks.listAgentsContextFiles.mockClear()
     mocks.listPiBuiltinPromptFiles.mockClear()
@@ -256,6 +262,22 @@ describe('system prompt resource preview', () => {
     expect(mocks.applySkillOverrides).toHaveBeenCalledWith([
       { key: 'host|/skills/review/SKILL.md|local', enabled: false },
     ])
+  })
+
+  it('moves the worker-resolved skill path to the trash, never a renderer path', async () => {
+    mocks.workerManager.isRunning = true
+    mocks.skillDeleteTarget.mockResolvedValue({ path: 'C:/Users/u/.pi/agent/skills/review', name: 'review' })
+    const handler = mocks.handlers.get('ipc:skills.delete')
+
+    await expect(handler?.({ key: 'host|/skills/review/SKILL.md|local', path: 'C:/forged' }))
+      .resolves.toEqual({ ok: true, name: 'review' })
+    expect(mocks.skillDeleteTarget).toHaveBeenCalledWith('host|/skills/review/SKILL.md|local')
+    expect(mocks.trashItem).toHaveBeenCalledWith('C:/Users/u/.pi/agent/skills/review')
+    expect(mocks.reloadResources).toHaveBeenCalled()
+
+    mocks.skillDeleteTarget.mockRejectedValue(new Error('SKILL_READ_ONLY'))
+    await expect(handler?.({ key: 'pkg' })).resolves.toEqual({ ok: false, error: 'SKILL_READ_ONLY' })
+    expect(mocks.trashItem).toHaveBeenCalledTimes(1)
   })
 
   it('does not accept a renderer path for skill description writes', async () => {

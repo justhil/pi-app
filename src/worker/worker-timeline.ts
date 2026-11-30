@@ -74,6 +74,31 @@ function pushAssistantItem(
   })
 }
 
+/** A `!`/`!!` command the user ran (pi `bashExecution` message) as a timeline row. */
+function shellItem(m: unknown, ts: number, sid?: string): Record<string, unknown> {
+  const b = m as {
+    command?: string
+    output?: string
+    exitCode?: number
+    cancelled?: boolean
+    truncated?: boolean
+    excludeFromContext?: boolean
+  }
+  return {
+    id: nextHistId(),
+    type: 'shell',
+    text: String(b.command ?? ''),
+    toolOutput: String(b.output ?? '').slice(-8000),
+    toolPhase: 'end',
+    shellExitCode: typeof b.exitCode === 'number' ? b.exitCode : null,
+    shellCancelled: b.cancelled === true,
+    shellExcluded: b.excludeFromContext === true,
+    isError: b.cancelled === true || (typeof b.exitCode === 'number' && b.exitCode !== 0),
+    timestamp: ts,
+    ...(sid ? { sessionEntryId: sid } : {}),
+  }
+}
+
 export function normalizeMessages(messages: unknown[]): Array<Record<string, unknown>> {
   const items: Array<Record<string, unknown>> = []
   const now = Date.now()
@@ -166,6 +191,8 @@ export function normalizeMessages(messages: unknown[]): Array<Record<string, unk
           timestamp: ts,
         })
       }
+    } else if ((pm.role as string) === 'bashExecution') {
+      items.push(shellItem(pm, ts))
     } else if (pm.role === 'custom' && (pm as { display?: boolean }).display === true) {
       const text = extractText(pm).trim()
       if (text) {
@@ -343,6 +370,8 @@ export function timelineItemsFromBranchPath(path: unknown[]): Array<Record<strin
           ...(sid ? { toolResultEntryId: sid } : {}),
         })
       }
+    } else if ((m.role as string) === 'bashExecution') {
+      items.push(shellItem(m, ts, sid))
     }
   }
   // Force-quit mid-stream leaves empty assistant leaf — mark so UI keeps it + rewind works.

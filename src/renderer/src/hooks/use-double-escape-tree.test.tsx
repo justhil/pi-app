@@ -16,6 +16,16 @@ describe('Double Escape routing', () => {
     expect(result.current.treeOpen).toBe(false)
   })
 
+  it('does not count the Escape that closes an open menu', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    const { result } = renderHook(() => useDoubleEscapeTree(true))
+    render(<button aria-haspopup="menu" aria-expanded="true">More</button>)
+    fireEvent.keyDown(screen.getByRole('button'), { key: 'Escape' })
+    clock.mockReturnValue(1100)
+    fireEvent.keyDown(screen.getByRole('button'), { key: 'Escape' })
+    expect(result.current.treeOpen).toBe(false)
+  })
+
   it('keeps double Escape available outside dialogs', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
     const { result } = renderHook(() => useDoubleEscapeTree(true))

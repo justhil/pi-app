@@ -170,7 +170,7 @@ export function extractCatalogModelsFromSource(source: string): GoogleAiPlanMode
 /**
  * Rewrite upstream `packages/ai/src/api/google-interactions.ts` so every internal
  * `pi-ai` import resolves through `./compat-helpers.ts`, making it work cleanly on
- * both bundled `@earendil-works/pi-ai@1.0.2` and newer `1.6.x+` releases.
+ * both older `@earendil-works/pi-ai@1.0.x` runtimes and `1.6.x+` (the bundled SDK is 1.7.0).
  */
 export function transformGoogleInteractionsSource(source: string): string {
   let out = source

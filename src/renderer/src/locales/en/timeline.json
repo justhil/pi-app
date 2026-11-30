@@ -406,5 +406,14 @@
     "ok": "OK",
     "error": "Error",
     "cancelled": "Cancelled"
+  },
+  "shell": {
+    "running": "Running",
+    "stopped": "Stopped",
+    "exitCode": "Exit code {{code}}",
+    "done": "Done",
+    "excluded": "Not sent to the model",
+    "stop": "Stop",
+    "failed": "Failed"
   }
 }

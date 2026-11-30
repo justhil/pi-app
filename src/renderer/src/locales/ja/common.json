@@ -6,7 +6,8 @@
       "ready": "準備完了",
       "running": "実行中",
       "failed": "失敗"
-    }
+    },
+    "workbenchNav": "ワークベンチのナビゲーション"
   },
   "sidebar": {
     "sessions": "セッション",
@@ -597,6 +598,30 @@
     }
   },
   "pluginsHub": {
+    "github": {
+      "section": "このコンピューターのアカウント",
+      "refresh": "再チェック",
+      "checking": "GitHub のサインインを確認中…",
+      "failed": "確認できませんでした。右のボタンで再試行してください。",
+      "signedIn": "GitHub CLI は {{login}}（{{host}}）でサインイン済み",
+      "tokenInvalid": "GitHub CLI は {{login}} を覚えていますが、サインインの期限が切れています。ターミナルで gh auth login を実行してください。",
+      "signedOut": "GitHub CLI はサインインしていません。ターミナルで gh auth login を実行してください。",
+      "ghMissing": "GitHub CLI（gh）がインストールされていません。push はそのまま使えます。AI に PR や Issue を見せるには、gh をインストールして gh auth login を実行してください。",
+      "tokenKeyring": "トークンはシステムのキーリングに保存",
+      "tokenFile": "トークンは gh の設定ファイルに保存",
+      "tokenEnv": "トークンは環境変数 {{name}} から",
+      "scopes": "権限：{{scopes}}",
+      "author": "コミット作成者：{{name}}{{email}}",
+      "authorMissing": "コミット作成者が未設定です。ターミナルで git config --global user.name と user.email を設定してください。",
+      "push": "push / pull のサインイン：{{helper}}",
+      "helperManager": "Git Credential Manager（システムの資格情報ストアに保存）",
+      "helperStore": "平文ファイル ~/.git-credentials",
+      "helperCache": "メモリキャッシュ（しばらくすると再入力）",
+      "helperKeychain": "macOS キーチェーン",
+      "helperNone": "未設定（push のたびにアカウントを聞かれることがあります）",
+      "gitMissing": "Git が見つかりません。",
+      "note": "AI が git や gh を実行するときは、このコンピューターのこれらのサインインを使います。pi 自体は GitHub アカウントを保存しません。"
+    },
     "title": "プラグイン",
     "searchPlaceholder": "検索",
     "filterAll": "すべて",
@@ -623,6 +648,11 @@
     "install": "インストール",
     "installed": "インストール済み",
     "emptyInstalled": "有効なプラグインやスキルはまだありません",
-    "emptyMatch": "一致するプラグインが見つかりませんでした"
+    "emptyMatch": "一致するプラグインが見つかりませんでした",
+    "npmSection": "npm の pi パッケージ",
+    "npmSectionHint": "pi.dev/packages と同じ一覧です。インストール先はすべてのプロジェクトです。",
+    "npmSearching": "npm を検索中…",
+    "npmEmpty": "npm にも一致する pi パッケージはありません",
+    "showAllCount": "全 {{count}} 件を表示"
   }
 }

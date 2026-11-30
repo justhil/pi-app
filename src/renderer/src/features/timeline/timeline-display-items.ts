@@ -166,7 +166,8 @@ export function isActivitySegmentSealed(
     next.type === 'user-message' ||
     next.type === 'compaction' ||
     next.type === 'error' ||
-    next.type === 'slash'
+    next.type === 'slash' ||
+    next.type === 'shell'
   )
 }
 
@@ -276,6 +277,7 @@ export function buildTimelineDisplayItems(
                 next.type === 'compaction' ||
                 next.type === 'error' ||
                 next.type === 'slash' ||
+                next.type === 'shell' ||
                 isInterruptedTerminalAssistant(items, clusterEnd)))
           const sealed =
             isActivitySegmentSealed(items, clusterEnd, opts) &&

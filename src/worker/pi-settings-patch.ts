@@ -1,5 +1,6 @@
 import type { SettingsManager } from '@earendil-works/pi-coding-agent'
 import { patchPiCompactionTokens, type SettingsManagerLike } from './worker-compaction-patch'
+import { setCacheNotices, setNoticeFlags } from './pi-cache-notices'
 
 const TOOL_ENTRY = /^[+-]?[A-Za-z_][A-Za-z0-9_]*$/
 const THINKING_LEVELS = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
@@ -163,7 +164,7 @@ export async function applyPiSettingsPatch(
   if (patch.modelThinkingLevels !== undefined) {
     setModelThinkingLevels(sm, normalizeModelThinkingLevels(patch.modelThinkingLevels))
   }
-  if (patch.showCacheMissNotices !== undefined) sm.setShowCacheMissNotices(Boolean(patch.showCacheMissNotices))
+  if (patch.showCacheMissNotices !== undefined) setCacheNotices(sm, Boolean(patch.showCacheMissNotices))
   if (patch.websocketConnectTimeoutMs !== undefined) {
     setRawGlobalSetting(sm, 'websocketConnectTimeoutMs', nonNegativeInt(patch.websocketConnectTimeoutMs, 'websocketConnectTimeoutMs'))
   }
@@ -200,6 +201,33 @@ export async function applyPiSettingsPatch(
   if (patch.codemodeInlineBudget !== undefined) {
     setRawGlobalSetting(sm, 'codemode', nonNegativeInt(patch.codemodeInlineBudget, 'codemode.inlineBudget'), 'inlineBudget')
   }
+  if (patch.notices && typeof patch.notices === 'object') setNoticeFlags(sm, patch.notices as Record<string, unknown>)
+  if (patch.httpProxy !== undefined) {
+    const proxy = String(patch.httpProxy ?? '').trim()
+    if (proxy && !/^(https?|socks[45]?h?):\/\/\S+$/i.test(proxy)) throw new Error('Invalid httpProxy')
+    setRawGlobalSetting(sm, 'httpProxy', proxy || undefined)
+  }
+  if (patch.retryProviderTimeoutMs !== undefined || patch.retryProviderMaxRetryDelayMs !== undefined) {
+    const retry = rawInternals(sm).globalSettings.retry as { provider?: Record<string, unknown> } | undefined
+    const provider = { ...(retry?.provider ?? {}) }
+    if (patch.retryProviderTimeoutMs !== undefined) {
+      provider.timeoutMs = patch.retryProviderTimeoutMs === null ? undefined : nonNegativeInt(patch.retryProviderTimeoutMs, 'retry.provider.timeoutMs')
+    }
+    if (patch.retryProviderMaxRetryDelayMs !== undefined) {
+      provider.maxRetryDelayMs = nonNegativeInt(patch.retryProviderMaxRetryDelayMs, 'retry.provider.maxRetryDelayMs')
+    }
+    for (const k of Object.keys(provider)) if (provider[k] === undefined) delete provider[k]
+    setRawGlobalSetting(sm, 'retry', Object.keys(provider).length ? provider : undefined, 'provider')
+  }
+  if (patch.sessionShareDestination !== undefined) {
+    const dest = String(patch.sessionShareDestination)
+    if (!['auto', 'gist', 'radius'].includes(dest)) throw new Error('Invalid sessionShareDestination')
+    setRawGlobalSetting(sm, 'sessionShareDestination', dest === 'auto' ? undefined : dest)
+  }
+  if (patch.warningsAnthropicExtraUsage !== undefined) {
+    setRawGlobalSetting(sm, 'warnings', patch.warningsAnthropicExtraUsage === false ? false : undefined, 'anthropicExtraUsage')
+  }
+  if (patch.enableAnalytics !== undefined) setRawGlobalSetting(sm, 'enableAnalytics', patch.enableAnalytics === true ? true : undefined)
   if (patch.isProjectTrusted === true) sm.setProjectTrusted(true)
   if (patch.isProjectTrusted === false) sm.setProjectTrusted(false)
   await sm.flush()

@@ -269,7 +269,7 @@ describe('sync-upstream-pr', () => {
     expect(readInstalledGoogleAiPlanExtension(agentDir).installed).toBe(false)
   })
 
-  it('loads the generated extension inside real bundled @earendil-works/pi-coding-agent@1.0.2', async () => {
+  it('loads the generated extension inside the real bundled @earendil-works/pi-coding-agent', async () => {
     const agentDir = makeTempDir()
     const cwd = makeTempDir()
     const extDir = join(agentDir, 'extensions', 'google-ai-plan')

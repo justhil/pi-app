@@ -25,6 +25,14 @@ interface GoogleAiPlanSectionProps {
   onChanged?: () => void | Promise<void>
 }
 
+/** Same commit when one hash is a prefix of the other (installed metadata may keep a short or full sha). */
+function sameCommit(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = a?.trim().toLowerCase()
+  const y = b?.trim().toLowerCase()
+  if (!x || !y || Math.min(x.length, y.length) < 7) return false
+  return x.startsWith(y) || y.startsWith(x)
+}
+
 export function GoogleAiPlanSection({ onChanged }: GoogleAiPlanSectionProps) {
   const { t } = useTranslation('settings')
   const [status, setStatus] = useState<GoogleAiPlanStatus | null>(null)
@@ -121,6 +129,12 @@ export function GoogleAiPlanSection({ onChanged }: GoogleAiPlanSectionProps) {
       const { upstream } = res
       if (!upstream.sha) {
         applyResponse({ ok: false, status: res.status, error: 'UPSTREAM_SHA_UNAVAILABLE' })
+        return
+      }
+      // Already on the PR head: nothing to download, so no install confirmation either.
+      const installedSha = (res.status ?? status)?.installed ? (res.status ?? status)?.installedSha : null
+      if (!thenLogin && sameCommit(installedSha, upstream.sha)) {
+        toast.success(t('models.googleAiPlanUpToDate', { sha: upstream.sha.slice(0, 7) }))
         return
       }
       setPendingSync({ upstream: { ...upstream, sha: upstream.sha }, thenLogin })

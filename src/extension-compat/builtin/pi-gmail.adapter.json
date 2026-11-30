@@ -1,0 +1,38 @@
+{
+  "id": "pi-gmail",
+  "displayName": "Gmail 邮件",
+  "description": "搜索、阅读、发送和回复 Gmail 邮件，整理标签；发信、改动前都会先让你确认",
+  "setup": "需要你自己的 Google OAuth 应用：在 Google Cloud 启用 Gmail API，创建“桌面应用”类型的 OAuth 客户端并下载 client_secret 文件，然后发送 /gmail-setup 文件路径，在浏览器里授权。用的人还不多。",
+  "match": {
+    "names": [
+      "@guquan-2002/pi-gmail"
+    ]
+  },
+  "install": {
+    "source": "npm:@guquan-2002/pi-gmail",
+    "homepage": "https://github.com/guquan-2002/pi-gmail"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "Gmail 邮件",
+      "description": "搜索、阅读、发送和回复 Gmail 邮件，整理标签；发信、改动前都会先让你确认",
+      "setup": "需要你自己的 Google OAuth 应用：在 Google Cloud 启用 Gmail API，创建“桌面应用”类型的 OAuth 客户端并下载 client_secret 文件，然后发送 /gmail-setup 文件路径，在浏览器里授权。用的人还不多。"
+    },
+    "en": {
+      "displayName": "Gmail",
+      "description": "Search, read, send and reply to Gmail, and manage labels; asks before sending or changing anything",
+      "setup": "Needs your own Google OAuth app: enable the Gmail API in Google Cloud, create a Desktop OAuth client, download its client_secret file, then send /gmail-setup <path> and authorize in the browser. Few people use it yet."
+    },
+    "ru": {
+      "displayName": "Gmail",
+      "description": "Поиск, чтение, отправка писем и ответы в Gmail, работа с метками; перед отправкой и изменениями спрашивает подтверждение",
+      "setup": "Нужно своё OAuth-приложение Google: включите Gmail API в Google Cloud, создайте OAuth-клиент типа «Desktop», скачайте файл client_secret, затем отправьте /gmail-setup <путь> и разрешите доступ в браузере. Пользователей пока немного."
+    },
+    "ja": {
+      "displayName": "Gmail",
+      "description": "Gmail のメールを検索、閲覧、送信、返信し、ラベルを管理できます。送信や変更の前に確認を求めます。",
+      "setup": "自分の Google OAuth アプリが必要です。Google Cloud で Gmail API を有効にし、デスクトップ用の OAuth クライアントを作成して client_secret ファイルをダウンロードしてください。/gmail-setup <path> を送り、ブラウザーでアクセスを許可します。現時点では利用者の少ないパッケージです。"
+    }
+  }
+}

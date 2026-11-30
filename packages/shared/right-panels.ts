@@ -30,14 +30,14 @@ export interface RightPanelCatalogItem {
 }
 
 export const CORE_RIGHT_PANEL_CATALOG: RightPanelCatalogItem[] = [
-  { id: 'review', labelKey: 'panel.review', fallbackLabel: 'Review', description: 'Git changes & diff (read-only)', descriptionKey: 'panel.reviewDesc', icon: 'GitBranch', source: 'core' },
+  { id: 'review', labelKey: 'panel.review', fallbackLabel: 'Review', description: 'Git changes & diff (read-only)', descriptionKey: 'panel.reviewDesc', icon: 'FileDiff', source: 'core' },
   { id: 'run', labelKey: 'panel.run', fallbackLabel: 'Run', description: 'Current turn status & usage', descriptionKey: 'panel.runDesc', icon: 'Activity', source: 'core' },
   { id: 'context', labelKey: 'panel.context', fallbackLabel: 'Context', description: 'Session context preview', descriptionKey: 'panel.contextDesc', icon: 'FileSearch', source: 'core' },
   { id: 'tree', labelKey: 'panel.tree', fallbackLabel: 'Tree', description: 'Session tree / rewind (like /tree)', descriptionKey: 'panel.treeDesc', icon: 'ListTree', source: 'core' },
   { id: 'files', labelKey: 'panel.files', fallbackLabel: 'Files', description: 'Workspace file preview & explorer', descriptionKey: 'panel.filesDesc', icon: 'FolderTree', source: 'core' },
   { id: 'canvas', labelKey: 'panel.canvas', fallbackLabel: 'Canvas', description: 'Interactive AI canvas for live previews, device screens & delegation graphs', descriptionKey: 'panel.canvasDesc', icon: 'Layers', source: 'core' },
   { id: 'browser', labelKey: 'panel.browser', fallbackLabel: 'Browser', description: 'Built-in web browser & page inspector', descriptionKey: 'panel.browserDesc', icon: 'Globe', source: 'core' },
-  { id: 'worktrees', labelKey: 'panel.worktrees', fallbackLabel: 'Worktrees', description: 'Manage & launch parallel Git worktrees', descriptionKey: 'panel.worktreesDesc', icon: 'FolderGit2', source: 'core' },
+  { id: 'worktrees', labelKey: 'panel.worktrees', fallbackLabel: 'Worktrees', description: 'Manage & launch parallel Git worktrees', descriptionKey: 'panel.worktreesDesc', icon: 'GitFork', source: 'core' },
   { id: 'github', labelKey: 'panel.github', fallbackLabel: 'GitHub', description: 'GitHub Pull Requests, Issues & CI Checks', descriptionKey: 'panel.githubDesc', icon: 'GitFork', source: 'core' },
   { id: 'ssh', labelKey: 'panel.ssh', fallbackLabel: 'SSH', description: 'SSH remote VPS connection & workspace', descriptionKey: 'panel.sshDesc', icon: 'Terminal', source: 'core' },
 ]

@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { registerHandlerWithSchema } from '../registry'
+import { registerHandler, registerHandlerWithSchema } from '../registry'
+import { readGitHubAccountStatus, type GitHubAccountStatus } from '../../github-account-status'
 import { authorizeProjectCwd } from '../../trusted-workspace'
 import {
   listRepoIssues,
@@ -29,6 +30,13 @@ const detailSchema = z.object({
 })
 
 export function registerGitHubHandlers(): void {
+  // The plugins page shows which account the agent's git / gh commands will use.
+  registerHandler('ipc:github.accountStatus', async () => {
+    const fixture = process.env.PI_DESKTOP_GITHUB_STATUS_FIXTURE
+    if (fixture) return { ok: true, ...(JSON.parse(fixture) as GitHubAccountStatus) }
+    return { ok: true, ...(await readGitHubAccountStatus()) }
+  })
+
   registerHandlerWithSchema('ipc:github.branchPr', branchPrSchema, async (req) => {
     const cwd = authorizeProjectCwd(req.cwd)
     if (!cwd.ok) return { ok: false, pr: null, errorCode: 'not-git', error: cwd.error }

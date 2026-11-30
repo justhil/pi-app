@@ -138,6 +138,7 @@ export class SessionPreviewProcess {
       | 'pi.settings.set'
       | 'extensions.probe'
       | 'extensions.install'
+      | 'packages.op'
       | 'model.list'
       | 'context.preview'
       | 'warm'
@@ -152,7 +153,7 @@ export class SessionPreviewProcess {
       | 'usage.requestDetail',
     payload: Record<string, unknown>,
     /** Host-side work (e.g. extension probing over UNC paths) that must not go to the WSL runner. */
-    opts?: { local?: boolean },
+    opts?: { local?: boolean; timeoutMs?: number },
   ): Promise<T> {
     const generation = this.lifecycleGeneration
     const userDataDir = app.getPath('userData')
@@ -163,7 +164,7 @@ export class SessionPreviewProcess {
       )
       if (!this.wslRunner) this.wslRunner = new WslSessionPreviewRunner()
       this.assertLifecycle(generation)
-      return this.wslRunner.request<T>({ type, payload, userDataDir })
+      return this.wslRunner.request<T>({ type, payload, userDataDir, timeoutMs: opts?.timeoutMs })
     }
 
     const requestId = `preview-${++this.sequence}`
@@ -180,7 +181,7 @@ export class SessionPreviewProcess {
         this.pending.delete(requestId)
         reject(new Error(`Preview request ${type} timed out`))
         this.terminateProcess(proc, new Error(`Preview process terminated after ${type} timed out`))
-      }, 120_000)
+      }, opts?.timeoutMs ?? 120_000)
       this.pending.set(requestId, {
         resolve: resolve as (value: unknown) => void,
         reject,
@@ -282,6 +283,18 @@ export class SessionPreviewProcess {
     local?: boolean
   }): Promise<{ ok: boolean }> {
     return this.request('extensions.install', payload)
+  }
+
+  /** `pi install|remove|update|list`, `pi update --models`; npm and git can take minutes. */
+  packageOp<T>(payload: {
+    op: 'list' | 'install' | 'remove' | 'update' | 'checkUpdates' | 'refreshModels'
+    cwd: string
+    agentDir: string
+    source?: string
+    local?: boolean
+  }): Promise<T> {
+    const slow = payload.op === 'install' || payload.op === 'update' || payload.op === 'remove'
+    return this.request<T>('packages.op', payload, { timeoutMs: slow ? 15 * 60_000 : 120_000 })
   }
 
   warm(): Promise<void> {

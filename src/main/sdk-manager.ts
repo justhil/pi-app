@@ -24,6 +24,8 @@ import {
   invalidateWslSdkResolveCache,
 } from './wsl/sdk-resolve'
 import { invalidateWslEnvCaches } from './wsl/wsl-exec'
+import { mainLabel } from '@shared/main-labels'
+import { getMainUiLanguage } from '@shared/main-language'
 
 const PKG = '@earendil-works/pi-coding-agent'
 const REGISTRY_URL = 'https://registry.npmjs.org/@earendil-works%2Fpi-coding-agent'
@@ -241,7 +243,7 @@ export function installVersion(
   version: string,
   onProgress: (line: string) => void,
 ): Promise<InstalledSdkVersion> {
-  if (installing) return Promise.reject(new Error('正在安装，请等待当前升级完成'))
+  if (installing) return Promise.reject(new Error(mainLabel(getMainUiLanguage(), 'sdk.installBusy')))
   installing = true
   return new Promise<InstalledSdkVersion>((resolve, reject) => {
     const generation = `user-${Date.now()}-${randomUUID()}`
@@ -263,7 +265,7 @@ export function installVersion(
     } catch (e: unknown) {
       installing = false
       removeStage()
-      reject(new Error(`准备安装目录失败: ${errorMessage(e)}`))
+      reject(new Error(mainLabel(getMainUiLanguage(), 'sdk.prepareDirFailed', { reason: errorMessage(e) })))
       return
     }
 
@@ -277,7 +279,7 @@ export function installVersion(
     } catch (error) {
       installing = false
       removeStage()
-      reject(new Error(`npm 启动失败: ${errorMessage(error)}`))
+      reject(new Error(mainLabel(getMainUiLanguage(), 'sdk.npmStartFailed', { reason: errorMessage(error) })))
       return
     }
     let settled = false
@@ -297,14 +299,14 @@ export function installVersion(
     child.stdout?.on('data', onLine)
     child.stderr?.on('data', onLine)
     child.on('error', (err) => {
-      fail(new Error(`npm 启动失败: ${err.message}`))
+      fail(new Error(mainLabel(getMainUiLanguage(), 'sdk.npmStartFailed', { reason: err.message })))
     })
     child.on('close', (code) => {
       if (settled) return
       if (code === 0) {
         // 校验安装结果可解析再写 current
         if (!resolveUserSdkPath(app.getPath('userData'), generation)) {
-          fail(new Error('npm 退出 0 但独立环境入口缺失，未切换'))
+          fail(new Error(mainLabel(getMainUiLanguage(), 'sdk.entryMissing')))
           return
         }
         try {
@@ -314,10 +316,10 @@ export function installVersion(
           invalidateSdkManagerCaches()
           resolve({ userDir: generation })
         } catch (e: unknown) {
-          fail(new Error(`安装成功但写入配置失败: ${errorMessage(e)}`))
+          fail(new Error(mainLabel(getMainUiLanguage(), 'sdk.configWriteFailed', { reason: errorMessage(e) })))
         }
       } else {
-        fail(new Error(`npm 退出码 ${code}`))
+        fail(new Error(mainLabel(getMainUiLanguage(), 'sdk.npmExit', { code: String(code) })))
       }
     })
   })
@@ -350,7 +352,7 @@ export async function switchTo(selection: SdkSelection): Promise<void> {
     if (wslDistro) {
       // WSL 模式下 worker 由 resolveWslActiveSdk 决定 SDK，current.json 只在宿主生效，
       // 写入 builtin 标记是无效的，直接拒绝以免 UI 状态与真实行为不一致。
-      return Promise.reject(new Error('WSL 模式下仅支持发行版内全局 SDK，无法切换到内置环境'))
+      return Promise.reject(new Error(mainLabel(getMainUiLanguage(), 'sdk.wslGlobalOnly')))
     }
     writeActive({ kind: 'builtin' })
     done()
@@ -360,7 +362,7 @@ export async function switchTo(selection: SdkSelection): Promise<void> {
     if (wslDistro) {
       await assertWslSdkAvailable(wslDistro, { refresh: true })
     } else if (!resolveGlobalSdkPath()) {
-      return Promise.reject(new Error('全局 pi 不可用，无法切换到全局版本'))
+      return Promise.reject(new Error(mainLabel(getMainUiLanguage(), 'sdk.globalUnavailable')))
     }
     writeActive({ kind: 'global' })
     done()
@@ -368,10 +370,10 @@ export async function switchTo(selection: SdkSelection): Promise<void> {
   }
   // user
   if (wslDistro) {
-    return Promise.reject(new Error('WSL 模式下暂不支持独立环境，请直接在发行版内使用 npm 管理'))
+    return Promise.reject(new Error(mainLabel(getMainUiLanguage(), 'sdk.wslNoStandalone')))
   }
   if (!userRoot) {
-    return Promise.reject(new Error('独立环境未安装，无法切换；请先升级安装'))
+    return Promise.reject(new Error(mainLabel(getMainUiLanguage(), 'sdk.standaloneMissing')))
   }
   writeActive({ kind: 'user', userDir })
   done()

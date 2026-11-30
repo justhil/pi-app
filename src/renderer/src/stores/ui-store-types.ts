@@ -56,7 +56,7 @@ export type ToolTimelineItem = {
 
 export interface TimelineItem {
   id: string
-  type: 'user-message' | 'assistant-message' | 'tool-call' | 'compaction' | 'error' | 'slash'
+  type: 'user-message' | 'assistant-message' | 'tool-call' | 'compaction' | 'error' | 'slash' | 'shell'
   text?: string
   thinkingText?: string
   thinkingDuration?: number
@@ -75,6 +75,10 @@ export interface TimelineItem {
   isError?: boolean
   slashCommand?: string
   slashStatus?: 'dispatched' | 'ok' | 'error' | 'info'
+  /** `shell` rows (a `!`/`!!` command the user ran): exit code, stopped by the user, kept out of the model context. */
+  shellExitCode?: number | null
+  shellCancelled?: boolean
+  shellExcluded?: boolean
   errorKind?: 'error' | 'aborted' | 'retry'
   sessionEntryId?: string
   /** Persisted pi JSONL entry id for a tool-call's matching toolResult (preferred step rewind target). */

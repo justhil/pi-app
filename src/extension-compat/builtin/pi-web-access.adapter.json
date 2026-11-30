@@ -1,0 +1,38 @@
+{
+  "id": "pi-web-access",
+  "displayName": "网页访问",
+  "description": "网页搜索、抓取网页、克隆 GitHub 仓库、读 PDF、理解 YouTube 和本地视频",
+  "setup": "装好即可用：默认用免 Key 的搜索服务。想换 Brave、Tavily 等搜索服务，在agent 目录的 web-search.json 里填对应的 Key。",
+  "match": {
+    "names": [
+      "pi-web-access"
+    ]
+  },
+  "install": {
+    "source": "npm:pi-web-access",
+    "homepage": "https://github.com/nicobailon/pi-web-access"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "网页访问",
+      "description": "网页搜索、抓取网页、克隆 GitHub 仓库、读 PDF、理解 YouTube 和本地视频",
+      "setup": "装好即可用：默认用免 Key 的搜索服务。想换 Brave、Tavily 等搜索服务，在agent 目录的 web-search.json 里填对应的 Key。"
+    },
+    "en": {
+      "displayName": "Web access",
+      "description": "Web search, page fetching, GitHub repo cloning, PDF reading, YouTube and local video understanding",
+      "setup": "Works right after install with a keyless search service. To use Brave, Tavily and others, add their keys to web-search.json in the agent folder."
+    },
+    "ru": {
+      "displayName": "Доступ к вебу",
+      "description": "Веб-поиск, загрузка страниц, клонирование репозиториев GitHub, чтение PDF, разбор видео YouTube и локальных",
+      "setup": "Работает сразу после установки через поиск без ключа. Для Brave, Tavily и других добавьте ключи в web-search.json в папке агента."
+    },
+    "ja": {
+      "displayName": "ウェブアクセス",
+      "description": "ウェブ検索、ページ取得、GitHub リポジトリのクローン、PDF の読み取り、YouTube やローカル動画の解析に対応します。",
+      "setup": "キー不要の検索サービスはインストール後すぐに使えます。Brave や Tavily などを使う場合は、エージェントフォルダーの web-search.json に各サービスのキーを追加してください。"
+    }
+  }
+}

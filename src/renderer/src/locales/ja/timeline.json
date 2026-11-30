@@ -387,5 +387,14 @@
   "mermaidExportPng": "高解像度 PNG を書き出し",
   "mermaidExportPngTitle": "高解像度 PNG を書き出し (2x)",
   "mermaidExported": "高解像度 PNG (2x) を書き出しました",
-  "mermaidExportFailed": "PNG の書き出しに失敗しました"
+  "mermaidExportFailed": "PNG の書き出しに失敗しました",
+  "shell": {
+    "running": "実行中",
+    "stopped": "停止しました",
+    "exitCode": "終了コード {{code}}",
+    "done": "完了",
+    "excluded": "モデルへの送信対象外",
+    "stop": "停止",
+    "failed": "失敗"
+  }
 }

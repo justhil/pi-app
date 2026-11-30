@@ -204,3 +204,35 @@ describe('worker timeline retry recovery', () => {
     ])
   })
 })
+
+describe('worker timeline shell rows', () => {
+  beforeEach(() => resetTimelineSeq())
+
+  it('shows a `!` command and its output as a shell row', () => {
+    const items = normalizeMessages([
+      { role: 'bashExecution', command: 'git status', output: 'clean\n', exitCode: 0, cancelled: false, truncated: false, timestamp: 1 },
+    ])
+    expect(items).toEqual([
+      expect.objectContaining({ type: 'shell', text: 'git status', toolOutput: 'clean\n', shellExitCode: 0, shellExcluded: false, isError: false }),
+    ])
+  })
+
+  it('marks `!!` commands, failures and stopped commands on the branch path', () => {
+    const items = timelineItemsFromBranchPath([
+      {
+        type: 'message',
+        id: 'e1',
+        timestamp: '2026-11-29T00:00:00.000Z',
+        message: { role: 'bashExecution', command: 'ls x', output: 'missing', exitCode: 2, cancelled: false, excludeFromContext: true },
+      },
+      {
+        type: 'message',
+        id: 'e2',
+        timestamp: '2026-11-29T00:00:01.000Z',
+        message: { role: 'bashExecution', command: 'sleep 9', output: '', cancelled: true },
+      },
+    ])
+    expect(items[0]).toMatchObject({ type: 'shell', sessionEntryId: 'e1', shellExitCode: 2, shellExcluded: true, isError: true })
+    expect(items[1]).toMatchObject({ type: 'shell', shellExitCode: null, shellCancelled: true, isError: true })
+  })
+})

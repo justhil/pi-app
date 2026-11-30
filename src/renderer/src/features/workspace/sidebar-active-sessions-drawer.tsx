@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { showChatPage } from '@renderer/lib/show-chat-page'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight, X } from '@renderer/components/icons'
 import { SidebarAnimatedCollapse } from '@renderer/components/ui/sidebar-animated-collapse'
@@ -141,6 +142,7 @@ export function SidebarActiveSessionsDrawer() {
   const handleSelectSession = useCallback(
     async (entry: ActiveDrawerEntry) => {
       const file = entry.sessionFile
+      showChatPage()
       if (sessionFilesEqual(file, historySessionFile)) return
 
       const match = findSession(file)

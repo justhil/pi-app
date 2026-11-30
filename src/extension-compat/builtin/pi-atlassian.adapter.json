@@ -1,0 +1,38 @@
+{
+  "id": "pi-atlassian",
+  "displayName": "Jira 与 Confluence",
+  "description": "查询和更新 Atlassian Cloud 上的 Jira 任务与 Confluence 文档",
+  "setup": "需要 Atlassian API 令牌：在 Atlassian 账号的“安全 → API 令牌”里创建，再把站点地址、邮箱和令牌写进 ~/.pi/sf/atlassian/config.json（或设置 ATLASSIAN_BASE_URL、ATLASSIAN_EMAIL、ATLASSIAN_API_TOKEN 环境变量）。",
+  "match": {
+    "names": [
+      "@pi-stef/atlassian"
+    ]
+  },
+  "install": {
+    "source": "npm:@pi-stef/atlassian",
+    "homepage": "https://sfiorini.github.io/pi-stef/packages/atlassian.html"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "Jira 与 Confluence",
+      "description": "查询和更新 Atlassian Cloud 上的 Jira 任务与 Confluence 文档",
+      "setup": "需要 Atlassian API 令牌：在 Atlassian 账号的“安全 → API 令牌”里创建，再把站点地址、邮箱和令牌写进 ~/.pi/sf/atlassian/config.json（或设置 ATLASSIAN_BASE_URL、ATLASSIAN_EMAIL、ATLASSIAN_API_TOKEN 环境变量）。"
+    },
+    "en": {
+      "displayName": "Jira and Confluence",
+      "description": "Look up and update Jira issues and Confluence pages on Atlassian Cloud",
+      "setup": "Needs an Atlassian API token: create one under your Atlassian account's Security → API tokens, then put the site URL, email and token in ~/.pi/sf/atlassian/config.json (or set ATLASSIAN_BASE_URL, ATLASSIAN_EMAIL and ATLASSIAN_API_TOKEN)."
+    },
+    "ru": {
+      "displayName": "Jira и Confluence",
+      "description": "Поиск и обновление задач Jira и страниц Confluence в Atlassian Cloud",
+      "setup": "Нужен API-токен Atlassian: создайте его в аккаунте Atlassian («Security → API tokens»), затем укажите адрес сайта, почту и токен в ~/.pi/sf/atlassian/config.json (или задайте ATLASSIAN_BASE_URL, ATLASSIAN_EMAIL и ATLASSIAN_API_TOKEN)."
+    },
+    "ja": {
+      "displayName": "Jira と Confluence",
+      "description": "Atlassian Cloud の Jira 課題や Confluence ページを検索、更新できます。",
+      "setup": "Atlassian アカウントの「Security」→「API tokens」で API トークンを作成し、サイト URL、メールアドレス、トークンを ~/.pi/sf/atlassian/config.json に設定してください。環境変数 ATLASSIAN_BASE_URL、ATLASSIAN_EMAIL、ATLASSIAN_API_TOKEN でも設定できます。"
+    }
+  }
+}

@@ -1,5 +1,7 @@
 import { errorMessage } from '@shared/error-message'
 import type { SdkKind, SdkSelection } from './sdk-loader'
+import { mainLabel } from '@shared/main-labels'
+import { getMainUiLanguage } from '@shared/main-language'
 
 export type ConfirmedSdkSelection = {
   kind: SdkKind
@@ -16,7 +18,7 @@ type SelectionTransactionInput = {
 }
 
 function mismatchError(expected: SdkKind, actual: SdkKind): Error {
-  return new Error(`预期 ${expected}，实际 ${actual}`)
+  return new Error(mainLabel(getMainUiLanguage(), 'sdk.kindMismatch', { expected: String(expected), actual: String(actual) }))
 }
 
 async function verifyTarget(input: SelectionTransactionInput): Promise<ConfirmedSdkSelection> {
@@ -46,6 +48,6 @@ export async function confirmSdkSelection(
         `目标失败: ${errorMessage(targetError)}；回滚失败: ${errorMessage(rollbackError)}`,
       )
     }
-    throw new Error(`目标失败: ${errorMessage(targetError)}；已回滚到 ${input.rollbackTarget.kind}`)
+    throw new Error(mainLabel(getMainUiLanguage(), 'sdk.rolledBack', { reason: errorMessage(targetError), kind: input.rollbackTarget.kind }))
   }
 }

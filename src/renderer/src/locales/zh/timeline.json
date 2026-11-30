@@ -121,10 +121,10 @@
   },
   "activity": {
     "editedFiles": "已编辑 {{names}}",
-    "explored": "浏览 {{count}} 文件",
+    "explored": "浏览了 {{count}} 个文件",
     "searches": "{{count}} 次搜索",
-    "commands": "运行 {{count}} 命令",
-    "usedTools": "{{count}} 工具 · {{names}}",
+    "commands": "运行了 {{count}} 条命令",
+    "usedTools": "{{count}} 个工具 · {{names}}",
     "failedTools": "{{count}} 个失败",
     "filesChanged": "{{count}} 个文件",
     "filesChangedTitle": "{{count}} 个文件已更改",
@@ -392,5 +392,14 @@
     "ok": "成功",
     "error": "错误",
     "cancelled": "已取消"
+  },
+  "shell": {
+    "running": "运行中",
+    "stopped": "已停止",
+    "exitCode": "退出码 {{code}}",
+    "done": "完成",
+    "excluded": "未发给模型",
+    "stop": "停止",
+    "failed": "运行失败"
   }
 }

@@ -6,7 +6,8 @@
       "ready": "就绪",
       "running": "运行中",
       "failed": "失败"
-    }
+    },
+    "workbenchNav": "工作台导航"
   },
   "sidebar": {
     "sessions": "会话列表",
@@ -128,7 +129,7 @@
     "unregistered": "未注册面板: {{id}}",
     "github": "GitHub",
     "githubDesc": "查看仓库 PR / Issues 状态、CI Checks 并一键拉起会话或 Worktree",
-    "worktrees": "Worktrees",
+    "worktrees": "工作树",
     "worktreesDesc": "管理并后台派发多个隔离 Git Worktree 并行任务",
     "splitDown": "开启上下分栏",
     "mergeSingle": "合并为单栏",
@@ -599,6 +600,30 @@
     }
   },
   "pluginsHub": {
+    "github": {
+      "section": "本机账号",
+      "refresh": "重新检测",
+      "checking": "正在检测 GitHub 登录…",
+      "failed": "检测失败，点右上角重试。",
+      "signedIn": "GitHub CLI 已登录 {{login}}（{{host}}）",
+      "tokenInvalid": "GitHub CLI 记着 {{login}}，但登录已失效。在终端运行 gh auth login 重新登录。",
+      "signedOut": "GitHub CLI 未登录。在终端运行 gh auth login 登录。",
+      "ghMissing": "没装 GitHub CLI（gh）。推送代码不受影响；想让 AI 查看 PR 和 Issue，可安装 gh 后运行 gh auth login。",
+      "tokenKeyring": "令牌存在系统钥匙串",
+      "tokenFile": "令牌存在 gh 配置文件",
+      "tokenEnv": "令牌来自环境变量 {{name}}",
+      "scopes": "权限：{{scopes}}",
+      "author": "提交作者：{{name}}{{email}}",
+      "authorMissing": "没设置提交作者。在终端运行 git config --global user.name 和 user.email 设置。",
+      "push": "推送 / 拉取登录：{{helper}}",
+      "helperManager": "Git 凭据管理器（存在 Windows 凭据管理器里）",
+      "helperStore": "明文文件 ~/.git-credentials",
+      "helperCache": "内存缓存，过一会儿要重新输入",
+      "helperKeychain": "macOS 钥匙串",
+      "helperNone": "没设置，推送时可能每次都要输入账号",
+      "gitMissing": "没找到 Git。",
+      "note": "AI 运行 git、gh 命令时，直接用这台电脑上的这些登录；pi 自己不保存 GitHub 账号。"
+    },
     "title": "插件",
     "searchPlaceholder": "搜索",
     "filterAll": "全部",
@@ -625,6 +650,11 @@
     "install": "安装",
     "installed": "已安装",
     "emptyInstalled": "暂无已启用的插件或技能",
-    "emptyMatch": "没有找到匹配的插件"
+    "emptyMatch": "没有找到匹配的插件",
+    "npmSection": "npm 上的 pi 包",
+    "npmSectionHint": "和 pi.dev/packages 同一来源，装到所有项目",
+    "npmSearching": "正在 npm 上搜索…",
+    "npmEmpty": "npm 上也没找到相关的 pi 包",
+    "showAllCount": "显示全部 {{count}} 个"
   }
 }

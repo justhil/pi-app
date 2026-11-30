@@ -1,3 +1,4 @@
+import { shell } from 'electron'
 import { z } from 'zod'
 import { registerHandler, registerHandlerWithSchema } from '../registry'
 import { awaitWslVm } from '../../wsl/wsl-env'
@@ -11,10 +12,14 @@ import { buildPluginAdapters } from '../../../extension-compat/plugin-adapters'
 import { invalidateAdapterCatalog, prepareAdapterCatalog, loadAdapterCatalog } from '../../../extension-compat/adapter-loader'
 import { listMissingRuntimePackages, appendMissingGitPackagesToSettings } from '../../pi-packages-sync'
 import { errorMessage } from '@shared/error-message'
+import { resolveExtensionDeleteTarget } from '../../extension-delete-target'
+import { extensionDeleteSchema } from '../schemas'
+import { mainLabel } from '@shared/main-labels'
+import { getMainUiLanguage } from '@shared/main-language'
 
 let installQueue: Promise<unknown> = Promise.resolve()
 
-function runSerializedInstall<T>(task: () => Promise<T>): Promise<T> {
+export function runSerializedInstall<T>(task: () => Promise<T>): Promise<T> {
   const next = installQueue.then(task, task)
   installQueue = next.then(() => undefined, () => undefined)
   return next
@@ -40,7 +45,7 @@ export function registerExtensionHandlers(): void {
     applyPiSyncToExtensionProbes(cwd, probes)
     const ext = probes.find((p) => p.id === extensionId)
     if (!ext?.toggleTarget) {
-      return { ok: false, extensionId, enabled, error: '无法同步：未找到扩展或未列入 settings.packages' }
+      return { ok: false, extensionId, enabled, error: mainLabel(getMainUiLanguage(), 'extensions.notSynced') }
     }
     const { setPiExtensionEnabled } = await import('../../pi-package-resource-toggle.js')
     const r = setPiExtensionEnabled(cwd, ext.toggleTarget, enabled)
@@ -67,6 +72,21 @@ export function registerExtensionHandlers(): void {
     })()
     if (!r.ok) configStore.setExtensionOverride(req.extensionId, req.enabled)
     return { extensionId: req.extensionId, enabled: req.enabled }
+  })
+
+  // A global/project extension file or folder goes to the Recycle Bin; package extensions leave with their package.
+  registerHandlerWithSchema('ipc:extensions.delete', extensionDeleteSchema, async (req) => {
+    const cwd = req.workspaceId || workerManager.cwd || configStore.get('currentProject') || null
+    const target = resolveExtensionDeleteTarget(req.extensionId, { agentDir: resolveActiveAgentDir(), cwd })
+    if (!target) return { ok: false, error: 'EXTENSION_DELETE_NOT_ALLOWED' }
+    try {
+      await shell.trashItem(target)
+    } catch (e: unknown) {
+      return { ok: false, error: `TRASH_FAILED: ${errorMessage(e)}` }
+    }
+    invalidateExtensionProbeCache()
+    if (workerManager.isRunning) await workerManager.reloadResources().catch(() => undefined)
+    return { ok: true }
   })
 
   registerHandler('ipc:extensions.missingRuntimePackages', async () => ({
@@ -117,13 +137,13 @@ export function registerExtensionHandlers(): void {
         const cwd = req.workspaceId?.trim() || workerManager.cwd || configStore.get('currentProject') || process.cwd()
         const local = req.scope === 'project'
         if (local && !req.workspaceId?.trim() && !workerManager.cwd && !configStore.get('currentProject')) {
-          return { ok: false, error: '当前未打开项目工作区，无法安装到当前项目' }
+          return { ok: false, error: mainLabel(getMainUiLanguage(), 'extensions.noProject') }
         }
         await prepareAdapterCatalog(cwd)
         const adapter = loadAdapterCatalog(cwd).adapters.find((item) => item.id === req.adapterId)
         const source = adapter?.install?.source?.trim()
         if (!adapter || !source) {
-          return { ok: false, error: `未找到适配器 ${req.adapterId} 的有效安装源` }
+          return { ok: false, error: mainLabel(getMainUiLanguage(), 'extensions.noInstallSource', { id: req.adapterId }) }
         }
         try {
           const agentDir = resolveActiveAgentDir()

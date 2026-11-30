@@ -38,7 +38,8 @@ export function useDoubleEscapeTree(enabled: boolean) {
       if (e.key !== 'Escape') return
       if (actionRef.current === 'none') return
       const t = e.target as HTMLElement | null
-      if (t?.closest('[role="dialog"], [data-tree-overlay], [data-fork-overlay]')) {
+      // Esc that closes a dialog or an open menu is not half of a double-Esc.
+      if (t?.closest('[role="dialog"], [role="menu"], [aria-haspopup][aria-expanded="true"], [data-tree-overlay], [data-fork-overlay]')) {
         lastEscRef.current = 0
         return
       }

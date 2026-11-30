@@ -7,12 +7,14 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import MarkdownView from '@renderer/features/timeline/markdown-view'
 import { useSettingsDirtySlice } from '@renderer/features/settings/use-settings-dirty-slice'
 import { notifySettingsDirtyChanged } from '@renderer/features/settings/settings-dirty-registry'
+import { useEscapeClose } from '@renderer/hooks/use-escape-close'
 
 type Revision = { id: string; at: number; label: string; hash: string }
 
 function RevisionMenu({ revisions, onRestore }: { revisions: Revision[]; onRestore: (id: string) => void }) {
   const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
+  useEscapeClose(open, () => setOpen(false))
   const formatRevisionLabel = (label: string) =>
     label === '保存前'
       ? t('settings:prompts.revisionBeforeSave')

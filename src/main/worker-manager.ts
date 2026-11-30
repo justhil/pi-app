@@ -964,6 +964,10 @@ export class WorkerManager {
     const r = await this.request('transferSkill', { key, target, mode })
     return { ok: r.ok === true, target: r.target as string | undefined, name: r.name as string | undefined }
   }
+  async skillDeleteTarget(key: string): Promise<{ path: string; name: string }> {
+    const r = await this.request('skillDeleteTarget', { key })
+    return { path: String(r.path || ''), name: String(r.name || '') }
+  }
   async getPromptTemplatesList(): Promise<WorkerPromptTemplate[]> {
     const r = await this.request('getPromptTemplatesList')
     return (r.prompts as WorkerPromptTemplate[]) || []
@@ -1180,6 +1184,19 @@ export class WorkerManager {
   async compactSession(sessionFile: string, customInstructions?: string): Promise<{ sessionId: string; tokensSaved: number }> {
     const r = await this.request('compact', { sessionFile, customInstructions })
     return { sessionId: String(r.sessionId ?? ''), tokensSaved: Number(r.tokensSaved ?? 0) }
+  }
+
+  /**
+   * Terminal-pi commands (`!` shell commands, export, session info, import, share) on the worker
+   * that owns `sessionFile`. Shell commands may run for a long time; the user stops them instead.
+   */
+  async runCliCommand(
+    type: 'runBash' | 'abortBash' | 'exportSession' | 'sessionInfo' | 'lastAssistantText' | 'importSession' | 'shareSession',
+    data: { sessionFile: string } & Record<string, unknown>,
+    opts?: { timeoutMs?: number },
+  ): Promise<WorkerResponsePayload> {
+    const slot = await this.resolveSlotForRpc(data.sessionFile)
+    return slotRequest(slot, type, data, opts)
   }
 
   async runExtensionCommand(text: string): Promise<void> {

@@ -1,0 +1,38 @@
+{
+  "id": "pi-github-app-auth",
+  "displayName": "GitHub 机器人身份",
+  "description": "让 AI 执行的 git / gh 改用单独的 GitHub App 机器人身份：提交作者还是你，提交者显示为机器人。不装它时，AI 用的就是你自己的 GitHub 账号",
+  "setup": "装好后必须先发送 /github-app-auth setup，按向导在 GitHub 上创建并安装 App；设置完成前，AI 的 git / gh 访问 GitHub 会被拦住，不会退回你的个人账号。你自己的终端和 ! 命令不受影响。",
+  "match": {
+    "names": [
+      "pi-github-app-auth"
+    ]
+  },
+  "install": {
+    "source": "npm:pi-github-app-auth",
+    "homepage": "https://github.com/tonyputi/pi-github-app-auth"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "GitHub 机器人身份",
+      "description": "让 AI 执行的 git / gh 改用单独的 GitHub App 机器人身份：提交作者还是你，提交者显示为机器人。不装它时，AI 用的就是你自己的 GitHub 账号",
+      "setup": "装好后必须先发送 /github-app-auth setup，按向导在 GitHub 上创建并安装 App；设置完成前，AI 的 git / gh 访问 GitHub 会被拦住，不会退回你的个人账号。你自己的终端和 ! 命令不受影响。"
+    },
+    "en": {
+      "displayName": "GitHub bot identity",
+      "description": "Gives the agent's git / gh a separate GitHub App bot identity: you stay the commit author, the bot is the committer. Without it the agent uses your own GitHub account",
+      "setup": "After installing, send /github-app-auth setup and follow the wizard to create and install the App on GitHub. Until then the agent's git / gh cannot reach GitHub and does not fall back to your account. Your own terminal and ! commands are not affected."
+    },
+    "ru": {
+      "displayName": "Бот-идентичность GitHub",
+      "description": "git / gh агента работают от отдельного бота GitHub App: автор коммита — вы, коммиттер — бот. Без него агент использует ваш собственный аккаунт GitHub",
+      "setup": "После установки отправьте /github-app-auth setup и пройдите мастер: создайте и установите App на GitHub. До этого git / gh агента не могут обратиться к GitHub и не переключаются на ваш аккаунт. Ваш терминал и команды ! не затрагиваются."
+    },
+    "ja": {
+      "displayName": "GitHub ボットのアカウント",
+      "description": "エージェントの git と gh が専用の GitHub App ボットとして動作します。コミットの作成者は自分のまま、コミッターはボットになります。このプラグインがない場合は個人の GitHub アカウントが使われます。",
+      "setup": "インストール後に /github-app-auth setup を送り、案内に従って GitHub App を作成してインストールしてください。設定が終わるまで、エージェントの git と gh による GitHub へのアクセスはブロックされ、個人アカウントへの切り替えも行われません。自分のターミナルと ! コマンドは引き続き使えます。"
+    }
+  }
+}

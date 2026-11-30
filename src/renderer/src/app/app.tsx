@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { SHOW_CHAT_PAGE_EVENT } from '@renderer/lib/show-chat-page'
 import { toast } from 'sonner'
 import { hydrateBackgroundFromSettings } from '@renderer/lib/theme/background-layer'
 import { ErrorBoundary } from '@renderer/components/app/error-boundary'
@@ -47,6 +48,7 @@ import { usePanelNavigationSuppression } from '@renderer/lib/panel-animation-gua
 
 import { ExtensionUIHost } from '@renderer/features/extension-ui/extension-ui-host'
 import { AppToaster } from '@renderer/components/app/app-toaster'
+import { CliDialogs } from '@renderer/features/cli/cli-dialogs'
 import { markExtensionNotifyAppReady } from '@renderer/lib/extension-notify-policy'
 import {
   hydrateCustomCssOverrideFromSettings,
@@ -186,6 +188,12 @@ export default function App() {
   useEffect(() => {
     setMainPage('chat')
   }, [currentWorkspace, historySessionFile, ephemeralSandboxDraft])
+
+  useEffect(() => {
+    const onShowChat = () => setMainPage('chat')
+    window.addEventListener(SHOW_CHAT_PAGE_EVENT, onShowChat)
+    return () => window.removeEventListener(SHOW_CHAT_PAGE_EVENT, onShowChat)
+  }, [])
 
   useEffect(() => {
     if (ephemeralSandboxDraft) {
@@ -384,10 +392,13 @@ export default function App() {
       setStudioOpen(true)
     }
     window.addEventListener('pi-desktop:open-session', onOpenSession)
+    const onOpenShortcuts = () => setShortcutsOpen(true)
+    window.addEventListener('pi-desktop:open-shortcuts', onOpenShortcuts)
     window.addEventListener('pi-desktop:open-settings-page', onOpenSettingsPage)
     window.addEventListener('pi-desktop:open-live-theme-studio', onOpenLiveStudio)
     return () => {
       window.removeEventListener('pi-desktop:open-session', onOpenSession)
+      window.removeEventListener('pi-desktop:open-shortcuts', onOpenShortcuts)
       window.removeEventListener('pi-desktop:open-settings-page', onOpenSettingsPage)
       window.removeEventListener('pi-desktop:open-live-theme-studio', onOpenLiveStudio)
       unsubEvents()
@@ -510,6 +521,7 @@ export default function App() {
         <GlobalTooltipHost />
         <AppUpdateHost />
         <CloseDecisionDialog />
+        <CliDialogs />
       </ErrorBoundary>
     )
   }
@@ -617,6 +629,7 @@ export default function App() {
       <ExtensionUIHost />
       <AppUpdateHost />
       <CloseDecisionDialog />
+      <CliDialogs />
       {paletteAndShortcuts}
       <Suspense fallback={null}>
         {modelPickerOpen && <ModelPicker />}

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   FileDiff,
   Folder,
-  GitBranch,
+  GitFork,
   Globe,
   Layers,
   RefreshCw,
@@ -94,7 +94,7 @@ export function LeftActivityRail({
     <aside
       data-pi-slot="left-activity-rail"
       data-rail-style={railStyle}
-      aria-label="Workbench navigation"
+      aria-label={t('common:app.workbenchNav')}
       className={cn(
         'flex h-full shrink-0 flex-col items-center justify-between select-none',
         compact ? 'w-10 pb-2.5' : 'w-12 pb-3',
@@ -203,7 +203,7 @@ export function LeftActivityRail({
               aria-label={t('common:panel.worktrees')}
               className={railBtn(visiblePanels.has('worktrees'))}
             >
-              <GitBranch className={iconCls} strokeWidth={1.6} />
+              <GitFork className={iconCls} strokeWidth={1.6} />
             </button>
 
             <button

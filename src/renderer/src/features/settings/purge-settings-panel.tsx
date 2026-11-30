@@ -433,25 +433,29 @@ export function PurgeSettingsPanel() {
                       : 'text-foreground-secondary hover:bg-[var(--bg-hover)] hover:text-foreground',
                   )}
                 >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="truncate text-[13px] font-medium">{copy.name}</span>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {isDefault ? (
-                        <span className="settings-badge text-[10px]">
-                          {t('settings:purge.defaultBadge')}
-                        </span>
-                      ) : null}
-                      {p.builtin ? (
-                        <span className="rounded bg-border/40 px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
-                          {t('settings:purge.builtinBadge')}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <span className="truncate font-mono text-[11px] text-muted-foreground/75">
-                    {p.id} · {t('settings:purge.tokShort', { tokens: estimateTokens(copy.body) })}
-                    {hasPrimer ? ` · ${t('composer:purge.primerBadge')}` : ''}
+                  {/* The name gets the full row (up to two lines); badges sit with the meta line
+                      so long Russian/English names are not squeezed to a few letters. */}
+                  <span className="line-clamp-2 text-[13px] font-medium leading-snug" title={copy.name}>
+                    {copy.name}
                   </span>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                    <span className="min-w-0 max-w-full truncate font-mono text-[11px] text-muted-foreground/75">
+                      {p.id} · {t('settings:purge.tokShort', { tokens: estimateTokens(copy.body) })}
+                      {hasPrimer ? ` · ${t('composer:purge.primerBadge')}` : ''}
+                    </span>
+                    {isDefault || p.builtin ? (
+                      <span className="ml-auto flex shrink-0 items-center gap-1">
+                        {isDefault ? (
+                          <span className="settings-badge text-[10px]">{t('settings:purge.defaultBadge')}</span>
+                        ) : null}
+                        {p.builtin ? (
+                          <span className="rounded bg-border/40 px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {t('settings:purge.builtinBadge')}
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : null}
+                  </div>
                 </button>
               )
             })}

@@ -1,0 +1,38 @@
+{
+  "id": "pi-github-watch",
+  "displayName": "GitHub 动态监视",
+  "description": "让 AI 盯着某个 PR 或 Issue：有新评论、审查或 Actions 结果时，自动发到当前对话",
+  "setup": "需要先安装 GitHub CLI（gh）并运行 gh auth login 登录，用的是你自己的 GitHub 账号。",
+  "match": {
+    "names": [
+      "@howaboua/pi-github-watch"
+    ]
+  },
+  "install": {
+    "source": "npm:@howaboua/pi-github-watch",
+    "homepage": "https://github.com/IgorWarzocha/howaboua-pi-stuff"
+  },
+  "tier": "headless",
+  "i18n": {
+    "zh": {
+      "displayName": "GitHub 动态监视",
+      "description": "让 AI 盯着某个 PR 或 Issue：有新评论、审查或 Actions 结果时，自动发到当前对话",
+      "setup": "需要先安装 GitHub CLI（gh）并运行 gh auth login 登录，用的是你自己的 GitHub 账号。"
+    },
+    "en": {
+      "displayName": "GitHub watch",
+      "description": "Lets the agent watch a PR or issue: new comments, reviews and Actions results arrive in the current conversation",
+      "setup": "Install the GitHub CLI (gh) and run gh auth login first; it uses your own GitHub account."
+    },
+    "ru": {
+      "displayName": "Наблюдение за GitHub",
+      "description": "Агент следит за PR или issue: новые комментарии, ревью и результаты Actions приходят в текущий диалог",
+      "setup": "Сначала установите GitHub CLI (gh) и выполните gh auth login; используется ваш аккаунт GitHub."
+    },
+    "ja": {
+      "displayName": "GitHub の監視",
+      "description": "エージェントが指定したプルリクエストや Issue を監視し、新着コメント、レビュー、Actions の結果を現在の会話に届けます。",
+      "setup": "先に GitHub CLI（gh）をインストールし、gh auth login でログインしてください。個人の GitHub アカウントを使用します。"
+    }
+  }
+}

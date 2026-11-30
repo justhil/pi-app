@@ -6,7 +6,8 @@
       "ready": "Готово",
       "running": "Выполняется",
       "failed": "С ошибками"
-    }
+    },
+    "workbenchNav": "Навигация по рабочей области"
   },
   "sidebar": {
     "sessions": "Сессии",
@@ -128,7 +129,7 @@
     "unregistered": "Неподключённая панель: {{id}}",
     "github": "GitHub",
     "githubDesc": "Просмотр PR, Issues, CI-проверок и запуск задач в локальной папке или Worktree",
-    "worktrees": "Worktrees",
+    "worktrees": "Рабочие деревья",
     "worktreesDesc": "Управление и параллельный запуск изолированных Git worktree",
     "splitDown": "Разделить сверху и снизу",
     "mergeSingle": "Объединить в одну панель",
@@ -617,6 +618,30 @@
     }
   },
   "pluginsHub": {
+    "github": {
+      "section": "Учётные записи на этом компьютере",
+      "refresh": "Проверить снова",
+      "checking": "Проверяем вход в GitHub…",
+      "failed": "Не удалось проверить. Нажмите кнопку справа, чтобы повторить.",
+      "signedIn": "GitHub CLI: вход выполнен как {{login}} ({{host}})",
+      "tokenInvalid": "GitHub CLI помнит {{login}}, но вход устарел. Выполните gh auth login в терминале.",
+      "signedOut": "GitHub CLI: вход не выполнен. Выполните gh auth login в терминале.",
+      "ghMissing": "GitHub CLI (gh) не установлен. Отправка кода работает; чтобы агент видел PR и задачи, установите gh и выполните gh auth login.",
+      "tokenKeyring": "токен в системном хранилище ключей",
+      "tokenFile": "токен в файле настроек gh",
+      "tokenEnv": "токен из переменной окружения {{name}}",
+      "scopes": "Права: {{scopes}}",
+      "author": "Автор коммитов: {{name}}{{email}}",
+      "authorMissing": "Автор коммитов не задан. Выполните git config --global user.name и user.email в терминале.",
+      "push": "Вход для push / pull: {{helper}}",
+      "helperManager": "Git Credential Manager (хранится в системном хранилище учётных данных)",
+      "helperStore": "открытый файл ~/.git-credentials",
+      "helperCache": "кэш в памяти, через время спросит снова",
+      "helperKeychain": "Связка ключей macOS",
+      "helperNone": "не задан, при push учётные данные могут спрашиваться каждый раз",
+      "gitMissing": "Git не найден.",
+      "note": "Когда агент запускает git или gh, он использует эти входы с этого компьютера. Сам pi не хранит учётную запись GitHub."
+    },
     "title": "Плагины",
     "searchPlaceholder": "Поиск",
     "filterAll": "Все",
@@ -643,6 +668,11 @@
     "install": "Установить",
     "installed": "Установлено",
     "emptyInstalled": "Пока нет активных плагинов или навыков",
-    "emptyMatch": "Подходящие плагины не найдены"
+    "emptyMatch": "Подходящие плагины не найдены",
+    "npmSection": "Пакеты pi в npm",
+    "npmSectionHint": "Тот же источник, что pi.dev/packages; ставится для всех проектов",
+    "npmSearching": "Поиск в npm…",
+    "npmEmpty": "В npm подходящих пакетов pi тоже нет",
+    "showAllCount": "Показать все ({{count}})"
   }
 }

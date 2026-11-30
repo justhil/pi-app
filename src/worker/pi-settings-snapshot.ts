@@ -4,6 +4,8 @@
  * worker is running, e.g. right after launch in a temp-chat draft).
  */
 
+import { getCacheNotices, getNoticeFlags } from './pi-cache-notices'
+
 /* eslint-disable @typescript-eslint/no-explicit-any -- SettingsManager comes from whichever pi SDK is active */
 type AnySettingsManager = any
 
@@ -61,7 +63,14 @@ export function piSettingsSnapshot(sm: AnySettingsManager): Record<string, unkno
     skillPaths: sm.getSkillPaths(),
     sessionDir: sm.getSessionDir(),
     isProjectTrusted: sm.isProjectTrusted?.(),
-    showCacheMissNotices: sm.getShowCacheMissNotices?.() ?? false,
+    showCacheMissNotices: getCacheNotices(sm),
+    notices: getNoticeFlags(sm),
+    httpProxy: globalField<string>(sm, 'httpProxy') ?? '',
+    retryProviderTimeoutMs: globalField<{ provider?: { timeoutMs?: number } }>(sm, 'retry')?.provider?.timeoutMs,
+    retryProviderMaxRetryDelayMs: globalField<{ provider?: { maxRetryDelayMs?: number } }>(sm, 'retry')?.provider?.maxRetryDelayMs,
+    sessionShareDestination: globalField<string>(sm, 'sessionShareDestination') ?? 'auto',
+    warningsAnthropicExtraUsage: globalField<{ anthropicExtraUsage?: boolean }>(sm, 'warnings')?.anthropicExtraUsage !== false,
+    enableAnalytics: globalField<boolean>(sm, 'enableAnalytics') === true,
     websocketConnectTimeoutMs: sm.getWebSocketConnectTimeoutMs?.(),
     retryMaxAgentDelayMs: globalField<{ maxAgentDelayMs?: number }>(sm, 'retry')?.maxAgentDelayMs,
     cacheWarming: globalField<string>(sm, 'cacheWarming'),

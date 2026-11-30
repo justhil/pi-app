@@ -4,6 +4,8 @@ import { toast } from 'sonner'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { executeSlashCommand, isExecutableBuiltin } from './slash-exec'
+import { canRunShellCommand, parseShellInput, runShellCommand } from './shell-exec'
+import { warnIfUnknownSlashCommand } from './slash-unknown'
 import { renderRichFromSegments, serializeRichInput, type AttachmentMeta, type Segment, type StagedImage } from './attachments'
 import { segmentsToPromptPayload } from './attachment-text'
 import { routeDesktopSlashBeforeSend } from '@renderer/lib/slash-desktop-router'
@@ -133,6 +135,15 @@ export function useComposerSend(opts: {
             current.currentSessionId === store.currentSessionId &&
             current.historySessionFile === store.historySessionFile
         }
+        const shell = allAtts.length === 0 ? parseShellInput(trimmed) : null
+        if (shell) {
+          // Like a prompt, the editor empties as soon as the command starts (it may run for minutes).
+          if (!canRunShellCommand()) return
+          if (displayText.trim()) inputHistory.recordSent(displayText.trim())
+          clearEditor()
+          void runShellCommand(shell)
+          return
+        }
         if (allAtts.length === 0 && isExecutableBuiltin(trimmed)) {
           clearEditor()
           await executeSlashCommand(trimmed, { refreshCommands })
@@ -145,6 +156,7 @@ export function useComposerSend(opts: {
             return
           }
           if (isCancelled()) return
+          void warnIfUnknownSlashCommand(trimmed)
         }
         const draft = store.ephemeralSandboxDraft
         const currentWorkspace = store.currentWorkspace
