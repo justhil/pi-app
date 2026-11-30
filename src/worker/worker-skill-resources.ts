@@ -149,6 +149,25 @@ export function writeSkillDescription(key: string, description: string): string 
   return description.trim()
 }
 
+/**
+ * The file or folder that holds a user/project skill, for Main to move to the Recycle Bin.
+ * Package skills go with their package; a folder that is a git checkout or a skills root stays.
+ */
+export function skillDeleteTarget(key: string): { path: string; name: string } {
+  const { catalog, candidate } = authorizedCandidate(key)
+  if (!candidate.movable) throw new Error('SKILL_READ_ONLY')
+  if (candidate.scope === 'project' && !catalog.projectTrusted) throw new Error('PROJECT_NOT_TRUSTED')
+  const file = candidate.nativeFilePath
+  if (!existsSync(file)) throw new Error('SKILL_SOURCE_MISSING')
+  if (basename(file).toLowerCase() !== 'skill.md') return { path: file, name: candidate.name }
+  const dir = dirname(file)
+  const roots = [join(st.sdk!.getAgentDir(), 'skills'), join(st.currentCwd, '.pi', 'skills')].map(canonicalSkillPath)
+  if (dirname(dir) === dir || roots.includes(canonicalSkillPath(dir)) || existsSync(join(dir, '.git'))) {
+    throw new Error('SKILL_DELETE_UNSAFE')
+  }
+  return { path: dir, name: candidate.name }
+}
+
 export function transferSkill(key: string, target: 'user' | 'project', mode: 'copy' | 'move') {
   const { catalog, candidate } = authorizedCandidate(key)
   if (target === 'project' && !catalog.projectTrusted) throw new Error('PROJECT_NOT_TRUSTED')

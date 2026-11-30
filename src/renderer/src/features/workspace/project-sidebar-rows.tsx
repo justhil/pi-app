@@ -7,6 +7,7 @@ import { BranchPickerPopover } from '@renderer/features/git/branch-picker-popove
 import { cn } from '@renderer/lib/utils'
 import { activateWorkspace, switchSessionInPlace } from '@renderer/lib/activate-workspace'
 import { guardSessionSwitch } from '@renderer/lib/session-switch-guard'
+import { showChatPage } from '@renderer/lib/show-chat-page'
 import { SidebarAnimatedCollapse } from '@renderer/components/ui/sidebar-animated-collapse'
 import { OverlayScrollbarRail } from '@renderer/components/ui/overlay-scrollbar'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -171,6 +172,7 @@ export function ProjectSessionTree({
   }, [tree])
 
   const openParentSession = (session: SessionItem) => {
+    showChatPage()
     guardSessionSwitch(() => {
       if (workspacePathsEqual(workspacePath, currentWorkspace)) {
         void switchSessionInPlace(session.sessionId, session.sessionFile)
@@ -271,7 +273,7 @@ export function ProjectSessionTree({
           <button
             type="button"
             onClick={(e) => {
-              if (node.liveChild && sessionFile) guardSessionSwitch(() => { void openSubagentSessionPreview(sessionFile) })
+              if (node.liveChild && sessionFile) { showChatPage(); guardSessionSwitch(() => { void openSubagentSessionPreview(sessionFile) }) }
               // Ctrl/⌘+click opens beside the current conversation in a new pane.
               else if ((e.ctrlKey || e.metaKey) && sessionFile) requestOpenInPane({ sessionId: s.sessionId, sessionFile, workspace: workspacePath, title: s.title || s.firstMessage || '' })
               else openParentSession(s)
@@ -422,7 +424,7 @@ export function ProjectSessionTree({
                     : t('common:sidebar.subagentSessionUnavailable', { agent: child.agent })}
                   onClick={() => {
                     const file = child.sessionFile
-                    if (file) guardSessionSwitch(() => { void openSubagentSessionPreview(file) })
+                    if (file) { showChatPage(); guardSessionSwitch(() => { void openSubagentSessionPreview(file) }) }
                   }}
                   className={cn(
                     'nav-row sidebar-subagent-row sidebar-child-row flex min-h-[30px] w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left',

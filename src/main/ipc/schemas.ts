@@ -426,6 +426,11 @@ const packageSourceSchema = z
   .max(2000)
   .refine((v) => !v.startsWith('-') && !/[\r\n\0]/.test(v), { message: 'Invalid package source' })
 
+export const extensionDeleteSchema = z.object({
+  extensionId: z.string().trim().min(1).max(300),
+  workspaceId: z.string().trim().min(1).optional(),
+}).strict()
+
 export const packageScopeSchema = z.object({ workspaceId: z.string().trim().min(1).optional() }).strict()
 
 export const packageInstallSchema = z.object({

@@ -930,6 +930,13 @@
     "analyticsDesc": "同意すると pi に利用状況データを共有します。現在は実験的な初回セットアップでのみ使用します。"
   },
   "extensions": {
+    "delete": "削除",
+    "confirmDelete": "削除を確定",
+    "deleteTitle": "ごみ箱に移動します（元に戻せます）",
+    "deleted": "{{name}} をごみ箱に移動しました",
+    "deleteFailed": "削除できませんでした：{{error}}",
+    "deleteNotAllowed": "ここで削除できるのは、拡張フォルダー内のファイルまたはフォルダーだけです。",
+    "packageRemoveHint": "pi パッケージと一緒にインストールされています。上の pi パッケージ一覧からアンインストールしてください。",
     "title": "拡張機能",
     "description": "pi の拡張機能の有効・無効を切り替えます。設定はターミナル版 pi と共通で、現在のセッションで再読み込みされます。",
     "missingRuntime": "ワーカーが読み込んでいない拡張機能",
@@ -1340,6 +1347,14 @@
     }
   },
   "skills": {
+    "delete": "削除",
+    "confirmDelete": "削除を確定",
+    "deleted": "{{name}} をごみ箱に移動しました",
+    "deleteHint": "ごみ箱に移動します（元に戻せます）。パッケージ付属の Skill はオフにするか、パッケージごと削除してください。",
+    "deleteReadOnly": "この Skill はパッケージ付属です。オフにするか、「拡張」でパッケージごとアンインストールしてください。",
+    "deleteUnsafe": "この Skill のフォルダーは git リポジトリか Skill のルートなので、安全のため削除していません。ファイルマネージャーで手動で処理してください。",
+    "deleteUntrusted": "プロジェクトの Skill を削除するには、先にプロジェクトを信頼してください。",
+    "deleteFailed": "削除できませんでした：{{error}}",
     "title": "スキル",
     "description": "pi が読み込むスキルの有効・無効を切り替えたり、表示名を変更したりできます。",
     "hint": "",

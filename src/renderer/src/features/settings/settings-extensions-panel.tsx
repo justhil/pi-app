@@ -8,7 +8,7 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
 import { btnDanger } from '@renderer/features/settings/settings-controls'
 import { Switch } from '@renderer/components/ui/switch'
-import { Check, Dot, Puzzle } from '@renderer/components/icons'
+import { Check, Dot, Loader2, Puzzle, Trash2 } from '@renderer/components/icons'
 import { SettingsEmpty } from '@renderer/features/settings/settings-page-shared'
 import { AdaptedExtensionsInstaller } from './adapted-extensions-installer'
 import { PiPackagesSection } from './pi-packages-section'
@@ -43,6 +43,8 @@ export function ExtensionsSettings() {
   const [missingRuntime, setMissingRuntime] = useState<MissingPkg[]>([])
   const [syncing, setSyncing] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   const refreshExtensions = useCallback(() => {
     const request = ++generation.current
@@ -81,6 +83,32 @@ export function ExtensionsSettings() {
       toast.error(t('common:operationFailed'))
     } finally {
       setTogglingId(null)
+    }
+  }
+
+  // Global/project extension files go to the Recycle Bin; the button asks once more first.
+  const handleDelete = async (ext: ExtRow) => {
+    if (confirmDelete !== ext.id) {
+      setConfirmDelete(ext.id)
+      return
+    }
+    setConfirmDelete(null)
+    setDeletingId(ext.id)
+    try {
+      const res = await ipcClient.invoke('extensions.delete', { extensionId: ext.id, ...(workspaceId ? { workspaceId } : {}) })
+      if (!res?.ok) {
+        const error = String(res?.error || '')
+        toast.error(error === 'EXTENSION_DELETE_NOT_ALLOWED'
+          ? t('settings:extensions.deleteNotAllowed')
+          : t('settings:extensions.deleteFailed', { error: error.replace(/^TRASH_FAILED: /, '') }))
+        return
+      }
+      toast.success(t('settings:extensions.deleted', { name: ext.name || ext.id }))
+      refreshExtensions()
+    } catch {
+      toast.error(t('common:operationFailed'))
+    } finally {
+      setDeletingId(null)
     }
   }
 
@@ -185,6 +213,8 @@ export function ExtensionsSettings() {
           {extensions.map((ext) => {
             const isOn = ext.piEnabled ?? ext.enabled
             const canToggle = ext.piSync === true
+            const canDelete = ext.source === 'global' || ext.source === 'project'
+            const confirming = confirmDelete === ext.id
             return (
               <div key={`${ext.source}-${ext.id}`} className="rounded-lg border border-border/60 bg-card/40 p-3">
                 <div className="flex items-center justify-between">
@@ -258,12 +288,33 @@ export function ExtensionsSettings() {
                     {ext.loadError && (
                       <div className="mt-1 text-2xs text-destructive">{ext.loadError}</div>
                     )}
+                    {ext.source === 'package' && (
+                      <div className="mt-1 text-2xs text-muted-foreground" data-pi-slot="extension-package-hint">
+                        {t('settings:extensions.packageRemoveHint')}
+                      </div>
+                    )}
                   </div>
-                  <Switch
-                    checked={isOn}
-                    onCheckedChange={() => void handleToggle(ext)}
-                    disabled={!canToggle || togglingId === ext.id}
-                  />
+                  <div className="ml-3 flex shrink-0 items-center gap-2">
+                    {canDelete && (
+                      <button
+                        type="button"
+                        data-pi-slot="extension-delete"
+                        className={btnDanger}
+                        title={t('settings:extensions.deleteTitle')}
+                        disabled={deletingId != null}
+                        onClick={() => void handleDelete(ext)}
+                        onBlur={() => setConfirmDelete((cur) => (cur === ext.id ? null : cur))}
+                      >
+                        {deletingId === ext.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                        {confirming ? t('settings:extensions.confirmDelete') : t('settings:extensions.delete')}
+                      </button>
+                    )}
+                    <Switch
+                      checked={isOn}
+                      onCheckedChange={() => void handleToggle(ext)}
+                      disabled={!canToggle || togglingId === ext.id}
+                    />
+                  </div>
                 </div>
               </div>
             )

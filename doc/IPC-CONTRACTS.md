@@ -118,6 +118,17 @@ Renderer 内部事件 `pi-desktop:composer-attach-files` 的 `detail` 为 `{ fil
 - 列表、更新和检查更新只信任已保存的项目信任记录，和 `pi update` 一致。
 - 装、删、更新后，Main 会清掉扩展探测缓存，并让运行中的会话重新加载资源。
 
+## 删除扩展与 Skill（`ipc:extensions.delete` / `ipc:skills.delete`）
+
+| Channel | Request | Response |
+|---------|---------|----------|
+| `ipc:extensions.delete` | `{ extensionId, workspaceId? }` | `{ ok, error? }`；只接受 `global:<名称>` / `project:<名称>`，不合规时返回 `EXTENSION_DELETE_NOT_ALLOWED` |
+| `ipc:skills.delete` | `{ key }` | `{ ok, name?, error? }`；只删用户或项目里的顶层 Skill，包里带的返回 `SKILL_READ_ONLY` |
+
+- 路径由 Main / Worker 按扩展目录或 Skill 目录重新算出，不接受界面传来的路径；扩展只会是 `~/.pi/agent/extensions` 或项目 `.pi/extensions` 的直接子项。
+- 文件用 `shell.trashItem` 移到回收站，可以还原。Skill 文件夹若是 git 仓库或 Skill 根目录本身，返回 `SKILL_DELETE_UNSAFE`，不删。
+- 包里的扩展跟着包一起卸载（`ipc:packages.remove`）。删除后 Main 让运行中的会话重新加载资源。
+
 ## 回归
 
 `scripts/tests/ipc-channel-sync.test.mjs` — allowlist ↔ `registerHandler` 双向一致。

@@ -1,3 +1,4 @@
+import { shell } from 'electron'
 import { z } from 'zod'
 import { registerHandler, registerHandlerWithSchema } from '../registry'
 import { awaitWslVm } from '../../wsl/wsl-env'
@@ -11,6 +12,8 @@ import { buildPluginAdapters } from '../../../extension-compat/plugin-adapters'
 import { invalidateAdapterCatalog, prepareAdapterCatalog, loadAdapterCatalog } from '../../../extension-compat/adapter-loader'
 import { listMissingRuntimePackages, appendMissingGitPackagesToSettings } from '../../pi-packages-sync'
 import { errorMessage } from '@shared/error-message'
+import { resolveExtensionDeleteTarget } from '../../extension-delete-target'
+import { extensionDeleteSchema } from '../schemas'
 import { mainLabel } from '@shared/main-labels'
 import { getMainUiLanguage } from '@shared/main-language'
 
@@ -69,6 +72,21 @@ export function registerExtensionHandlers(): void {
     })()
     if (!r.ok) configStore.setExtensionOverride(req.extensionId, req.enabled)
     return { extensionId: req.extensionId, enabled: req.enabled }
+  })
+
+  // A global/project extension file or folder goes to the Recycle Bin; package extensions leave with their package.
+  registerHandlerWithSchema('ipc:extensions.delete', extensionDeleteSchema, async (req) => {
+    const cwd = req.workspaceId || workerManager.cwd || configStore.get('currentProject') || null
+    const target = resolveExtensionDeleteTarget(req.extensionId, { agentDir: resolveActiveAgentDir(), cwd })
+    if (!target) return { ok: false, error: 'EXTENSION_DELETE_NOT_ALLOWED' }
+    try {
+      await shell.trashItem(target)
+    } catch (e: unknown) {
+      return { ok: false, error: `TRASH_FAILED: ${errorMessage(e)}` }
+    }
+    invalidateExtensionProbeCache()
+    if (workerManager.isRunning) await workerManager.reloadResources().catch(() => undefined)
+    return { ok: true }
   })
 
   registerHandler('ipc:extensions.missingRuntimePackages', async () => ({

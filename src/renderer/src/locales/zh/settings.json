@@ -930,6 +930,13 @@
     "analyticsDesc": "自愿向 pi 分享使用数据，目前只用于实验性的首次设置。"
   },
   "extensions": {
+    "delete": "删除",
+    "confirmDelete": "确认删除",
+    "deleteTitle": "移到回收站，可以还原",
+    "deleted": "已把 {{name}} 移到回收站",
+    "deleteFailed": "删除失败：{{error}}",
+    "deleteNotAllowed": "只有扩展文件夹里的单个文件或文件夹能在这里删除。",
+    "packageRemoveHint": "随 pi 包安装，在上方 pi 包列表里卸载。",
     "title": "插件",
     "description": "启停 pi 扩展，与终端 pi 共用；切换后当前会话会重新加载。",
     "missingRuntime": "未进 Worker 的扩展",
@@ -1339,6 +1346,14 @@
     }
   },
   "skills": {
+    "delete": "删除",
+    "confirmDelete": "确认删除",
+    "deleted": "已把 {{name}} 移到回收站",
+    "deleteHint": "移到回收站，可以还原。包里带的 Skill 只能关掉，或随包卸载。",
+    "deleteReadOnly": "包里带的 Skill 不能单独删除，可以关掉它，或在“扩展”里卸载整个包。",
+    "deleteUnsafe": "这个 Skill 的文件夹是 git 仓库或 Skill 根目录，为了安全没有删除，请在文件管理器里自己处理。",
+    "deleteUntrusted": "项目还没被信任，不能删除项目里的 Skill。",
+    "deleteFailed": "删除失败：{{error}}",
     "title": "Skills",
     "description": "pi 加载的 Skill，可启停与改显示名。",
     "hint": "",

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { SHOW_CHAT_PAGE_EVENT } from '@renderer/lib/show-chat-page'
 import { toast } from 'sonner'
 import { hydrateBackgroundFromSettings } from '@renderer/lib/theme/background-layer'
 import { ErrorBoundary } from '@renderer/components/app/error-boundary'
@@ -187,6 +188,12 @@ export default function App() {
   useEffect(() => {
     setMainPage('chat')
   }, [currentWorkspace, historySessionFile, ephemeralSandboxDraft])
+
+  useEffect(() => {
+    const onShowChat = () => setMainPage('chat')
+    window.addEventListener(SHOW_CHAT_PAGE_EVENT, onShowChat)
+    return () => window.removeEventListener(SHOW_CHAT_PAGE_EVENT, onShowChat)
+  }, [])
 
   useEffect(() => {
     if (ephemeralSandboxDraft) {

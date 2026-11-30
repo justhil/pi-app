@@ -9,6 +9,7 @@ import { prepareAdapterCatalog } from '../../extension-compat/adapter-loader.js'
 import {
   applySkillOverrideChanges,
   getLiveWorkerSkillCatalog,
+  skillDeleteTarget,
   transferSkill,
   writeSkillDescription,
 } from '../worker-skill-resources.js'
@@ -186,6 +187,14 @@ export async function handleWriteskilldescription(msg: WorkerIncomingMessage, re
     reply({ type: 'writeSkillDescription-done', ok: true, description })
   } catch (e: unknown) {
     reply({ type: 'error', error: `writeSkillDescription failed: ${errorMessage(e)}` })
+  }
+}
+
+export async function handleSkilldeletetarget(msg: WorkerIncomingMessage, reply: WorkerReply): Promise<void> {
+  try {
+    reply({ type: 'skillDeleteTarget-done', ...skillDeleteTarget(String(msg.key || '')) })
+  } catch (e: unknown) {
+    reply({ type: 'error', error: errorMessage(e) })
   }
 }
 

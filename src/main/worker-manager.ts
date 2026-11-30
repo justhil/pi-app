@@ -964,6 +964,10 @@ export class WorkerManager {
     const r = await this.request('transferSkill', { key, target, mode })
     return { ok: r.ok === true, target: r.target as string | undefined, name: r.name as string | undefined }
   }
+  async skillDeleteTarget(key: string): Promise<{ path: string; name: string }> {
+    const r = await this.request('skillDeleteTarget', { key })
+    return { path: String(r.path || ''), name: String(r.name || '') }
+  }
   async getPromptTemplatesList(): Promise<WorkerPromptTemplate[]> {
     const r = await this.request('getPromptTemplatesList')
     return (r.prompts as WorkerPromptTemplate[]) || []

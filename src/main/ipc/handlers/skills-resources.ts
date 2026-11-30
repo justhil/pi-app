@@ -127,6 +127,24 @@ export function registerSkillsResourceHandlers(): void {
     }
   })
 
+  // User/project skills go to the Recycle Bin, so a mistaken delete can be restored.
+  registerHandler('ipc:skills.delete', async (req) => {
+    const key = typeof req?.key === 'string' ? req.key : ''
+    if (!key) return { ok: false, error: 'SKILL_NOT_FOUND' }
+    if (!workerManager.isRunning) return { ok: false, error: 'SKILL_RUNTIME_NOT_READY' }
+    try {
+      // The worker resolves the path from its own catalog; the renderer only names the key.
+      const target = await workerManager.skillDeleteTarget(key)
+      if (!target.path) return { ok: false, error: 'SKILL_NOT_FOUND' }
+      const { shell } = await import('electron')
+      await shell.trashItem(target.path)
+      await workerManager.reloadResources()
+      return { ok: true, name: target.name }
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) }
+    }
+  })
+
   registerHandler('ipc:prompts.list', async () => {
     const cwd = configStore.get('currentProject') || workerManager.cwd || process.cwd()
     const useLiveWorker =

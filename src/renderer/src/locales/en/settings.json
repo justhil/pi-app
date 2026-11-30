@@ -930,6 +930,13 @@
     "analyticsDesc": "Opt in to sharing usage data with pi; currently only used by the experimental first-run setup."
   },
   "extensions": {
+    "delete": "Delete",
+    "confirmDelete": "Confirm delete",
+    "deleteTitle": "Moves it to the Recycle Bin, so it can be restored",
+    "deleted": "Moved {{name}} to the Recycle Bin",
+    "deleteFailed": "Could not delete: {{error}}",
+    "deleteNotAllowed": "Only a file or folder inside an extensions folder can be deleted here.",
+    "packageRemoveHint": "Installed with a pi package. Uninstall it from the pi packages list above.",
     "title": "Extensions",
     "description": "Switch pi extensions on or off, shared with terminal pi; the current session reloads them.",
     "missingRuntime": "Extensions not loaded by Worker",
@@ -1341,6 +1348,14 @@
     }
   },
   "skills": {
+    "delete": "Delete",
+    "confirmDelete": "Confirm delete",
+    "deleted": "Moved {{name}} to the Recycle Bin",
+    "deleteHint": "Moves it to the Recycle Bin, so it can be restored. Skills from a package can only be turned off or removed with the package.",
+    "deleteReadOnly": "This skill comes with a package. Turn it off, or uninstall the whole package under Extensions.",
+    "deleteUnsafe": "This skill folder is a git repository or a skills root, so it was not deleted. Remove it in your file manager instead.",
+    "deleteUntrusted": "Trust the project before deleting its skills.",
+    "deleteFailed": "Could not delete: {{error}}",
     "title": "Skills",
     "description": "Skills pi loads; switch them on or off and rename them.",
     "hint": "",

@@ -59,6 +59,7 @@ const dispatch: Record<string, (msg: WorkerIncomingMessage, reply: WorkerReply) 
   'applySkillOverrides': Catalog.handleApplyskilloverrides,
   'writeSkillDescription': Catalog.handleWriteskilldescription,
   'transferSkill': Catalog.handleTransferskill,
+  'skillDeleteTarget': Catalog.handleSkilldeletetarget,
   'getPromptTemplatesList': Catalog.handleGetprompttemplateslist,
   'getContextPrompts': Catalog.handleGetcontextprompts,
   'reloadResources': Catalog.handleReloadresources,
