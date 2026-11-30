@@ -53,7 +53,13 @@ test('a minimized app shows the popup card, and Open returns to the conversation
     await agent.newSession()
     await agent.send('slow job')
     await win.waitForTimeout(500)
-    await app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.minimize() })
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const w of BrowserWindow.getAllWindows()) {
+        w.minimize()
+        // Bare Xvfb has no window manager to honor X11 IconicState; hide() takes the window out of view instead.
+        if (!w.isMinimized()) w.hide()
+      }
+    })
 
     const popup = await app.waitForEvent('window', { timeout: 20_000 })
     await expect(popup.locator('.card').first()).toContainText('slow job', { timeout: 10_000 })

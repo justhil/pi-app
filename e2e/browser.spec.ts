@@ -68,17 +68,24 @@ async function placeholderRect(window: Page) {
 
 
 async function enablePanel(window: Page) {
+  const address = window.getByRole('combobox', { name: /Address bar|地址栏/ })
+  const launchpadBrowser = window
+    .locator('[data-pi-slot="right-dock-launchpad"]')
+    .getByRole('button', { name: /^(Browser|浏览器)$/ })
   const apply = () =>
     window.evaluate(() => {
       const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { getState: () => Record<string, unknown>; setState: (s: object) => void } } }).__piE2E
       const prefs = { ...(useUIStore.getState().rightPanelPrefs as object), browser: true }
-      useUIStore.setState({ rightPanelPrefs: prefs, activePanel: 'browser', rightPanelCollapsed: false, rightPanelExpandedOnNarrow: true, rightPanelWidth: 560 })
+      useUIStore.setState({ rightPanelPrefs: prefs, rightPanelCollapsed: false, rightPanelExpandedOnNarrow: true, rightPanelWidth: 560 })
     })
   await expect
     .poll(async () => {
       await apply()
+      if ((await launchpadBrowser.count()) > 0) {
+        await launchpadBrowser.first().click().catch(() => {})
+      }
       await window.waitForTimeout(300)
-      return window.getByRole('combobox', { name: /Address bar|地址栏/ }).count()
+      return address.count()
     }, { timeout: 30_000 })
     .toBe(1)
 }
@@ -118,20 +125,7 @@ test.describe('built-in browser panel', () => {
         win.setContentSize(1500, 950)
       })
       await window.waitForFunction(() => !!(window as unknown as { __piE2E?: unknown }).__piE2E, null, { timeout: 45_000 })
-      const enablePanel = () =>
-        window.evaluate(() => {
-          const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { getState: () => Record<string, unknown>; setState: (s: object) => void } } }).__piE2E
-          const prefs = { ...(useUIStore.getState().rightPanelPrefs as object), browser: true }
-          useUIStore.setState({ rightPanelPrefs: prefs, activePanel: 'browser', rightPanelCollapsed: false, rightPanelExpandedOnNarrow: true, rightPanelWidth: 560 })
-        })
-      // The persisted panel prefs load asynchronously after start-up; re-apply until the panel sticks.
-      await expect
-        .poll(async () => {
-          await enablePanel()
-          await window.waitForTimeout(300)
-          return window.getByRole('combobox', { name: /Address bar|地址栏/ }).count()
-        }, { timeout: 30_000 })
-        .toBe(1)
+      await enablePanel(window)
       const address = window.getByRole('combobox', { name: /Address bar|地址栏/ })
       await expect(address).toBeVisible()
       expect(await viewState(app)).toEqual([]) // nothing created until the user navigates

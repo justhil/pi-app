@@ -135,4 +135,4 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - name: E2E smoke (xvfb)
-        run: xvfb-run --auto-servernum --server-args='-screen 0 1280x720x24' npm run test:e2e
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' npm run test:e2e

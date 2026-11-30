@@ -62,7 +62,8 @@ function TimelineScrubberImpl() {
       })
       const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 8
       const atTop = el.scrollTop <= 4
-      setActive(activeMark(tops, el.clientHeight * 0.4, { atTop, atBottom }))
+      // View jumps scroll target rows to `block: 'center'` (~47–50% of viewport height), so keep the reading line just below center.
+      setActive(activeMark(tops, el.clientHeight * 0.55, { atTop, atBottom }))
     }
     function schedule() {
       if (!raf) raf = requestAnimationFrame(measure)

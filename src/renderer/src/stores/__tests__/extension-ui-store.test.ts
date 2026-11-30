@@ -6,6 +6,10 @@ vi.mock('@renderer/lib/ipc-client', () => ({
   ipcClient: { invoke },
 }))
 
+vi.mock('@renderer/lib/extension-ui-channel', () => ({
+  clearExtensionDialogDedupe: vi.fn(),
+}))
+
 vi.mock('@renderer/stores/ui-store', () => ({
   useUIStore: {
     getState: () => ({

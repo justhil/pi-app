@@ -41,17 +41,19 @@ export async function launchCleanApp(
     path.join(configDir, 'pi-desktop.json'),
     JSON.stringify({ language, windowBounds: { width: 1400, height: 900 }, ...opts.config }),
   )
+  const env = { ...process.env, PI_E2E: '1', ELECTRON_DISABLE_SECURITY_WARNINGS: '1', ...(opts.env ?? {}) }
+  delete env.ELECTRON_RUN_AS_NODE
   return electron.launch({
     executablePath: electronExecutable,
     args: [
       mainEntry,
-      '--ozone-platform=x11',
+      ...(process.platform === 'linux' ? ['--ozone-platform=x11'] : []),
       `--lang=${CHROMIUM_LANG[language]}`,
       `--user-data-dir=${configDir}`,
       ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
       ...(opts.args ?? []),
     ],
-    env: { ...process.env, PI_E2E: '1', ELECTRON_DISABLE_SECURITY_WARNINGS: '1', ...(opts.env ?? {}) },
+    env,
     timeout: 60_000,
   })
 }
