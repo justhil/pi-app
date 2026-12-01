@@ -19,9 +19,9 @@ import { createRuntimeSlice } from '@renderer/stores/ui-store-runtime-slice'
 import { workspacePathKey } from '@shared/workspace-path'
 import { isAbortQueueIgnoreActive } from '@renderer/lib/abort-ui-hold'
 import { createSessionSlice, sessionMirror } from '@renderer/stores/ui-store-session-slice'
+import { buildLoadedHistoryPatch } from '@renderer/stores/ui-store-history'
 import {
   applyRunStatePatch,
-  buildLoadedHistoryPatch,
   insertTimelineItemBefore,
   patchTimelineItem,
   pruneEmptyAssistantItems,
