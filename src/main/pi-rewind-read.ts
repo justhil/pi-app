@@ -1,21 +1,31 @@
 /**
- * Read pi-rewind git checkpoints (bounded — avoid N×git on main thread).
+ * Read pi-rewind git checkpoints asynchronously in a single `git for-each-ref` call
+ * (avoids blocking the Electron main thread with N synchronous `git cat-file` processes).
  */
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { runGit } from './git-workspace'
+import { runGitReadOnly } from './git-workspace'
 
 const REF_PREFIX = 'refs/pi-checkpoints/'
 const MAX_CHECKPOINTS = 24
+const RECORD_SEP = '\x1e'
 
-function resolveGitDirFast(cwd: string): string | null {
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await stat(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function resolveGitDirFast(cwd: string): Promise<string | null> {
   try {
     const dotGit = join(cwd, '.git')
-    if (!existsSync(dotGit)) return null
-    const st = statSync(dotGit)
+    const st = await stat(dotGit)
     if (st.isDirectory()) return dotGit
     if (st.isFile()) {
-      const line = readFileSync(dotGit, 'utf8').trim()
+      const line = (await readFile(dotGit, 'utf8')).trim()
       const m = line.match(/^gitdir:\s*(.+)$/i)
       if (m?.[1]) return resolve(cwd, m[1].trim())
     }
@@ -26,23 +36,25 @@ function resolveGitDirFast(cwd: string): string | null {
 }
 
 /** Avoid spawning git on repositories that have never recorded any pi-rewind checkpoint ref. */
-function hasRewindCheckpointRefs(cwd: string): boolean {
-  const gitDir = resolveGitDirFast(cwd)
+async function hasRewindCheckpointRefs(cwd: string): Promise<boolean> {
+  const gitDir = await resolveGitDirFast(cwd)
   if (!gitDir) return false
   try {
-    if (existsSync(join(gitDir, 'refs', 'pi-checkpoints'))) return true
+    if (await pathExists(join(gitDir, 'refs', 'pi-checkpoints'))) return true
     const packedPath = join(gitDir, 'packed-refs')
-    if (existsSync(packedPath)) {
-      const content = readFileSync(packedPath, 'utf8')
+    if (await pathExists(packedPath)) {
+      const content = await readFile(packedPath, 'utf8')
       if (content.includes(REF_PREFIX)) return true
     }
     // Worktrees share common refs under `commondir`.
     const commonFile = join(gitDir, 'commondir')
-    if (existsSync(commonFile)) {
-      const commonDir = resolve(gitDir, readFileSync(commonFile, 'utf8').trim())
-      if (existsSync(join(commonDir, 'refs', 'pi-checkpoints'))) return true
+    if (await pathExists(commonFile)) {
+      const commonDir = resolve(gitDir, (await readFile(commonFile, 'utf8')).trim())
+      if (await pathExists(join(commonDir, 'refs', 'pi-checkpoints'))) return true
       const commonPacked = join(commonDir, 'packed-refs')
-      if (existsSync(commonPacked) && readFileSync(commonPacked, 'utf8').includes(REF_PREFIX)) return true
+      if ((await pathExists(commonPacked)) && (await readFile(commonPacked, 'utf8')).includes(REF_PREFIX)) {
+        return true
+      }
     }
   } catch {
     /* fall through to git when uncertain */
@@ -63,7 +75,7 @@ export type RewindCheckpointRow = {
   worktreeTreeSha: string
 }
 
-function parseCommitMessage(msg: string, refName: string): RewindCheckpointRow | null {
+export function parseCheckpointCommitMessage(msg: string, refName: string): RewindCheckpointRow | null {
   const get = (key: string) => msg.match(new RegExp(`^${key} (.+)$`, 'm'))?.[1]?.trim()
   const sid = get('sessionId')
   const turn = get('turn')
@@ -83,38 +95,33 @@ function parseCommitMessage(msg: string, refName: string): RewindCheckpointRow |
   }
 }
 
-/** List recent checkpoints; caps count and uses one batch cat-file when possible. */
-export function listRewindCheckpoints(cwd: string, sessionId?: string): RewindCheckpointRow[] {
-  if (!hasRewindCheckpointRefs(cwd)) return []
-  const listR = runGit(
+/** List recent checkpoints via a single non-blocking `git for-each-ref` call. */
+export async function listRewindCheckpoints(cwd: string, sessionId?: string): Promise<RewindCheckpointRow[]> {
+  if (!(await hasRewindCheckpointRefs(cwd))) return []
+  const listR = await runGitReadOnly(
     cwd,
-    ['for-each-ref', '--format=%(refname)', 'refs/pi-checkpoints', '--sort=-committerdate'],
-    { timeout: 8000 },
+    [
+      'for-each-ref',
+      `--count=${MAX_CHECKPOINTS}`,
+      '--sort=-committerdate',
+      '--format=%(refname)%00%(contents)%1e',
+      'refs/pi-checkpoints',
+    ],
+    { timeout: 8000, maxBuffer: 2 * 1024 * 1024 },
   )
-  if (!listR.ok) return []
-
-  const refs = listR.stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith(REF_PREFIX))
-    .map((line) => line.slice(REF_PREFIX.length))
-    .slice(0, MAX_CHECKPOINTS)
-
-  if (refs.length === 0) return []
-
-  // Batch: rev-parse all SHAs in one call
-  const verifyArgs = refs.map((r) => `${REF_PREFIX}${r}`).join(' ')
-  const revR = runGit(cwd, ['rev-parse', ...verifyArgs.split(' ').filter(Boolean)], { timeout: 8000 })
-  if (!revR.ok) return []
-  const shas = revR.stdout.split('\n').map((s) => s.trim()).filter(Boolean)
-  if (shas.length !== refs.length) return []
+  if (!listR.ok || !listR.stdout) return []
 
   const out: RewindCheckpointRow[] = []
-  // Single cat-file per checkpoint still heavy — cap already at 24; 3s total budget via short timeout each
-  for (let i = 0; i < refs.length; i++) {
-    const cat = runGit(cwd, ['cat-file', 'commit', shas[i]], { timeout: 2000, maxBuffer: 128 * 1024 })
-    if (!cat.ok) continue
-    const row = parseCommitMessage(cat.stdout, refs[i])
+  for (const rawRecord of listR.stdout.split(RECORD_SEP)) {
+    const record = rawRecord.replace(/^\r?\n/, '')
+    if (!record) continue
+    const nul = record.indexOf('\0')
+    if (nul <= 0) continue
+    const fullRef = record.slice(0, nul).trim()
+    if (!fullRef.startsWith(REF_PREFIX)) continue
+    const refShort = fullRef.slice(REF_PREFIX.length)
+    const body = record.slice(nul + 1)
+    const row = parseCheckpointCommitMessage(body, refShort)
     if (!row) continue
     if (sessionId && row.sessionId !== sessionId) continue
     out.push(row)

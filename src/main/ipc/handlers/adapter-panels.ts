@@ -49,6 +49,9 @@ export function registerAdapterPanelHandlers(): void {
     const cwd = req?.workspaceId ?? configStore.get('currentProject') ?? ''
     const catalog = await prepareAdapterCatalog(cwd, { refresh: req?.refresh === true })
     if (req?.refresh) await workerManager.refreshAdapters(cwd, catalog)
+    if (!req?.refresh && req?.knownRevision && catalog.revision === req.knownRevision) {
+      return { unchanged: true as const, revision: catalog.revision }
+    }
     return catalog
   })
 

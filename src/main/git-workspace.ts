@@ -1,6 +1,7 @@
 import { unquoteGitPath } from '../../packages/shared/git-path'
 import { execFile, execFileSync } from 'child_process'
-import { existsSync, readFileSync, statSync } from 'fs'
+import { existsSync } from 'fs'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'path'
 import { isWslWindowsPath } from '@shared/wsl-path'
 import { isSshWindowsPath } from './ssh/ssh-exec'
@@ -186,28 +187,39 @@ export type GitWorkspaceSnapshot = {
 }
 
 const UNTRACKED_DIFF_MAX_BYTES = 256 * 1024
+const UNTRACKED_DIFF_MAX_FILES = 64
+const UNTRACKED_DIFF_MAX_TOTAL_BYTES = 2 * 1024 * 1024
 
-function untrackedPatch(cwd: string, relPath: string): string {
-  if (isSshWindowsPath(cwd)) return ''
+async function untrackedPatch(
+  cwd: string,
+  relPath: string,
+  remainingBytes: number,
+): Promise<{ patch: string; bytes: number }> {
+  if (isSshWindowsPath(cwd) || remainingBytes <= 0) return { patch: '', bytes: 0 }
   const abs = join(cwd, relPath)
-  if (!existsSync(abs)) return ''
-  const stat = statSync(abs)
-  if (!stat.isFile() || stat.size > UNTRACKED_DIFF_MAX_BYTES) return ''
-  const buf = readFileSync(abs)
-  if (buf.includes(0)) return ''
-  const text = buf.toString('utf8').replace(/\r\n/g, '\n')
-  if (text.length === 0) return ''
-  const trimmed = text.endsWith('\n') ? text.slice(0, -1) : text
-  const lines = trimmed.split('\n')
-  return [
-    `diff --git a/${relPath} b/${relPath}`,
-    'new file mode 100644',
-    '--- /dev/null',
-    `+++ b/${relPath}`,
-    `@@ -0,0 +1,${lines.length} @@`,
-    ...lines.map((line) => `+${line}`),
-    '',
-  ].join('\n')
+  try {
+    const fileStat = await stat(abs)
+    const cap = Math.min(UNTRACKED_DIFF_MAX_BYTES, remainingBytes)
+    if (!fileStat.isFile() || fileStat.size === 0 || fileStat.size > cap) return { patch: '', bytes: 0 }
+    const buf = await readFile(abs)
+    if (buf.includes(0)) return { patch: '', bytes: 0 }
+    const text = buf.toString('utf8').replace(/\r\n/g, '\n')
+    if (text.length === 0) return { patch: '', bytes: 0 }
+    const trimmed = text.endsWith('\n') ? text.slice(0, -1) : text
+    const lines = trimmed.split('\n')
+    const patch = [
+      `diff --git a/${relPath} b/${relPath}`,
+      'new file mode 100644',
+      '--- /dev/null',
+      `+++ b/${relPath}`,
+      `@@ -0,0 +1,${lines.length} @@`,
+      ...lines.map((line) => `+${line}`),
+      '',
+    ].join('\n')
+    return { patch, bytes: buf.byteLength }
+  } catch {
+    return { patch: '', bytes: 0 }
+  }
 }
 
 function untrackedPathsFromStatus(status: string): string[] {
@@ -218,6 +230,33 @@ function untrackedPathsFromStatus(status: string): string[] {
     if (path && !path.endsWith('/')) out.push(path)
   }
   return out
+}
+
+async function collectUntrackedPatches(cwd: string, status: string): Promise<string[]> {
+  const paths = untrackedPathsFromStatus(status).slice(0, UNTRACKED_DIFF_MAX_FILES)
+  if (paths.length === 0) return []
+  const extras: string[] = []
+  let remaining = UNTRACKED_DIFF_MAX_TOTAL_BYTES
+  for (const relPath of paths) {
+    if (remaining <= 0) break
+    const { patch, bytes } = await untrackedPatch(cwd, relPath, remaining)
+    if (patch) {
+      extras.push(patch)
+      remaining -= bytes
+    }
+  }
+  return extras
+}
+
+function parseBranchFromPorcelainStatus(status: string): string | null {
+  const firstLine = status.split(/\r?\n/, 1)[0] || ''
+  if (!firstLine.startsWith('## ')) return null
+  const head = firstLine.slice(3).trim()
+  if (!head) return null
+  if (/^(?:No commits yet|Initial commit) on /i.test(head)) return ''
+  if (/^HEAD(?:\s|$)/.test(head)) return 'HEAD'
+  const branch = head.split('...')[0]?.replace(/\s+\[[^\]]*\]$/, '').trim()
+  return branch || null
 }
 
 export async function readGitWorkspaceSnapshot(cwd: string): Promise<GitWorkspaceSnapshot> {
@@ -233,14 +272,12 @@ export async function readGitWorkspaceSnapshot(cwd: string): Promise<GitWorkspac
     }
   }
 
-  const [branchR, diffR, stagedR, statusR, logR] = await Promise.all([
-    runGitReadOnly(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 3000 }),
+  const [diffR, stagedR, statusR, logR] = await Promise.all([
     runGitReadOnly(cwd, ['diff'], { timeout: 10000 }),
     runGitReadOnly(cwd, ['diff', '--cached'], { timeout: 10000 }),
     runGitReadOnly(cwd, ['status', '--porcelain', '-b', '-uall'], { timeout: 5000 }),
     runGitReadOnly(cwd, ['log', '--oneline', '-12'], { timeout: 5000 }),
   ])
-  const branch = branchR.ok ? branchR.stdout.trim() : ''
   const stagedRaw = stagedR.ok ? stagedR.stdout : ''
   const status = statusR.ok ? statusR.stdout : ''
   const log = logR.ok ? logR.stdout.trim() : ''
@@ -250,9 +287,14 @@ export async function readGitWorkspaceSnapshot(cwd: string): Promise<GitWorkspac
     return { isRepo: false, branch: '', raw: '', stagedRaw: '', status: '', log: '', message: diffR.message }
   }
 
-  const extras = untrackedPathsFromStatus(status)
-    .map((path) => untrackedPatch(cwd, path))
-    .filter(Boolean)
+  const parsedBranch = parseBranchFromPorcelainStatus(status)
+  let branch = parsedBranch ?? ''
+  if (parsedBranch === null) {
+    const branchR = await runGitReadOnly(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 3000 })
+    branch = branchR.ok ? branchR.stdout.trim() : ''
+  }
+
+  const extras = await collectUntrackedPatches(cwd, status)
   if (extras.length) raw = [raw.trimEnd(), ...extras].filter(Boolean).join('\n')
 
   return { isRepo: true, branch, raw, stagedRaw, status, log }
@@ -261,11 +303,17 @@ export async function readGitWorkspaceSnapshot(cwd: string): Promise<GitWorkspac
 /** Working tree (staged + unstaged + untracked text files) against HEAD, for the phone's review view. */
 export async function readGitDiffVsHead(cwd: string): Promise<{ isRepo: boolean; branch: string; raw: string; message?: string }> {
   if (!isGitRepository(cwd)) return { isRepo: false, branch: '', raw: '', message: mainLabel(getMainUiLanguage(), 'git.notRepo') }
-  const [branchR, headR, statusR] = await Promise.all([
-    runGitReadOnly(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 3000 }),
+  const [headR, statusR] = await Promise.all([
     runGitReadOnly(cwd, ['diff', 'HEAD', '--no-color', '--no-ext-diff'], { timeout: 10000, maxBuffer: 32 * 1024 * 1024 }),
-    runGitReadOnly(cwd, ['status', '--porcelain', '-uall'], { timeout: 5000 }),
+    runGitReadOnly(cwd, ['status', '--porcelain', '-b', '-uall'], { timeout: 5000 }),
   ])
+  const statusText = statusR.ok ? statusR.stdout : ''
+  const parsedBranch = parseBranchFromPorcelainStatus(statusText)
+  let branch = parsedBranch ?? ''
+  if (parsedBranch === null) {
+    const branchR = await runGitReadOnly(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'], { timeout: 3000 })
+    branch = branchR.ok ? branchR.stdout.trim() : ''
+  }
   let raw = headR.ok ? headR.stdout : ''
   // A repository without commits has no HEAD: show what is staged plus the working tree.
   if (!headR.ok) {
@@ -275,11 +323,9 @@ export async function readGitDiffVsHead(cwd: string): Promise<{ isRepo: boolean;
     ])
     raw = [staged.ok ? staged.stdout : '', unstaged.ok ? unstaged.stdout : ''].filter(Boolean).join('\n')
   }
-  const extras = untrackedPathsFromStatus(statusR.ok ? statusR.stdout : '')
-    .map((path) => untrackedPatch(cwd, path))
-    .filter(Boolean)
+  const extras = await collectUntrackedPatches(cwd, statusText)
   if (extras.length) raw = [raw.trimEnd(), ...extras].filter(Boolean).join('\n')
-  return { isRepo: true, branch: branchR.ok ? branchR.stdout.trim() : '', raw }
+  return { isRepo: true, branch, raw }
 }
 
 /** 选择性暂存 hunk：patch 来自已读真实 git diff，git apply --cached --recount */

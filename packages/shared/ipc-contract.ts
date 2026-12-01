@@ -369,7 +369,10 @@ export interface EventsSubscribeResponse { subscriptionId: string }
 
 // ── IPC Method Map ──
 export interface IpcMethodMap {
-  'adapters.json.catalog': { request: { workspaceId?: string; refresh?: boolean }; response: AdapterCatalog }
+  'adapters.json.catalog': {
+    request: { workspaceId?: string; refresh?: boolean; knownRevision?: string }
+    response: AdapterCatalog | { unchanged: true; revision: string }
+  }
   'adapters.catalog': { request: { workspaceId?: string; refresh?: boolean }; response: { adapters: Array<{ id: string; pluginId: string; displayName: string; adapterJson?: AdapterCatalog['adapters'][number] }>; errors?: AdapterCatalog['errors'] } }
   'adapter.config.get': { request: { adapterId: string; workspaceId?: string }; response: { view: Record<string, unknown> } }
   'adapter.config.set': { request: { adapterId: string; workspaceId?: string; patch: Record<string, unknown> }; response: { view: Record<string, unknown> } }
