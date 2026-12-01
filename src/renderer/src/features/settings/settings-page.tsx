@@ -77,7 +77,7 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ]
 
-const WIDE_PAGES: SettingsPage[] = ['appearance', 'rightPanels', 'pi', 'purge', 'models', 'skills', 'prompts', 'extensions', 'mcp', 'routing', 'adapters', 'usage']
+const WIDE_PAGES: SettingsPage[] = ['appearance', 'rightPanels', 'pi', 'purge', 'models', 'skills', 'prompts', 'extensions', 'mcp', 'adapters', 'usage']
 
 export function SettingsPage() {
   const { t } = useTranslation()

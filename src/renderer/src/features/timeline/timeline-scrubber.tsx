@@ -1,9 +1,20 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { getTimelineScrollEl } from './timeline-scroll-bridge'
 import { requestTimelineViewEntry } from './timeline-view-jump'
-import { activeMark, magnify, markY, nearestMark, scrubberMarks } from './timeline-scrubber-model'
+import { activeMark, magnify, markY, nearestMark, sameScrubberMarks, scrubberMarks, type ScrubberMark } from './timeline-scrubber-model'
+
+function useStableScrubberMarks(): ScrubberMark[] {
+  const cacheRef = useRef<{ items: unknown; marks: ScrubberMark[] }>({ items: null, marks: [] })
+  return useUIStore((s) => {
+    if (cacheRef.current.items === s.timelineItems) return cacheRef.current.marks
+    const next = scrubberMarks(s.timelineItems)
+    const marks = sameScrubberMarks(cacheRef.current.marks, next) ? cacheRef.current.marks : next
+    cacheRef.current = { items: s.timelineItems, marks }
+    return marks
+  })
+}
 
 /**
  * Quick navigation through the user's own messages: one mark per user message on a thin
@@ -13,8 +24,7 @@ import { activeMark, magnify, markY, nearestMark, scrubberMarks } from './timeli
  */
 function TimelineScrubberImpl() {
   const { t } = useTranslation()
-  const items = useUIStore((s) => s.timelineItems)
-  const marks = useMemo(() => scrubberMarks(items), [items])
+  const marks = useStableScrubberMarks()
   const railRef = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(0)
   const [active, setActive] = useState(0)

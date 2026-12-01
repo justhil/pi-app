@@ -92,11 +92,15 @@ function CodeBlock({
   const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined')
   const lang = /language-([\w-]+)/.exec(className || '')?.[1] || ''
   const code = String(children ?? '').replace(/\n$/, '')
-  const lineCount = code.split('\n').length
+  const lines = useMemo(() => code.split('\n'), [code])
+  const lineCount = lines.length
   const needsFold = !streaming && lineCount > CODE_FOLD_THRESHOLD_LINES
   const expanded = userExpanded ?? !needsFold
   const isCollapsed = needsFold && !expanded
   const isExpandedFoldable = needsFold && expanded
+  const visibleCode = isCollapsed
+    ? lines.slice(0, CODE_FOLD_THRESHOLD_LINES).join('\n')
+    : code
   const themeRev = useCodeHighlightRevision()
 
   useEffect(() => {
@@ -107,18 +111,18 @@ function CodeBlock({
   }, [nearViewport, streaming, lang, code])
 
   useEffect(() => {
-    if (streaming || !lang || !code || !nearViewport) {
+    if (streaming || !lang || !visibleCode || !nearViewport) {
       setHtml(null)
       return
     }
     let cancelled = false
-    void highlightCodeToHtml(code, lang).then((res) => {
-      if (!cancelled) setHtml(res)
+    void highlightCodeToHtml(visibleCode, lang).then((res) => {
+      if (!cancelled) setHtml(res ? sanitizeHtml(res) : null)
     })
     return () => {
       cancelled = true
     }
-  }, [code, lang, streaming, themeRev, nearViewport])
+  }, [visibleCode, lang, streaming, themeRev, nearViewport])
 
   const copy = () => {
     navigator.clipboard.writeText(code).then(() => {
@@ -187,7 +191,7 @@ function CodeBlock({
               'native-code-shiki px-3 py-2.5 text-[12.5px] leading-[1.55] font-mono [&_pre]:m-0 [&_pre]:bg-transparent [&_pre]:overflow-x-auto [&_code]:text-[12.5px]',
               isCollapsed ? 'code-surface-fade-mask max-h-[19.25rem] overflow-hidden' : 'overflow-x-auto overflow-y-visible',
             )}
-            dangerouslySetInnerHTML={{ __html: sanitizeHtml(html) }}
+            dangerouslySetInnerHTML={{ __html: html }}
           />
         ) : (
           <pre

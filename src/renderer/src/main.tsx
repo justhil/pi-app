@@ -14,7 +14,9 @@ ensureExtensionUIChannel()
 ensureAppUpdateNotify()
 
 performance.mark('pi:boot-script')
-const App = React.lazy(() => import('./app/app'))
+// Kick off fetching & compiling the main app bundle in parallel with startup IPC hydration.
+const appModulePromise = import('./app/app')
+const App = React.lazy(() => appModulePromise)
 
 /** Fade out and drop the cold-start splash from index.html (never blocks the UI for long). */
 function dismissBootSplash(): void {

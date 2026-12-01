@@ -71,7 +71,6 @@ vi.mock('../../worker-manager', () => ({
   },
 }))
 
-vi.mock('../../sqlite-index', () => ({ sqliteIndex: { upsertWorkspace: vi.fn() } }))
 vi.mock('../../window', () => ({ getMainWindow: vi.fn(() => null) }))
 vi.mock('../../git-workspace-watch', () => ({ refreshGitWorkspaceWatch: vi.fn(async () => {}) }))
 vi.mock('../../remote-project-registry', () => ({ invalidateKnownRemoteProjects: vi.fn() }))

@@ -39,7 +39,8 @@ vi.mock('@renderer/stores/ui-store', () => ({
     setState: () => {},
   }),
 }))
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (k: string) => k }),
 }))
 
