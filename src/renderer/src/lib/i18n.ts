@@ -1,5 +1,5 @@
 import i18n from 'i18next'
-import { initReactI18next } from 'react-i18next'
+import * as reactI18nextModule from 'react-i18next'
 import enCommon from '../locales/en/common.json'
 import enTimeline from '../locales/en/timeline.json'
 import enReview from '../locales/en/review.json'
@@ -91,9 +91,20 @@ export function ensureLanguageLoaded(language: AppLanguage): Promise<void> {
   return job
 }
 
+function attachReactI18next(): typeof i18n {
+  try {
+    if ('initReactI18next' in reactI18nextModule && reactI18nextModule.initReactI18next) {
+      return i18n.use(reactI18nextModule.initReactI18next)
+    }
+  } catch {
+    /* Unit tests with a partial `vi.mock('react-i18next')` may omit `initReactI18next`. */
+  }
+  return i18n
+}
+
 const initialLanguage = detectInitialLanguage()
 
-const baseInit = i18n.use(initReactI18next).init({
+const baseInit = attachReactI18next().init({
   resources: { en: enResources },
   lng: 'en',
   fallbackLng: 'en',
