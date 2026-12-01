@@ -74,6 +74,7 @@
     "zustand": "^5.0.14"
   },
   "overrides": {
+    "cross-spawn": "^7.1.2",
     "@earendil-works/pi-coding-agent": {
       "undici": "^8.10.2"
     }
