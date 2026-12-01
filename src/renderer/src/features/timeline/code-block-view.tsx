@@ -58,7 +58,7 @@ function CodeBlockViewImpl({
   useEffect(() => {
     let cancelled = false
     highlightCodeToHtml(visible, lang).then((h) => {
-      if (!cancelled) setHtml(h)
+      if (!cancelled) setHtml(h ? sanitizeHtml(h) : null)
     })
     return () => {
       cancelled = true
@@ -108,7 +108,7 @@ function CodeBlockViewImpl({
         {html != null ? (
           <div
             className="px-2.5 py-2 [&_pre]:m-0 [&_pre]:bg-transparent [&_code]:text-[11.5px]"
-            dangerouslySetInnerHTML={{ __html: sanitizeHtml(html) }}
+            dangerouslySetInnerHTML={{ __html: html }}
           />
         ) : (
           <pre className="px-2.5 py-2 font-mono text-foreground-secondary whitespace-pre-wrap break-all">

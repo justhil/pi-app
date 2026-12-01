@@ -1,19 +1,5 @@
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
-import zhCommon from '../locales/zh/common.json'
-import zhTimeline from '../locales/zh/timeline.json'
-import zhReview from '../locales/zh/review.json'
-import zhSettings from '../locales/zh/settings.json'
-import zhComposer from '../locales/zh/composer.json'
-import zhContext from '../locales/zh/context.json'
-import zhAdapters from '../locales/zh/adapters.json'
-import zhRun from '../locales/zh/run.json'
-import zhExtension from '../locales/zh/extension.json'
-import zhFiles from '../locales/zh/files.json'
-import zhUpdate from '../locales/zh/update.json'
-import zhBrowser from '../locales/zh/browser.json'
-import zhSsh from '../locales/zh/ssh.json'
-import zhCanvas from '../locales/zh/canvas.json'
 import enCommon from '../locales/en/common.json'
 import enTimeline from '../locales/en/timeline.json'
 import enReview from '../locales/en/review.json'
@@ -28,34 +14,6 @@ import enUpdate from '../locales/en/update.json'
 import enBrowser from '../locales/en/browser.json'
 import enSsh from '../locales/en/ssh.json'
 import enCanvas from '../locales/en/canvas.json'
-import ruCommon from '../locales/ru/common.json'
-import ruTimeline from '../locales/ru/timeline.json'
-import ruReview from '../locales/ru/review.json'
-import ruSettings from '../locales/ru/settings.json'
-import ruComposer from '../locales/ru/composer.json'
-import ruContext from '../locales/ru/context.json'
-import ruAdapters from '../locales/ru/adapters.json'
-import ruRun from '../locales/ru/run.json'
-import ruExtension from '../locales/ru/extension.json'
-import ruFiles from '../locales/ru/files.json'
-import ruUpdate from '../locales/ru/update.json'
-import ruBrowser from '../locales/ru/browser.json'
-import ruSsh from '../locales/ru/ssh.json'
-import ruCanvas from '../locales/ru/canvas.json'
-import jaCommon from '../locales/ja/common.json'
-import jaTimeline from '../locales/ja/timeline.json'
-import jaReview from '../locales/ja/review.json'
-import jaSettings from '../locales/ja/settings.json'
-import jaComposer from '../locales/ja/composer.json'
-import jaContext from '../locales/ja/context.json'
-import jaAdapters from '../locales/ja/adapters.json'
-import jaRun from '../locales/ja/run.json'
-import jaExtension from '../locales/ja/extension.json'
-import jaFiles from '../locales/ja/files.json'
-import jaUpdate from '../locales/ja/update.json'
-import jaBrowser from '../locales/ja/browser.json'
-import jaSsh from '../locales/ja/ssh.json'
-import jaCanvas from '../locales/ja/canvas.json'
 import { ipcClient } from './ipc-client'
 
 export type AppLanguage = 'zh' | 'en' | 'ru' | 'ja'
@@ -83,79 +41,83 @@ function applyDocumentLanguage(language: AppLanguage): void {
   document.documentElement.lang = DOCUMENT_LANG[language]
 }
 
-const i18nInitialization = i18n.use(initReactI18next).init({
-  resources: {
-    zh: {
-      common: zhCommon,
-      timeline: zhTimeline,
-      review: zhReview,
-      settings: zhSettings,
-      composer: zhComposer,
-      context: zhContext,
-      adapters: zhAdapters,
-      run: zhRun,
-      extension: zhExtension,
-      files: zhFiles,
-      update: zhUpdate,
-      browser: zhBrowser,
-      ssh: zhSsh,
-      canvas: zhCanvas,
-    },
-    en: {
-      common: enCommon,
-      timeline: enTimeline,
-      review: enReview,
-      settings: enSettings,
-      composer: enComposer,
-      context: enContext,
-      adapters: enAdapters,
-      run: enRun,
-      extension: enExtension,
-      files: enFiles,
-      update: enUpdate,
-      browser: enBrowser,
-      ssh: enSsh,
-      canvas: enCanvas,
-    },
-    ru: {
-      common: ruCommon,
-      timeline: ruTimeline,
-      review: ruReview,
-      settings: ruSettings,
-      composer: ruComposer,
-      context: ruContext,
-      adapters: ruAdapters,
-      run: ruRun,
-      extension: ruExtension,
-      files: ruFiles,
-      update: ruUpdate,
-      browser: ruBrowser,
-      ssh: ruSsh,
-      canvas: ruCanvas,
-    },
-    ja: {
-      common: jaCommon,
-      timeline: jaTimeline,
-      review: jaReview,
-      settings: jaSettings,
-      composer: jaComposer,
-      context: jaContext,
-      adapters: jaAdapters,
-      run: jaRun,
-      extension: jaExtension,
-      files: jaFiles,
-      update: jaUpdate,
-      browser: jaBrowser,
-      ssh: jaSsh,
-      canvas: jaCanvas,
-    },
-  },
-  lng: detectInitialLanguage(),
+const enResources = {
+  common: enCommon,
+  timeline: enTimeline,
+  review: enReview,
+  settings: enSettings,
+  composer: enComposer,
+  context: enContext,
+  adapters: enAdapters,
+  run: enRun,
+  extension: enExtension,
+  files: enFiles,
+  update: enUpdate,
+  browser: enBrowser,
+  ssh: enSsh,
+  canvas: enCanvas,
+}
+
+type LocaleBundle = Record<string, Record<string, unknown>>
+
+const BUNDLE_LOADERS: Record<Exclude<AppLanguage, 'en'>, () => Promise<LocaleBundle>> = {
+  zh: () => import('../locales/bundle-zh').then((m) => m.zhResources),
+  ru: () => import('../locales/bundle-ru').then((m) => m.ruResources),
+  ja: () => import('../locales/bundle-ja').then((m) => m.jaResources),
+}
+
+const loadedLanguages = new Set<AppLanguage>(['en'])
+const pendingLoads = new Map<AppLanguage, Promise<void>>()
+
+function registerLanguageBundle(language: AppLanguage, bundle: LocaleBundle): void {
+  for (const [namespace, table] of Object.entries(bundle)) {
+    i18n.addResourceBundle(language, namespace, table, true, true)
+  }
+  loadedLanguages.add(language)
+}
+
+export function ensureLanguageLoaded(language: AppLanguage): Promise<void> {
+  if (loadedLanguages.has(language)) return Promise.resolve()
+  const inflight = pendingLoads.get(language)
+  if (inflight) return inflight
+  const loader = BUNDLE_LOADERS[language as Exclude<AppLanguage, 'en'>]
+  const job = loader()
+    .then((bundle) => registerLanguageBundle(language, bundle))
+    .catch((err: unknown) => {
+      pendingLoads.delete(language)
+      console.warn(`[i18n] Failed to load ${language} locale bundle`, err)
+    })
+  pendingLoads.set(language, job)
+  return job
+}
+
+const initialLanguage = detectInitialLanguage()
+
+const baseInit = i18n.use(initReactI18next).init({
+  resources: { en: enResources },
+  lng: 'en',
   fallbackLng: 'en',
   defaultNS: 'common',
   interpolation: {
     escapeValue: false,
   },
+})
+
+const rawChangeLanguage = i18n.changeLanguage.bind(i18n)
+i18n.changeLanguage = (async (lng?: string, callback?: Parameters<typeof rawChangeLanguage>[1]) => {
+  if (lng) {
+    const normalized = normalizeAppLanguage(lng, 'en')
+    await ensureLanguageLoaded(normalized)
+  }
+  return rawChangeLanguage(lng, callback)
+}) as typeof i18n.changeLanguage
+
+const i18nInitialization = baseInit.then(async () => {
+  if (initialLanguage !== 'en') {
+    await ensureLanguageLoaded(initialLanguage)
+    await rawChangeLanguage(initialLanguage)
+  }
+  applyDocumentLanguage(initialLanguage)
 })
 
 i18n.on('languageChanged', (language) => {

@@ -5,12 +5,8 @@ import {
   dedupeAdjacentUserMessages,
   sanitizeHistoryTimeline,
 } from '@renderer/lib/timeline-dedupe'
-import { projectTimelineItems } from '@shared/timeline-projection'
-import { mergeLiveTimelineWithHistoryTail } from '@renderer/lib/merge-live-history-timeline'
-import { resolveMergedStreamingAssistantId } from '@renderer/lib/streaming-timeline-preserve'
-import { isViewingWorkerBoundSession } from '@renderer/lib/session-worker-sync'
-import { normalizeSessionFileKey, sessionFilesEqual } from '@renderer/lib/session-file-key'
-import type { FileChange, TimelineItem, UIState } from '@renderer/stores/ui-store-types'
+import { normalizeSessionFileKey } from '@renderer/lib/session-file-key'
+import type { TimelineItem, UIState } from '@renderer/stores/ui-store-types'
 import {
   clearStreamPendingFor,
   deleteStreamPendingForId,
@@ -25,6 +21,7 @@ import { isAbortQueueIgnoreActive } from '@renderer/lib/abort-ui-hold'
 import { createSessionSlice, sessionMirror } from '@renderer/stores/ui-store-session-slice'
 import {
   applyRunStatePatch,
+  buildLoadedHistoryPatch,
   insertTimelineItemBefore,
   patchTimelineItem,
   pruneEmptyAssistantItems,
@@ -104,66 +101,7 @@ export const useUIStore = create<UIState>()(
   },
   loadHistoryItems: (items: TimelineItem[]) => {
     flushStreamPendingSync(get, set)
-    const {
-      timelineItems,
-      lastModel,
-      lastThinking,
-      runState,
-      streamingAssistantId,
-      historySessionFile,
-      workerLiveSnapshot,
-      sessionRuntimeRunning,
-      optimisticPendingUserText,
-      agentTurnBootstrapping,
-    } = get()
-    const viewingWorkerSession = isViewingWorkerBoundSession(historySessionFile, workerLiveSnapshot.sessionFile)
-    let runtimeHere = false
-    if (historySessionFile && sessionRuntimeRunning) {
-      const viewKey = normalizeSessionFileKey(historySessionFile)
-      runtimeHere =
-        sessionRuntimeRunning[historySessionFile] === true ||
-        sessionRuntimeRunning[viewKey] === true ||
-        Object.entries(sessionRuntimeRunning).some(
-          ([runtimeKey, running]) => running && sessionFilesEqual(runtimeKey, historySessionFile),
-        )
-    }
-    const localTurn =
-      streamingAssistantId != null ||
-      optimisticPendingUserText != null ||
-      agentTurnBootstrapping === true
-    // Only keep running when *this* session is actually live.
-    // Do NOT use residual runState.status alone — that re-lit "running" after switch
-    // whenever history finished loading (race: A still running globally, B's loadHistory).
-    const keepRunning =
-      runtimeHere ||
-      localTurn ||
-      (viewingWorkerSession && workerLiveSnapshot.status === 'running')
-    const history = sanitizeHistoryTimeline(items)
-    const cleaned = projectTimelineItems(
-      keepRunning
-        ? mergeLiveTimelineWithHistoryTail(history, timelineItems, [], { preserveLivePrefix: false })
-        : history,
-    )
-    set({
-      timelineItems: cleaned,
-      streamingAssistantId: keepRunning
-        ? resolveMergedStreamingAssistantId(cleaned, timelineItems, streamingAssistantId)
-        : null,
-      fileChanges: [],
-      runState: {
-        ...runState,
-        status: keepRunning ? 'running' : 'idle',
-        ...(keepRunning ? {} : {
-          activeTool: undefined,
-          activeToolStatus: undefined,
-          activeRunId: undefined,
-          toolCount: 0,
-          errorCount: 0,
-        }),
-        model: runState.model ?? lastModel ?? undefined,
-        thinkingLevel: runState.thinkingLevel ?? lastThinking ?? undefined,
-      },
-    })
+    set(buildLoadedHistoryPatch(get(), items))
   },
   prependHistoryItems: (items) =>
     set((s) => {

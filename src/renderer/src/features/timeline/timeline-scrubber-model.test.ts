@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeMark, magnify, markY, nearestMark, previewText, scrubberMarks } from './timeline-scrubber-model'
+import { activeMark, magnify, markY, nearestMark, previewText, sameScrubberMarks, scrubberMarks } from './timeline-scrubber-model'
 
 describe('scrubberMarks', () => {
   it('keeps only real user messages, with a one-line preview', () => {
@@ -17,6 +17,13 @@ describe('scrubberMarks', () => {
   })
   it('shortens long text', () => {
     expect(previewText('x'.repeat(100), 10)).toBe(`${'x'.repeat(9)}…`)
+  })
+  it('compares mark lists structurally so streaming assistant text keeps reference stability', () => {
+    const a = [{ id: 'u1', entryId: 'e1', preview: 'hello' }]
+    const b = [{ id: 'u1', entryId: 'e1', preview: 'hello' }]
+    const c = [{ id: 'u1', entryId: 'e1', preview: 'changed' }]
+    expect(sameScrubberMarks(a, b)).toBe(true)
+    expect(sameScrubberMarks(a, c)).toBe(false)
   })
 })
 
