@@ -277,7 +277,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
       {openDrawer === 'brush' ? (
         <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-background/96 px-3 py-2 text-[11px] text-foreground shadow-xl backdrop-blur-md">
           <span className="font-medium text-foreground-secondary">
-            {props.toolMode === 'highlighter' ? '荧光笔' : '钢笔'}
+            {props.toolMode === 'highlighter' ? t('canvas:hud.highlighter', '荧光笔') : t('canvas:hud.pen', '钢笔')}
           </span>
           <div className="flex items-center gap-1">
             {(props.toolMode === 'highlighter' ? HIGHLIGHTER_COLOR_PRESETS : INK_COLOR_PRESETS).map((c) => {
@@ -287,8 +287,8 @@ export function BoardFloatingHud(props: BoardHudProps) {
                 <button
                   key={c.id}
                   type="button"
-                  title={c.label}
-                  aria-label={c.label}
+                  title={t(`canvas:ink.color.${c.id}`, c.label)}
+                  aria-label={t(`canvas:ink.color.${c.id}`, c.label)}
                   onClick={() =>
                     props.toolMode === 'highlighter'
                       ? props.onHighlighterColorChange(c.value)
@@ -341,7 +341,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
                 if (props.toolMode === 'highlighter') props.onHighlighterSizeChange(v)
                 else props.onInkSizeChange(v)
               }}
-              aria-label="笔刷粗细"
+              aria-label={t('canvas:hud.brushSize', '笔刷粗细')}
               className="h-1.5 w-16 accent-foreground"
             />
           </div>
@@ -349,7 +349,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
           <button
             type="button"
             onClick={() => props.onPenOnlyDrawChange(!props.penOnlyDraw)}
-            title="开启后：手写笔落笔直接书写，单指触摸直接拖动画布，双指捏合缩放"
+            title={t('canvas:hud.stylusOnlyHint', '开启后：手写笔落笔直接书写，单指触摸直接拖动画布，双指捏合缩放')}
             className={cn(
               'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[10.5px] transition-colors',
               props.penOnlyDraw
@@ -358,18 +358,18 @@ export function BoardFloatingHud(props: BoardHudProps) {
             )}
           >
             <StylusOnlyGlyph className="h-3 w-3" />
-            <span>仅笔书写</span>
+            <span>{t('canvas:hud.stylusOnly', '仅笔书写')}</span>
           </button>
           {props.pressureStatus !== 'idle' ? (
             <span
               title={
                 props.pressureStatus === 'real'
-                  ? '已检测到真实手写笔压感'
-                  : '当前输入未提供硬件压感（已启用速度模拟压感；数位板请确认驱动已开启 Windows Ink）'
+                  ? t('canvas:hud.pressureReal', '已检测到真实手写笔压感')
+                  : t('canvas:hud.pressureSimulated', '当前输入未提供硬件压感（已启用速度模拟压感；数位板请确认驱动已开启 Windows Ink）')
               }
               className="rounded border border-border/50 bg-[var(--bg-1)] px-1.5 py-0.5 text-[10px] text-foreground-secondary"
             >
-              {props.pressureStatus === 'real' ? '压感: 硬件' : '压感: 模拟'}
+              {props.pressureStatus === 'real' ? t('canvas:hud.pressureHardware', '压感: 硬件') : t('canvas:hud.pressureSim', '压感: 模拟')}
             </span>
           ) : null}
         </div>
@@ -399,7 +399,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
               )}
             >
               {item.icon}
-              <span>{item.label}</span>
+              <span>{t(`canvas:hud.shape.${item.id}`, item.label)}</span>
             </button>
           ))}
           <div className="mx-1 h-4 w-px bg-border/60" />
@@ -408,7 +408,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
               <button
                 key={c.id}
                 type="button"
-                title={c.label}
+                title={t(`canvas:ink.color.${c.id}`, c.label)}
                 onClick={() => props.onInkColorChange(c.value)}
                 className={cn(
                   'flex h-5 w-5 items-center justify-center rounded-full border',
@@ -435,7 +435,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
                   : 'text-foreground-secondary hover:text-foreground',
               )}
             >
-              整笔擦
+              {t('canvas:hud.eraseStroke', '整笔擦')}
             </button>
             <button
               type="button"
@@ -447,7 +447,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
                   : 'text-foreground-secondary hover:text-foreground',
               )}
             >
-              局部笔刷擦
+              {t('canvas:hud.eraseBrush', '局部笔刷擦')}
             </button>
           </div>
           <div className="flex items-center gap-1">
@@ -474,7 +474,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
               onChange={(e) => props.onAllowEraseAiChange(e.target.checked)}
               className="h-3 w-3 accent-foreground"
             />
-            <span>允许擦除 AI 批改</span>
+            <span>{t('canvas:hud.allowEraseAi', '允许擦除 AI 批改')}</span>
           </label>
           <div className="h-4 w-px bg-border/60" />
           <button
@@ -487,7 +487,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
             className="inline-flex h-6 items-center gap-1 rounded-md border border-destructive/35 bg-destructive/[0.07] px-2 text-[10.5px] font-medium text-destructive hover:bg-destructive/[0.14] disabled:opacity-40"
           >
             <Trash2 className="h-3 w-3" />
-            <span>清空我的笔迹 ({props.userStrokeCount})</span>
+            <span>{t('canvas:hud.clearMyInk', '清空我的笔迹 ({{n}})', { n: props.userStrokeCount })}</span>
           </button>
           {props.aiStrokeCount > 0 ? (
             <button
@@ -498,7 +498,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
               }}
               className="inline-flex h-6 items-center gap-1 rounded-md border border-border/70 px-2 text-[10.5px] text-foreground-secondary hover:text-foreground"
             >
-              <span>清空 AI 批改 ({props.aiStrokeCount})</span>
+              <span>{t('canvas:hud.clearAiInk', '清空 AI 批改 ({{n}})', { n: props.aiStrokeCount })}</span>
             </button>
           ) : null}
         </div>
@@ -506,7 +506,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
 
       {openDrawer === 'background' ? (
         <div className="pointer-events-auto flex flex-wrap items-center gap-2.5 rounded-xl border border-border/70 bg-background/96 px-3 py-2 text-[11px] text-foreground shadow-xl backdrop-blur-md">
-          <span className="font-medium text-foreground-secondary">底纹</span>
+          <span className="font-medium text-foreground-secondary">{t('canvas:hud.pattern.title', '底纹')}</span>
           <div className="flex items-center gap-1">
             {(
               [
@@ -528,12 +528,12 @@ export function BoardFloatingHud(props: BoardHudProps) {
                     : 'text-foreground-secondary hover:bg-foreground/[0.05] hover:text-foreground',
                 )}
               >
-                {p.label}
+                {t(`canvas:hud.pattern.${p.id}`, p.label)}
               </button>
             ))}
           </div>
           <div className="h-4 w-px bg-border/60" />
-          <span className="font-medium text-foreground-secondary">纸面</span>
+          <span className="font-medium text-foreground-secondary">{t('canvas:hud.tone.title', '纸面')}</span>
           <div className="flex items-center gap-1">
             {(
               [
@@ -558,7 +558,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
                   className="h-2.5 w-2.5 rounded-full border border-border/80"
                   style={{ background: tone.dot }}
                 />
-                <span>{tone.label}</span>
+                <span>{t(`canvas:hud.tone.${tone.id}`, tone.label)}</span>
               </button>
             ))}
           </div>
@@ -572,7 +572,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
             className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[10.5px] text-foreground-secondary hover:bg-foreground/[0.05] hover:text-foreground"
           >
             <CloudDownload className="h-3 w-3" />
-            <span>导出 PNG</span>
+            <span>{t('canvas:hud.exportPng', '导出 PNG')}</span>
           </button>
           <button
             type="button"
@@ -582,7 +582,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
             }}
             className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[10.5px] text-foreground-secondary hover:bg-foreground/[0.05] hover:text-foreground"
           >
-            <span>导出 SVG</span>
+            <span>{t('canvas:hud.exportSvg', '导出 SVG')}</span>
           </button>
           <button
             type="button"
@@ -592,7 +592,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
             }}
             className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[10.5px] text-foreground-secondary hover:bg-foreground/[0.05] hover:text-foreground"
           >
-            <span>另存 .canvas.json</span>
+            <span>{t('canvas:hud.saveCanvasJson', '另存 .canvas.json')}</span>
           </button>
         </div>
       ) : null}
@@ -605,7 +605,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-medium">
               <Sparkles className="h-3.5 w-3.5 text-foreground-secondary" />
-              <span>当前画布页发给 AI（自动附带高清截图 + 空间结构）</span>
+              <span>{t('canvas:hud.sendPageHint', '当前画布页发给 AI（自动附带高清截图 + 空间结构）')}</span>
             </div>
             <button
               type="button"
@@ -626,7 +626,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
                 className="inline-flex h-6 items-center gap-1 rounded-md border border-border/65 bg-[var(--bg-1)] px-2 text-[11px] font-medium text-foreground transition-colors hover:border-foreground/45 hover:bg-foreground/[0.06] disabled:opacity-50"
               >
                 <Sparkles className="h-2.5 w-2.5" />
-                <span>{q.label}</span>
+                <span>{t(`canvas:hud.quick.${q.id}`, q.label)}</span>
               </button>
             ))}
           </div>
@@ -642,19 +642,19 @@ export function BoardFloatingHud(props: BoardHudProps) {
               type="text"
               value={aiDraft}
               onChange={(e) => setAiDraft(e.target.value)}
-              placeholder="输入给 AI 的指令（如：批改第2题并把解析写回画布），回车直发…"
+              placeholder={t('canvas:hud.aiPlaceholder', '输入给 AI 的指令（如：批改第2题并把解析写回画布），回车直发…')}
               className="h-7 min-w-0 flex-1 rounded-lg border border-border/70 bg-[var(--bg-1)] px-2.5 text-[11.5px] text-foreground outline-none focus:border-foreground/50"
             />
             <button
               type="button"
               disabled={sendingAi}
               onClick={() =>
-                void triggerAiSend(aiDraft.trim() || '请查看这张画布截图并继续协助。', false)
+                void triggerAiSend(aiDraft.trim() || t('canvas:hud.defaultAsk', '请查看这张画布截图并继续协助。'), false)
               }
-              title="将当前页截图与上下文填入主输入框"
+              title={t('canvas:hud.fillComposerHint', '将当前页截图与上下文填入主输入框')}
               className="h-7 shrink-0 rounded-lg border border-border/65 px-2 text-[11px] text-foreground-secondary hover:text-foreground disabled:opacity-50"
             >
-              填入输入框
+              {t('canvas:hud.fillComposer', '填入输入框')}
             </button>
             <button
               type="submit"
@@ -662,7 +662,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
               className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-foreground px-2.5 text-[11px] font-medium text-background hover:opacity-90 disabled:opacity-50"
             >
               {sendingAi ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
-              <span>直发 AI</span>
+              <span>{t('canvas:hud.sendNow', '直发 AI')}</span>
             </button>
           </form>
         </div>
@@ -673,9 +673,9 @@ export function BoardFloatingHud(props: BoardHudProps) {
         {/* Pointer / Hand / Lasso */}
         <button
           type="button"
-          aria-label="选择工具 (V)"
+          aria-label={t('canvas:hud.tool.select', '选择工具 (V)')}
           aria-pressed={props.toolMode === 'select' && !props.spacePressed}
-          title="选择 / 移动卡片 / 空白区左键框选 (V)"
+          title={t('canvas:hud.tool.selectHint', '选择 / 移动卡片 / 空白区左键框选 (V)')}
           onClick={() => {
             props.onToolModeChange('select')
             setOpenDrawer(null)
@@ -691,9 +691,9 @@ export function BoardFloatingHud(props: BoardHudProps) {
         </button>
         <button
           type="button"
-          aria-label="抓手平移 (H)"
+          aria-label={t('canvas:hud.tool.pan', '抓手平移 (H)')}
           aria-pressed={props.toolMode === 'pan' || props.spacePressed}
-          title="平移画布 (H · 任意处中键 / Ctrl+左键 / 空格拖拽)"
+          title={t('canvas:hud.tool.panHint', '平移画布 (H · 任意处中键 / Ctrl+左键 / 空格拖拽)')}
           onClick={() => {
             props.onToolModeChange('pan')
             setOpenDrawer(null)
@@ -709,9 +709,9 @@ export function BoardFloatingHud(props: BoardHudProps) {
         </button>
         <button
           type="button"
-          aria-label="套索圈选 (L)"
+          aria-label={t('canvas:hud.tool.lasso', '套索圈选 (L)')}
           aria-pressed={props.toolMode === 'lasso'}
-          title="套索圈选范围：圈中笔迹/卡片后可整体拖动、缩放或直接发给 AI (L)"
+          title={t('canvas:hud.tool.lassoHint', '套索圈选范围：圈中笔迹/卡片后可整体拖动、缩放或直接发给 AI (L)')}
           onClick={() => {
             props.onToolModeChange('lasso')
             setOpenDrawer(null)
@@ -731,9 +731,9 @@ export function BoardFloatingHud(props: BoardHudProps) {
         {/* Pen / Highlighter / Shapes / Eraser */}
         <button
           type="button"
-          aria-label="钢笔书写 (P)"
+          aria-label={t('canvas:hud.tool.pen', '钢笔书写 (P)')}
           aria-pressed={props.toolMode === 'pen'}
-          title="压感钢笔 (P · 再次点击调节颜色/粗细/仅笔书写)"
+          title={t('canvas:hud.tool.penHint', '压感钢笔 (P · 再次点击调节颜色/粗细/仅笔书写)')}
           onClick={() => {
             if (props.toolMode === 'pen') {
               setOpenDrawer((d) => (d === 'brush' ? null : 'brush'))
@@ -759,9 +759,9 @@ export function BoardFloatingHud(props: BoardHudProps) {
         </button>
         <button
           type="button"
-          aria-label="荧光笔 (M)"
+          aria-label={t('canvas:hud.tool.highlighter', '荧光笔 (M)')}
           aria-pressed={props.toolMode === 'highlighter'}
-          title="荧光笔高亮 (M · 再次点击调节颜色与宽度)"
+          title={t('canvas:hud.tool.highlighterHint', '荧光笔高亮 (M · 再次点击调节颜色与宽度)')}
           onClick={() => {
             if (props.toolMode === 'highlighter') {
               setOpenDrawer((d) => (d === 'brush' ? null : 'brush'))
@@ -785,9 +785,9 @@ export function BoardFloatingHud(props: BoardHudProps) {
         </button>
         <button
           type="button"
-          aria-label="基础图形"
+          aria-label={t('canvas:hud.tool.shapes', '基础图形')}
           aria-pressed={isShapeActive}
-          title="直线 / 箭头 / 矩形 / 椭圆 (R/O/A · Shift 锁定正形)"
+          title={t('canvas:hud.tool.shapesHint', '直线 / 箭头 / 矩形 / 椭圆 (R/O/A · Shift 锁定正形)')}
           onClick={() => {
             if (!isShapeActive) props.onToolModeChange('rect')
             setOpenDrawer((d) => (d === 'shape' ? null : 'shape'))
@@ -811,9 +811,9 @@ export function BoardFloatingHud(props: BoardHudProps) {
         </button>
         <button
           type="button"
-          aria-label="橡皮擦 (E)"
+          aria-label={t('canvas:hud.tool.eraser', '橡皮擦 (E)')}
           aria-pressed={props.toolMode === 'eraser'}
-          title="橡皮擦 (E · 支持整笔擦/局部笔刷擦与清空笔迹，笔尾自动切换)"
+          title={t('canvas:hud.tool.eraserHint', '橡皮擦 (E · 支持整笔擦/局部笔刷擦与清空笔迹，笔尾自动切换)')}
           onClick={() => {
             if (props.toolMode === 'eraser') {
               setOpenDrawer((d) => (d === 'eraser' ? null : 'eraser'))
@@ -835,8 +835,8 @@ export function BoardFloatingHud(props: BoardHudProps) {
         {/* Undo / Redo */}
         <button
           type="button"
-          aria-label="撤销 (Ctrl+Z)"
-          title="撤销 (Ctrl+Z / 双指轻点)"
+          aria-label={t('canvas:hud.undo', '撤销 (Ctrl+Z)')}
+          title={t('canvas:hud.undoHint', '撤销 (Ctrl+Z / 双指轻点)')}
           disabled={!props.canUndo}
           onClick={props.onUndo}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-35"
@@ -845,8 +845,8 @@ export function BoardFloatingHud(props: BoardHudProps) {
         </button>
         <button
           type="button"
-          aria-label="重做 (Ctrl+Shift+Z)"
-          title="重做 (Ctrl+Shift+Z / 三指轻点)"
+          aria-label={t('canvas:hud.redo', '重做 (Ctrl+Shift+Z)')}
+          title={t('canvas:hud.redoHint', '重做 (Ctrl+Shift+Z / 三指轻点)')}
           disabled={!props.canRedo}
           onClick={props.onRedo}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground disabled:opacity-35"
@@ -860,26 +860,26 @@ export function BoardFloatingHud(props: BoardHudProps) {
         <button
           type="button"
           onClick={props.onPickMedia}
-          title="按路径挂载本地语音/视频/图片（不复制原文件）"
+          title={t('canvas:hud.mountMediaHint', '按路径挂载本地语音/视频/图片（不复制原文件）')}
           className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] hover:bg-foreground/[0.05] hover:text-foreground"
         >
           <Plus className="h-3 w-3" />
-          <span>媒体</span>
+          <span>{t('canvas:hud.media', '媒体')}</span>
         </button>
         <button
           type="button"
           onClick={props.onAddNote}
-          title="添加文字便签卡"
+          title={t('canvas:hud.addNoteHint', '添加文字便签卡')}
           className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] hover:bg-foreground/[0.05] hover:text-foreground"
         >
           <FileText className="h-3 w-3" />
-          <span>便签</span>
+          <span>{t('canvas:hud.note', '便签')}</span>
         </button>
         <button
           type="button"
-          aria-label="背景与导出"
+          aria-label={t('canvas:hud.backgroundExport', '背景与导出')}
           aria-pressed={openDrawer === 'background'}
-          title="切换画布底纹与纸面（默认点阵 / 方格 / 横线 / 等轴测 / 空白）及导出"
+          title={t('canvas:hud.backgroundExportHint', '切换画布底纹与纸面（默认点阵 / 方格 / 横线 / 等轴测 / 空白）及导出')}
           onClick={() => setOpenDrawer((d) => (d === 'background' ? null : 'background'))}
           className={cn(
             'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
@@ -896,7 +896,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
           <button
             type="button"
             onClick={props.onToggleAiLayer}
-            title={props.showAiLayer ? '隐藏 AI 批改笔迹层' : '显示 AI 批改笔迹层'}
+            title={props.showAiLayer ? t('canvas:hud.hideAiLayer', '隐藏 AI 批改笔迹层') : t('canvas:hud.showAiLayer', '显示 AI 批改笔迹层')}
             className={cn(
               'inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[10.5px]',
               props.showAiLayer
@@ -905,7 +905,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
             )}
           >
             {props.showAiLayer ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-            <span>批改</span>
+            <span>{t('canvas:hud.aiLayer', '批改')}</span>
           </button>
         ) : null}
 
@@ -914,18 +914,18 @@ export function BoardFloatingHud(props: BoardHudProps) {
           <button
             type="button"
             onClick={props.onAutoLayout}
-            title="检测到卡片重叠，点击一键整理"
+            title={t('canvas:hud.tidyOverlapHint', '检测到卡片重叠，点击一键整理')}
             className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300"
           >
             <AlertTriangle className="h-3 w-3" />
-            <span>整理 ({props.overlapCount})</span>
+            <span>{t('canvas:hud.tidyCount', '整理 ({{n}})', { n: props.overlapCount })}</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={props.onAutoLayout}
-            title="自动整理排版"
-            aria-label="自动整理排版"
+            title={t('canvas:hud.autoLayout', '自动整理排版')}
+            aria-label={t('canvas:hud.autoLayout', '自动整理排版')}
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
           >
             <Columns2 className="h-3 w-3" />
@@ -938,8 +938,8 @@ export function BoardFloatingHud(props: BoardHudProps) {
         <button
           type="button"
           onClick={props.onZoomOut}
-          title="缩小"
-          aria-label="缩小"
+          title={t('canvas:viewport.zoomOut', '缩小')}
+          aria-label={t('canvas:viewport.zoomOut', '缩小')}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
         >
           <Minus className="h-3 w-3" />
@@ -947,7 +947,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
         <button
           type="button"
           onClick={props.onFitView}
-          title="适应全览 (0)"
+          title={t('canvas:hud.fitAll', '适应全览 (0)')}
           className="h-6 shrink-0 rounded-md px-1.5 font-mono text-[10.5px] tabular-nums hover:bg-foreground/[0.05] hover:text-foreground"
         >
           {Math.round(props.zoom * 100)}%
@@ -955,8 +955,8 @@ export function BoardFloatingHud(props: BoardHudProps) {
         <button
           type="button"
           onClick={props.onZoomIn}
-          title="放大"
-          aria-label="放大"
+          title={t('canvas:viewport.zoomIn', '放大')}
+          aria-label={t('canvas:viewport.zoomIn', '放大')}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
         >
           <Plus className="h-3 w-3" />
@@ -964,8 +964,8 @@ export function BoardFloatingHud(props: BoardHudProps) {
         <button
           type="button"
           onClick={props.onReset100}
-          title="重置 100%"
-          aria-label="重置 100%"
+          title={t('canvas:viewport.reset100', '重置 100%')}
+          aria-label={t('canvas:viewport.reset100', '重置 100%')}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
         >
           <RotateCcw className="h-3 w-3" />
@@ -976,10 +976,10 @@ export function BoardFloatingHud(props: BoardHudProps) {
         {/* One-click Send current page to AI (stay on canvas) & Quote */}
         <button
           type="button"
-          aria-label="当前页发给 AI"
+          aria-label={t('canvas:hud.sendPage', '当前页发给 AI')}
           aria-expanded={openDrawer === 'ai'}
           onClick={() => setOpenDrawer((d) => (d === 'ai' ? null : 'ai'))}
-          title="一键将当前画布页（含笔迹与题目卡片）发给 AI 批改/点评，不离开画布"
+          title={t('canvas:hud.sendPageTitle', '一键将当前画布页（含笔迹与题目卡片）发给 AI 批改/点评，不离开画布')}
           className={cn(
             'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors',
             openDrawer === 'ai'
@@ -988,16 +988,16 @@ export function BoardFloatingHud(props: BoardHudProps) {
           )}
         >
           <Sparkles className="h-3 w-3" />
-          <span>发给 AI</span>
+          <span>{t('canvas:hud.sendToAi', '发给 AI')}</span>
         </button>
         <button
           type="button"
           onClick={props.onQuoteBoard}
-          title="引用选中节点或整板空间位置与媒体路径到对话"
+          title={t('canvas:hud.quoteHint', '引用选中节点或整板空间位置与媒体路径到对话')}
           className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border/55 bg-background px-1.5 text-[11px] font-medium text-foreground-secondary hover:border-border hover:text-foreground"
         >
           <MessageSquarePlus className="h-3 w-3" />
-          <span>{props.selectedCount > 0 ? `引用 (${props.selectedCount})` : '引用画板'}</span>
+          <span>{props.selectedCount > 0 ? t('canvas:hud.quoteCount', '引用 ({{n}})', { n: props.selectedCount }) : t('canvas:hud.quoteBoard', '引用画板')}</span>
         </button>
       </div>
     </div>
@@ -1015,6 +1015,7 @@ export function BoardTopStatusOverlay({
   filePath?: string
   saveState: 'idle' | 'saving' | 'saved' | 'error'
 }) {
+  const { t } = useTranslation()
   const isPopout = isCanvasPopoutWindowMode()
   const mainRunStatus = useUIStore((s) => s.runState.status)
   const mainStreamingId = useUIStore((s) => s.streamingAssistantId)
@@ -1045,7 +1046,7 @@ export function BoardTopStatusOverlay({
       <div className="pointer-events-auto flex items-center gap-1.5">
         {shortFileName ? (
           <span
-            title={`自动保存至 ${filePath}`}
+            title={t('canvas:hud.autoSavedTo', '自动保存至 {{path}}', { path: filePath })}
             className="inline-flex h-6 max-w-[190px] items-center gap-1 rounded-lg border border-border/55 bg-background/88 px-2 font-mono text-[10px] text-foreground-secondary shadow-xs backdrop-blur-md"
           >
             <span
@@ -1074,19 +1075,19 @@ export function BoardTopStatusOverlay({
               ) : (
                 <Sparkles className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
               )}
-              <span className="font-medium">{running ? 'AI 批改/生成中…' : 'AI 回复'}</span>
+              <span className="font-medium">{running ? t('canvas:hud.aiWorking', 'AI 批改/生成中…') : t('canvas:hud.aiReply', 'AI 回复')}</span>
             </button>
             {running ? (
               <button
                 type="button"
                 onClick={() => {
                   void abortActiveAiRunFromCanvas()
-                  toast.message('已发送停止指令')
+                  toast.message(t('canvas:hud.stopSent', '已发送停止指令'))
                 }}
-                title="停止本次 AI 回复"
+                title={t('canvas:hud.stopHint', '停止本次 AI 回复')}
                 className="ml-1 rounded bg-destructive/12 px-1.5 py-0.5 text-[10px] font-medium text-destructive hover:bg-destructive/20"
               >
-                停止
+                {t('canvas:hud.stop', '停止')}
               </button>
             ) : null}
           </div>
@@ -1096,7 +1097,7 @@ export function BoardTopStatusOverlay({
       {expanded && latestReply ? (
         <div className="pointer-events-auto max-h-[210px] w-[300px] overflow-y-auto rounded-xl border border-border/70 bg-background/96 p-2.5 text-[11.5px] leading-relaxed text-foreground shadow-xl backdrop-blur-md">
           <div className="mb-1 flex items-center justify-between text-[10.5px] text-foreground-secondary">
-            <span>最近一次 AI 回复</span>
+            <span>{t('canvas:hud.lastReply', '最近一次 AI 回复')}</span>
             <button
               type="button"
               onClick={() => setExpanded(false)}

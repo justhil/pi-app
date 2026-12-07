@@ -207,6 +207,31 @@ export function buildFreehandPathData(stroke: CanvasInkStroke): string {
   return getSvgPathFromOutline(outline)
 }
 
+/**
+ * Same outline as `buildFreehandPathData`, built straight into a Path2D. Skipping the SVG string
+ * (format, then parse again) roughly halves the cost of redrawing a long wet stroke every frame.
+ */
+export function buildFreehandPath2D(stroke: CanvasInkStroke): Path2D | null {
+  if (stroke.points.length === 0 || typeof Path2D === 'undefined') return null
+  const outline = getStroke(stroke.points as unknown as number[][], buildPerfectFreehandOptions(stroke))
+  if (outline.length === 0) return null
+  const path = new Path2D()
+  const [fx, fy] = outline[0]
+  path.moveTo(fx, fy)
+  if (outline.length === 1) {
+    path.lineTo(fx + 0.1, fy + 0.1)
+    path.closePath()
+    return path
+  }
+  for (let i = 0; i < outline.length; i++) {
+    const [x0, y0] = outline[i]
+    const [x1, y1] = outline[(i + 1) % outline.length]
+    path.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2)
+  }
+  path.closePath()
+  return path
+}
+
 export function resolveInkColor(color: string, resolvedForeground: string): string {
   if (!color || color === 'ink' || color === 'currentColor') {
     return resolvedForeground || '#18181b'
@@ -239,17 +264,14 @@ export function drawInkStrokeToContext(
   }
 
   if (stroke.tool === 'pen' || stroke.tool === 'highlighter') {
-    let path2d = pathCache?.get(stroke)
-    if (!path2d) {
-      const d = buildFreehandPathData(stroke)
-      if (!d) {
+    let path2d = pathCache?.get(stroke) ?? null
+    if (!path2d && typeof Path2D !== 'undefined') {
+      path2d = buildFreehandPath2D(stroke)
+      if (!path2d) {
         ctx.restore()
         return
       }
-      if (typeof Path2D !== 'undefined') {
-        path2d = new Path2D(d)
-        pathCache?.set(stroke, path2d)
-      }
+      pathCache?.set(stroke, path2d)
     }
     ctx.fillStyle = color
     if (path2d) {

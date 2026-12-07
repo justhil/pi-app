@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type {
   CanvasMediaKind,
@@ -303,6 +304,7 @@ export function CanvasAudioPlayer({
   onQuote,
   onRuntimeChange,
 }: CanvasAudioPlayerProps) {
+  const { t } = useTranslation()
   const playerId = useId()
   const audioRef = useRef<HTMLAudioElement>(null)
   const media = useCanvasMediaUrl({ filePath, src, trustScope })
@@ -388,7 +390,7 @@ export function CanvasAudioPlayer({
 
   const commitMarker = () => {
     if (!onAddMarker) return
-    const label = (markerDraft ?? '').trim() || `标记 @ ${formatMediaTime(currentTime)}`
+    const label = (markerDraft ?? '').trim() || t('canvas:media.markerAt', '标记 @ {{time}}', { time: formatMediaTime(currentTime) })
     onAddMarker({
       id: `m-${Date.now().toString(36)}`,
       timeSec: Number(currentTime.toFixed(1)),
@@ -420,7 +422,7 @@ export function CanvasAudioPlayer({
       <div className="flex flex-col gap-2 rounded-lg border border-destructive/30 bg-destructive/[0.04] p-3 text-[11.5px]">
         <div className="flex items-center gap-1.5 font-medium text-destructive">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span>{media.missing ? '音频源文件已移动或删除' : `无法加载音频 (${media.error})`}</span>
+          <span>{media.missing ? t('canvas:media.audioMissing', '音频源文件已移动或删除') : t('canvas:media.audioLoadFailed', '无法加载音频 ({{error}})', { error: media.error })}</span>
         </div>
         {displayPath ? <div className="truncate font-mono text-[10.5px] text-foreground-secondary">{displayPath}</div> : null}
         <div className="flex items-center gap-1.5">
@@ -430,7 +432,7 @@ export function CanvasAudioPlayer({
             className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 text-[11px] hover:bg-[var(--bg-hover)]"
           >
             <RefreshCw className="h-3 w-3" />
-            <span>重试</span>
+            <span>{t('canvas:media.retry', '重试')}</span>
           </button>
           {displayPath ? (
             <button
@@ -439,7 +441,7 @@ export function CanvasAudioPlayer({
               className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 text-[11px] hover:bg-[var(--bg-hover)]"
             >
               <ExternalLink className="h-3 w-3" />
-              <span>系统打开</span>
+              <span>{t('canvas:media.openWithSystem', '系统打开')}</span>
             </button>
           ) : null}
         </div>
@@ -481,7 +483,7 @@ export function CanvasAudioPlayer({
           type="button"
           onClick={togglePlay}
           disabled={!media.url}
-          aria-label={playing ? '暂停音频' : '播放音频'}
+          aria-label={playing ? t('canvas:media.pauseAudio', '暂停音频') : t('canvas:media.playAudio', '播放音频')}
           className={cn(
             'flex shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-transform hover:opacity-90 active:scale-95 disabled:opacity-35',
             compact ? 'h-8 w-8' : 'h-9 w-9',
@@ -509,7 +511,7 @@ export function CanvasAudioPlayer({
           <div
             role="slider"
             tabIndex={0}
-            aria-label="音频播放进度"
+            aria-label={t('canvas:media.audioProgress', '音频播放进度')}
             aria-valuemin={0}
             aria-valuemax={Math.round(duration)}
             aria-valuenow={Math.round(currentTime)}
@@ -581,7 +583,7 @@ export function CanvasAudioPlayer({
           <button
             type="button"
             onClick={cycleSpeed}
-            title="切换倍速"
+            title={t('canvas:media.changeSpeed', '切换倍速')}
             className="ml-1 rounded border border-border/55 bg-[var(--bg-1)] px-1.5 py-0.5 font-mono text-[10px] hover:border-border hover:text-foreground"
           >
             {speed}×
@@ -589,7 +591,7 @@ export function CanvasAudioPlayer({
           <button
             type="button"
             onClick={toggleMute}
-            title={muted ? '取消静音' : '静音'}
+            title={muted ? t('canvas:media.unmute', '取消静音') : t('canvas:media.mute', '静音')}
             className="flex h-5 w-5 items-center justify-center rounded hover:bg-foreground/[0.06] hover:text-foreground"
           >
             <VolumeGlyph muted={muted} className="h-3.5 w-3.5" />
@@ -601,11 +603,11 @@ export function CanvasAudioPlayer({
             <button
               type="button"
               onClick={() => setMarkerDraft(markerDraft === null ? '' : null)}
-              title="在当前时间打点备注"
+              title={t('canvas:media.addMarkerHint', '在当前时间打点备注')}
               className="inline-flex h-5 items-center gap-0.5 rounded px-1.5 text-[10.5px] hover:bg-foreground/[0.06] hover:text-foreground"
             >
               <Plus className="h-2.5 w-2.5" />
-              <span>打点</span>
+              <span>{t('canvas:media.addMarker', '打点')}</span>
             </button>
           ) : null}
           {displayPath ? (
@@ -613,7 +615,7 @@ export function CanvasAudioPlayer({
               <button
                 type="button"
                 onClick={copyPath}
-                title={`复制路径: ${displayPath}`}
+                title={t('canvas:media.copyPath', '复制路径: {{path}}', { path: displayPath })}
                 className="flex h-5 w-5 items-center justify-center rounded hover:bg-foreground/[0.06] hover:text-foreground"
               >
                 {copiedPath ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
@@ -621,7 +623,7 @@ export function CanvasAudioPlayer({
               <button
                 type="button"
                 onClick={revealInFolder}
-                title="在文件管理器中显示"
+                title={t('canvas:media.showInFolder', '在文件管理器中显示')}
                 className="flex h-5 w-5 items-center justify-center rounded hover:bg-foreground/[0.06] hover:text-foreground"
               >
                 <FolderOpen className="h-3 w-3" />
@@ -640,11 +642,11 @@ export function CanvasAudioPlayer({
                   markers,
                 })
               }
-              title="引用路径与当前时间到对话"
+              title={t('canvas:media.quoteAudioHint', '引用路径与当前时间到对话')}
               className="inline-flex h-5 items-center gap-0.5 rounded border border-border/55 bg-background px-1.5 text-[10.5px] font-medium text-foreground-secondary hover:border-border hover:text-foreground"
             >
               <MessageSquarePlus className="h-2.5 w-2.5" />
-              <span>引用</span>
+              <span>{t('canvas:media.quote', '引用')}</span>
             </button>
           ) : null}
         </div>
@@ -652,10 +654,10 @@ export function CanvasAudioPlayer({
 
       {playbackError ? (
         <div className="flex items-center justify-between gap-2 rounded bg-amber-500/10 px-2 py-1 text-[10.5px] text-amber-700 dark:text-amber-300">
-          <span>浏览器不支持该音频编码，可用系统播放器打开</span>
+          <span>{t('canvas:media.audioCodecUnsupported', '浏览器不支持该音频编码，可用系统播放器打开')}</span>
           {displayPath ? (
             <button type="button" onClick={openExternal} className="underline">
-              系统打开
+              {t('canvas:media.openWithSystem', '系统打开')}
             </button>
           ) : null}
         </div>
@@ -675,7 +677,7 @@ export function CanvasAudioPlayer({
               if (e.key === 'Enter') commitMarker()
               else if (e.key === 'Escape') setMarkerDraft(null)
             }}
-            placeholder="输入此时间点备注…"
+            placeholder={t('canvas:media.markerPlaceholder', '输入此时间点备注…')}
             className="h-6 min-w-0 flex-1 rounded border border-border bg-background px-2 text-[11px] text-foreground outline-none focus:border-foreground/40"
           />
           <button
@@ -683,7 +685,7 @@ export function CanvasAudioPlayer({
             onClick={commitMarker}
             className="h-6 rounded bg-foreground px-2 text-[10.5px] font-medium text-background"
           >
-            保存
+            {t('canvas:media.save', '保存')}
           </button>
         </div>
       ) : null}
@@ -709,7 +711,7 @@ export function CanvasAudioPlayer({
                 <button
                   type="button"
                   onClick={() => onRemoveMarker(m.id)}
-                  aria-label="删除标记"
+                  aria-label={t('canvas:media.deleteMarker', '删除标记')}
                   className="text-foreground-secondary/60 hover:text-destructive"
                 >
                   <X className="h-2.5 w-2.5" />
@@ -767,6 +769,7 @@ export function CanvasVideoPlayer({
   onQuote,
   onRuntimeChange,
 }: CanvasVideoPlayerProps) {
+  const { t } = useTranslation()
   const playerId = useId()
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -862,7 +865,7 @@ export function CanvasVideoPlayer({
   const captureFrame = () => {
     const el = videoRef.current
     if (!el || el.videoWidth <= 0 || el.videoHeight <= 0) {
-      toast.error('视频尚未加载完成，无法截取当前帧')
+      toast.error(t('canvas:media.frameNotReady', '视频尚未加载完成，无法截取当前帧'))
       return
     }
     try {
@@ -874,15 +877,15 @@ export function CanvasVideoPlayer({
       ctx.drawImage(el, 0, 0, canvas.width, canvas.height)
       const dataUrl = canvas.toDataURL('image/png')
       onCaptureFrame?.(dataUrl, el.currentTime)
-      toast.success(`已截取 ${formatMediaTime(el.currentTime)} 帧`)
+      toast.success(t('canvas:media.frameCaptured', '已截取 {{time}} 帧', { time: formatMediaTime(el.currentTime) }))
     } catch (err) {
-      toast.error(`截帧失败：${err instanceof Error ? err.message : String(err)}`)
+      toast.error(t('canvas:media.frameFailed', '截帧失败：{{error}}', { error: err instanceof Error ? err.message : String(err) }))
     }
   }
 
   const commitMarker = () => {
     if (!onAddMarker) return
-    const label = (markerDraft ?? '').trim() || `画面 @ ${formatMediaTime(currentTime)}`
+    const label = (markerDraft ?? '').trim() || t('canvas:media.frameAt', '画面 @ {{time}}', { time: formatMediaTime(currentTime) })
     onAddMarker({
       id: `m-${Date.now().toString(36)}`,
       timeSec: Number(currentTime.toFixed(1)),
@@ -919,18 +922,18 @@ export function CanvasVideoPlayer({
       <div className="flex h-full flex-col justify-center gap-2 rounded-lg border border-destructive/30 bg-destructive/[0.04] p-3 text-[11.5px]">
         <div className="flex items-center gap-1.5 font-medium text-destructive">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span>{media.missing ? '视频源文件已移动或删除' : `无法加载视频 (${media.error})`}</span>
+          <span>{media.missing ? t('canvas:media.videoMissing', '视频源文件已移动或删除') : t('canvas:media.videoLoadFailed', '无法加载视频 ({{error}})', { error: media.error })}</span>
         </div>
         {displayPath ? <div className="truncate font-mono text-[10.5px] text-foreground-secondary">{displayPath}</div> : null}
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={media.reload} className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 text-[11px]">
             <RefreshCw className="h-3 w-3" />
-            <span>重试</span>
+            <span>{t('canvas:media.retry', '重试')}</span>
           </button>
           {displayPath ? (
             <button type="button" onClick={openExternal} className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-2 text-[11px]">
               <ExternalLink className="h-3 w-3" />
-              <span>系统播放器</span>
+              <span>{t('canvas:media.systemPlayer', '系统播放器')}</span>
             </button>
           ) : null}
         </div>
@@ -950,11 +953,11 @@ export function CanvasVideoPlayer({
         <button
           type="button"
           onClick={toggleFullscreen}
-          aria-label="退出全屏播放"
+          aria-label={t('canvas:media.exitFullscreen', '退出全屏播放')}
           className="absolute right-4 top-4 z-30 inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/30 bg-black/75 px-3 text-[12px] font-medium text-white shadow-lg backdrop-blur-md transition-colors hover:bg-black/90"
         >
           <X className="h-3.5 w-3.5" />
-          <span>退出全屏</span>
+          <span>{t('canvas:media.exitFullscreenShort', '退出全屏')}</span>
         </button>
       ) : null}
       {/* Video stage */}
@@ -991,7 +994,7 @@ export function CanvasVideoPlayer({
         {playbackError ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/80 p-4 text-center text-[11.5px] text-white/90">
             <Video className="h-6 w-6 opacity-75" />
-            <span>当前编码不受 Chromium 内置解码支持</span>
+            <span>{t('canvas:media.videoCodecUnsupported', '当前编码不受 Chromium 内置解码支持')}</span>
             {displayPath ? (
               <button
                 type="button"
@@ -999,7 +1002,7 @@ export function CanvasVideoPlayer({
                 className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-white/10 px-2.5 py-1 text-[11px] hover:bg-white/20"
               >
                 <ExternalLink className="h-3 w-3" />
-                <span>用系统默认播放器打开</span>
+                <span>{t('canvas:media.openDefaultPlayer', '用系统默认播放器打开')}</span>
               </button>
             ) : null}
           </div>
@@ -1011,7 +1014,7 @@ export function CanvasVideoPlayer({
         <div
           role="slider"
           tabIndex={0}
-          aria-label="视频播放进度"
+          aria-label={t('canvas:media.videoProgress', '视频播放进度')}
           aria-valuemin={0}
           aria-valuemax={Math.round(duration)}
           aria-valuenow={Math.round(currentTime)}
@@ -1046,7 +1049,7 @@ export function CanvasVideoPlayer({
             <button
               type="button"
               onClick={togglePlay}
-              aria-label={playing ? '暂停视频' : '播放视频'}
+              aria-label={playing ? t('canvas:media.pauseVideo', '暂停视频') : t('canvas:media.playVideo', '播放视频')}
               className="flex h-6 w-6 items-center justify-center rounded-md bg-foreground text-background hover:opacity-90"
             >
               {playing ? <PauseGlyph className="h-3 w-3" /> : <Play className="ml-0.5 h-3 w-3" />}
@@ -1059,7 +1062,7 @@ export function CanvasVideoPlayer({
                 <button
                   type="button"
                   onClick={() => stepFrame(-1)}
-                  title="上一帧"
+                  title={t('canvas:media.prevFrame', '上一帧')}
                   className="ml-1 rounded border border-border/55 px-1 py-0.5 font-mono text-[9.5px] hover:bg-[var(--bg-hover)] hover:text-foreground"
                 >
                   -1f
@@ -1067,7 +1070,7 @@ export function CanvasVideoPlayer({
                 <button
                   type="button"
                   onClick={() => stepFrame(1)}
-                  title="下一帧"
+                  title={t('canvas:media.nextFrame', '下一帧')}
                   className="rounded border border-border/55 px-1 py-0.5 font-mono text-[9.5px] hover:bg-[var(--bg-hover)] hover:text-foreground"
                 >
                   +1f
@@ -1077,7 +1080,7 @@ export function CanvasVideoPlayer({
             <button
               type="button"
               onClick={cycleSpeed}
-              title="倍速"
+              title={t('canvas:media.speed', '倍速')}
               className="rounded border border-border/55 bg-[var(--bg-1)] px-1 py-0.5 font-mono text-[10px] hover:text-foreground"
             >
               {speed}×
@@ -1085,7 +1088,7 @@ export function CanvasVideoPlayer({
             <button
               type="button"
               onClick={toggleMute}
-              title={muted ? '取消静音' : '静音'}
+              title={muted ? t('canvas:media.unmute', '取消静音') : t('canvas:media.mute', '静音')}
               className="flex h-5 w-5 items-center justify-center rounded hover:bg-foreground/[0.06] hover:text-foreground"
             >
               <VolumeGlyph muted={muted} className="h-3.5 w-3.5" />
@@ -1102,22 +1105,22 @@ export function CanvasVideoPlayer({
               <button
                 type="button"
                 onClick={captureFrame}
-                title="截取当前画面帧"
+                title={t('canvas:media.captureFrameHint', '截取当前画面帧')}
                 className="inline-flex h-5 items-center gap-0.5 rounded px-1.5 text-[10.5px] hover:bg-foreground/[0.06] hover:text-foreground"
               >
                 <Scissors className="h-2.5 w-2.5" />
-                <span>截帧</span>
+                <span>{t('canvas:media.captureFrame', '截帧')}</span>
               </button>
             ) : null}
             {onAddMarker ? (
               <button
                 type="button"
                 onClick={() => setMarkerDraft(markerDraft === null ? '' : null)}
-                title="打点备注"
+                title={t('canvas:media.markerNote', '打点备注')}
                 className="inline-flex h-5 items-center gap-0.5 rounded px-1.5 text-[10.5px] hover:bg-foreground/[0.06] hover:text-foreground"
               >
                 <Plus className="h-2.5 w-2.5" />
-                <span>打点</span>
+                <span>{t('canvas:media.addMarker', '打点')}</span>
               </button>
             ) : null}
             {displayPath ? (
@@ -1130,7 +1133,7 @@ export function CanvasVideoPlayer({
                       window.setTimeout(() => setCopiedPath(false), 1200)
                     })
                   }}
-                  title={`复制路径: ${displayPath}`}
+                  title={t('canvas:media.copyPath', '复制路径: {{path}}', { path: displayPath })}
                   className="flex h-5 w-5 items-center justify-center rounded hover:bg-foreground/[0.06] hover:text-foreground"
                 >
                   {copiedPath ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
@@ -1138,7 +1141,7 @@ export function CanvasVideoPlayer({
                 <button
                   type="button"
                   onClick={() => void ipcClient.invoke('shell.showItemInFolder', { path: displayPath })}
-                  title="打开所在文件夹"
+                  title={t('canvas:media.openFolder', '打开所在文件夹')}
                   className="flex h-5 w-5 items-center justify-center rounded hover:bg-foreground/[0.06] hover:text-foreground"
                 >
                   <FolderOpen className="h-3 w-3" />
@@ -1148,8 +1151,8 @@ export function CanvasVideoPlayer({
             <button
               type="button"
               onClick={toggleFullscreen}
-              title={isFullscreen ? '退出全屏播放' : '全屏播放'}
-              aria-label={isFullscreen ? '退出全屏播放' : '全屏播放'}
+              title={isFullscreen ? t('canvas:media.exitFullscreen', '退出全屏播放') : t('canvas:media.fullscreen', '全屏播放')}
+              aria-label={isFullscreen ? t('canvas:media.exitFullscreen', '退出全屏播放') : t('canvas:media.fullscreen', '全屏播放')}
               className="flex h-5 w-5 items-center justify-center rounded hover:bg-foreground/[0.06] hover:text-foreground"
             >
               {isFullscreen ? <X className="h-3 w-3" /> : <Maximize2 className="h-2.5 w-2.5" />}
@@ -1168,11 +1171,11 @@ export function CanvasVideoPlayer({
                     markers,
                   })
                 }
-                title="引用路径与当前时间戳到对话"
+                title={t('canvas:media.quoteVideoHint', '引用路径与当前时间戳到对话')}
                 className="inline-flex h-5 items-center gap-0.5 rounded border border-border/55 bg-background px-1.5 text-[10.5px] font-medium text-foreground-secondary hover:border-border hover:text-foreground"
               >
                 <MessageSquarePlus className="h-2.5 w-2.5" />
-                <span>引用</span>
+                <span>{t('canvas:media.quote', '引用')}</span>
               </button>
             ) : null}
           </div>
@@ -1192,7 +1195,7 @@ export function CanvasVideoPlayer({
                 if (e.key === 'Enter') commitMarker()
                 else if (e.key === 'Escape') setMarkerDraft(null)
               }}
-              placeholder="输入此画面时间点备注…"
+              placeholder={t('canvas:media.frameMarkerPlaceholder', '输入此画面时间点备注…')}
               className="h-6 min-w-0 flex-1 rounded border border-border bg-background px-2 text-[11px] text-foreground outline-none"
             />
             <button
@@ -1200,7 +1203,7 @@ export function CanvasVideoPlayer({
               onClick={commitMarker}
               className="h-6 rounded bg-foreground px-2 text-[10.5px] font-medium text-background"
             >
-              保存
+              {t('canvas:media.save', '保存')}
             </button>
           </div>
         ) : null}
@@ -1226,7 +1229,7 @@ export function CanvasVideoPlayer({
                   <button
                     type="button"
                     onClick={() => onRemoveMarker(m.id)}
-                    aria-label="删除标记"
+                    aria-label={t('canvas:media.deleteMarker', '删除标记')}
                     className="text-foreground-secondary/60 hover:text-destructive"
                   >
                     <X className="h-2.5 w-2.5" />
