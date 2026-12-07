@@ -180,14 +180,18 @@ describe('Canvas enhanced surfaces & panel behavior', () => {
     expect(grandchild?.parentId).toBe(stepOne?.id)
   })
 
-  it('mounts zero-token live delegation tree from empty state and toggles independent canvasChatExpand', () => {
+  it('mounts zero-token live delegation tree from overflow menu on empty state and toggles independent canvasChatExpand', () => {
     render(<CanvasPanel />)
-    fireEvent.click(screen.getByRole('button', { name: '实时委派树' }))
+    fireEvent.click(screen.getByRole('button', { name: '画布选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '挂载实时委派树' }))
     expect(useCanvasStore.getState().surfaces).toHaveLength(1)
     expect(useCanvasStore.getState().surfaces[0]).toMatchObject({
-      kind: 'delegation-tree',
+      kind: 'board',
       source: 'user',
     })
+    expect(
+      (useCanvasStore.getState().surfaces[0].payload as { nodes: Array<{ type: string }> }).nodes[0]?.type,
+    ).toBe('delegation-tree')
 
     // Add a second surface so the multi-tab header renders, then test Pin & independent canvasChatExpand.
     act(() => {

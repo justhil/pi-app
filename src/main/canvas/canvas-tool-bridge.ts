@@ -1,6 +1,6 @@
 import { CANVAS_EVENT_CHANNEL, type CanvasToolCallEvent } from '@shared/canvas-types'
 import { CANVAS_TOOL_NAMES } from '@shared/canvas-tools'
-import { getMainWindow } from '../window'
+import { getActiveCanvasHostWindow } from './canvas-popout-window'
 
 export interface CanvasToolResult {
   content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]
@@ -51,7 +51,7 @@ export async function handleCanvasToolRequest(
     return
   }
 
-  const win = getMainWindow()
+  const win = getActiveCanvasHostWindow()
   if (!win || win.isDestroyed()) {
     post({ type: 'canvas-tool-response', callId, result: fail('canvas_unavailable: desktop window is closed') })
     return

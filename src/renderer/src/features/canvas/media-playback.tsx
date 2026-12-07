@@ -450,7 +450,9 @@ export function CanvasAudioPlayer({
   return (
     <div
       className={cn('flex flex-col gap-2', compact ? 'p-2.5' : 'p-3.5')}
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        if (e.button === 0 && !e.ctrlKey) e.stopPropagation()
+      }}
     >
       <audio
         ref={audioRef}
@@ -766,10 +768,12 @@ export function CanvasVideoPlayer({
   onRuntimeChange,
 }: CanvasVideoPlayerProps) {
   const playerId = useId()
+  const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const media = useCanvasMediaUrl({ filePath, src, trustScope })
 
   const [playing, setPlaying] = useState(false)
+  const [isFullscreen, setIsFullscreen] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null)
@@ -892,6 +896,24 @@ export function CanvasVideoPlayer({
     void ipcClient.invoke('shell.openPath', { path: displayPath })
   }
 
+  useEffect(() => {
+    const onFsChange = () => {
+      const fsEl = document.fullscreenElement
+      setIsFullscreen(Boolean(fsEl && (fsEl === containerRef.current || fsEl === videoRef.current)))
+    }
+    document.addEventListener('fullscreenchange', onFsChange)
+    return () => document.removeEventListener('fullscreenchange', onFsChange)
+  }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {})
+      return
+    }
+    const target = containerRef.current ?? videoRef.current
+    void target?.requestFullscreen?.().catch(() => {})
+  }, [])
+
   if (media.missing || media.error) {
     return (
       <div className="flex h-full flex-col justify-center gap-2 rounded-lg border border-destructive/30 bg-destructive/[0.04] p-3 text-[11.5px]">
@@ -918,9 +940,23 @@ export function CanvasVideoPlayer({
 
   return (
     <div
-      className="flex h-full min-h-0 flex-col bg-[var(--bg-base)]"
-      onPointerDown={(e) => e.stopPropagation()}
+      ref={containerRef}
+      className="relative flex h-full min-h-0 flex-col bg-[var(--bg-base)]"
+      onPointerDown={(e) => {
+        if (e.button === 0 && !e.ctrlKey) e.stopPropagation()
+      }}
     >
+      {isFullscreen ? (
+        <button
+          type="button"
+          onClick={toggleFullscreen}
+          aria-label="退出全屏播放"
+          className="absolute right-4 top-4 z-30 inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/30 bg-black/75 px-3 text-[12px] font-medium text-white shadow-lg backdrop-blur-md transition-colors hover:bg-black/90"
+        >
+          <X className="h-3.5 w-3.5" />
+          <span>退出全屏</span>
+        </button>
+      ) : null}
       {/* Video stage */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black/90">
         <video
@@ -1111,11 +1147,12 @@ export function CanvasVideoPlayer({
             ) : null}
             <button
               type="button"
-              onClick={() => void videoRef.current?.requestFullscreen?.().catch(() => {})}
-              title="全屏播放"
+              onClick={toggleFullscreen}
+              title={isFullscreen ? '退出全屏播放' : '全屏播放'}
+              aria-label={isFullscreen ? '退出全屏播放' : '全屏播放'}
               className="flex h-5 w-5 items-center justify-center rounded hover:bg-foreground/[0.06] hover:text-foreground"
             >
-              <Maximize2 className="h-2.5 w-2.5" />
+              {isFullscreen ? <X className="h-3 w-3" /> : <Maximize2 className="h-2.5 w-2.5" />}
             </button>
             {onQuote ? (
               <button

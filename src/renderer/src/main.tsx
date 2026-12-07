@@ -14,7 +14,13 @@ ensureExtensionUIChannel()
 ensureAppUpdateNotify()
 
 performance.mark('pi:boot-script')
-const App = React.lazy(() => import('./app/app'))
+const isCanvasPopout =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('window') === 'canvas-popout'
+const App = React.lazy(() =>
+  isCanvasPopout
+    ? import('./features/canvas/canvas-popout-shell')
+    : import('./app/app'),
+)
 
 /** Fade out and drop the cold-start splash from index.html (never blocks the UI for long). */
 function dismissBootSplash(): void {

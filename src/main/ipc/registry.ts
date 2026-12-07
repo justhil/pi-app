@@ -1,4 +1,4 @@
-import { ipcMain, type BrowserWindow } from 'electron'
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import type { AppEvent } from '@shared/app-events'
 import { z, type ZodSchema } from 'zod'
 
@@ -6,7 +6,7 @@ import { z, type ZodSchema } from 'zod'
 export type IpcInvokeBody = Record<string, unknown>
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type IpcHandlerFn = (request: any) => Promise<any>
+export type IpcHandlerFn = (request: any, event?: IpcMainInvokeEvent) => Promise<any>
 
 const handlers = new Map<string, IpcHandlerFn>()
 
@@ -31,10 +31,10 @@ export function registerHandler(channel: string, handler: IpcHandlerFn): void {
     ipcMain.removeHandler(channel)
   }
   handlers.set(channel, handler)
-  ipcMain.handle(channel, async (_event, request) => {
+  ipcMain.handle(channel, async (event, request) => {
     const started = PERF_TRACE ? Date.now() : 0
     try {
-      const pending = handler(request as IpcInvokeBody)
+      const pending = handler(request as IpcInvokeBody, event)
       if (!PERF_TRACE) return await pending
       const sync = Date.now() - started
       const result = await pending
@@ -52,15 +52,15 @@ export function registerHandler(channel: string, handler: IpcHandlerFn): void {
 export function registerHandlerWithSchema<T>(
   channel: string,
   schema: ZodSchema<T>,
-  handler: (request: T) => Promise<unknown>,
+  handler: (request: T, event?: IpcMainInvokeEvent) => Promise<unknown>,
 ): void {
-  registerHandler(channel, async (request) => {
+  registerHandler(channel, async (request, event) => {
     const result = schema.safeParse(request)
     if (!result.success) {
       const err = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')
       throw new Error(`Invalid IPC input for ${channel}: ${err}`)
     }
-    return handler(result.data)
+    return handler(result.data, event)
   })
 }
 

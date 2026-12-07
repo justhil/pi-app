@@ -2707,6 +2707,12 @@ input[type='search']::-webkit-search-cancel-button { display: none; -webkit-appe
 .workbench-status-trigger[data-level='warning'] { color: var(--warning-semantic); }
 .workbench-status-trigger[data-level='critical'] { color: hsl(var(--destructive)); }
 .status-ready-dot { height: 5px; width: 5px; border-radius: 50%; background: currentColor; opacity: 0.65; }
+/* Hide floating Canvas HUD & lasso overlays while capturing crisp PNG screenshots for AI / export */
+html[data-canvas-capturing='1'] .canvas-hide-on-capture {
+  visibility: hidden !important;
+  opacity: 0 !important;
+}
+
 .app-viewport { height: calc(100dvh / var(--ui-zoom, 1)); }
 
 .shell-popover {
@@ -4425,6 +4431,8 @@ html[data-composer-tools='active-only'] [data-pi-slot='composer-tools-wrap'][dat
 html[data-composer-purge='hidden'] [data-pi-slot='composer-purge-wrap'] { display: none; }
 html[data-composer-purge='active-only'] [data-pi-slot='composer-purge-wrap'][data-active='false'] { display: none; }
 html[data-composer-purge='icon'] [data-pi-slot='composer-purge-label'] { display: none; }
+html[data-composer-polish='hidden'] [data-pi-slot='composer-polish-wrap'] { display: none; }
+html:not([data-composer-polish='full']) [data-pi-slot='composer-polish-label'] { display: none; }
 html[data-composer-model-strip='hidden'] [data-pi-slot='composer-model-strip'] { display: none; }
 html[data-composer-model-strip='model-only'] [data-pi-slot='composer-thinking-chip'] { display: none; }
 html[data-composer-model-strip='compact'] [data-pi-slot='composer-thinking-prefix'] { display: none; }
