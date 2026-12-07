@@ -1010,7 +1010,9 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const commitLivePan = (): { x: number; y: number } | null => {
     if (livePanFrameRef.current != null) {
       cancelAnimationFrame(livePanFrameRef.current)
-      livePanFrameRef.current = null
+      // Paint the last move now: if the pan ends where it began, React sees no change and would
+      // leave the DOM on the previous (intermediate) frame.
+      paintLivePan()
     }
     const live = livePanRef.current
     livePanRef.current = null
@@ -3159,7 +3161,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                           aria-label={t('canvas:board.editNote', '编辑便签内容')}
                           value={editingNoteDraft}
                           onFocus={(e) => {
-                            if (e.currentTarget.value === notePlaceholder) {
+                            const draft = e.currentTarget.value
+                            if (draft === notePlaceholder || draft === DEFAULT_NOTE_PLACEHOLDER) {
                               e.currentTarget.select()
                             }
                           }}

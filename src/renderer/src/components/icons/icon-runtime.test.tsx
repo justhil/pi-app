@@ -1,5 +1,5 @@
 import { cleanup, render } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import {
   Settings,
   Square,
@@ -14,6 +14,12 @@ const DIRECTION_GROUPS = [
   ['arrows', ['arrow-down', 'arrow-left', 'arrow-right', 'arrow-up']],
   ['chevrons', ['chevron-down', 'chevron-left', 'chevron-right']],
 ] as const
+
+// Vendor packs are large dynamic imports; under a busy full run the first import of one (fluent)
+// can outlast a single test's 5s budget. Load them all once up front with their own budget.
+beforeAll(async () => {
+  await Promise.all(THEMES.map((theme) => loadIconTheme(theme)))
+}, 60_000)
 
 for (const theme of THEMES) {
   describe(`${theme} icon theme`, () => {
