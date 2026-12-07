@@ -29,11 +29,16 @@ export function invalidateAdapterSnapshots(): void {
 }
 
 export function loadAdapterCatalog(workspaceId = activeWorkspace, refresh = false, revalidate = false): Promise<AdapterCatalog> {
-  if (!refresh && !revalidate && snapshots.has(workspaceId)) return Promise.resolve(snapshots.get(workspaceId)!)
+  const existing = snapshots.get(workspaceId)
+  if (!refresh && !revalidate && existing) return Promise.resolve(existing)
   if (pending.has(workspaceId)) return pending.get(workspaceId)!
   const started = epoch
-  const job = ipcClient.invoke('adapters.json.catalog', { workspaceId, refresh }).then((result: AdapterCatalog) => {
-    const catalog = { ...result, adapters: result.adapters ?? [], errors: result.errors ?? [], sources: result.sources ?? {} }
+  const payload: { workspaceId: string; refresh: boolean; knownRevision?: string } = { workspaceId, refresh }
+  if (revalidate && !refresh && existing?.revision) payload.knownRevision = existing.revision
+  const job = ipcClient.invoke('adapters.json.catalog', payload).then((result) => {
+    if ('unchanged' in result && result.unchanged && existing) return existing
+    const raw = result as AdapterCatalog
+    const catalog = { ...raw, adapters: raw.adapters ?? [], errors: raw.errors ?? [], sources: raw.sources ?? {} }
     if (started === epoch) {
       const changed = snapshots.get(workspaceId)?.revision !== catalog.revision
       snapshots.set(workspaceId, catalog)

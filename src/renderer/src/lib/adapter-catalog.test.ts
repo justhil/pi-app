@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock('./ipc-client', () => ({ ipcClient: { invoke } }))
-import { activateAdapterWorkspace, currentAdapterCatalog, invalidateAdapterSnapshots, loadAdapterCatalog } from './adapter-catalog'
+import { activateAdapterWorkspace, currentAdapterCatalog, invalidateAdapterSnapshots, loadAdapterCatalog, revalidateActiveAdapterCatalog } from './adapter-catalog'
 const catalog = (id: string) => ({ revision: id, adapters: [{ id, match: {}, tier: 'partial' }], errors: [], sources: {} })
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((done) => { resolve = done }); return { promise, resolve } }
 beforeEach(async () => { invoke.mockReset().mockResolvedValue(catalog('empty')); invalidateAdapterSnapshots(); await loadAdapterCatalog() })
@@ -27,5 +27,21 @@ describe('renderer adapter snapshots', () => {
     old.resolve(catalog('stale'))
     await pending
     expect(currentAdapterCatalog()[0]?.id).toBe('fresh')
+  })
+
+  it('sends knownRevision on revalidation and reuses snapshot when unchanged', async () => {
+    invoke.mockResolvedValueOnce(catalog('rev-1'))
+    activateAdapterWorkspace('W')
+    await loadAdapterCatalog('W')
+
+    invoke.mockResolvedValueOnce({ unchanged: true, revision: 'rev-1' })
+    const result = await revalidateActiveAdapterCatalog()
+    expect(invoke).toHaveBeenLastCalledWith('adapters.json.catalog', {
+      workspaceId: 'W',
+      refresh: false,
+      knownRevision: 'rev-1',
+    })
+    expect(result.revision).toBe('rev-1')
+    expect(currentAdapterCatalog()[0]?.id).toBe('rev-1')
   })
 })

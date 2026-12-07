@@ -266,4 +266,58 @@ function ToolGroupSummaryImpl({
   )
 }
 
-export const ToolGroupSummary = memo(ToolGroupSummaryImpl)
+function sameClusterChildren(
+  a?: TimelineClusterChild[],
+  b?: TimelineClusterChild[],
+): boolean {
+  if (a === b) return true
+  const left = a ?? []
+  const right = b ?? []
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i++) {
+    const lc = left[i]
+    const rc = right[i]
+    if (lc === rc) continue
+    if (lc.kind !== rc.kind) return false
+    if (lc.kind === 'tool' && rc.kind === 'tool') {
+      if (lc.item !== rc.item) return false
+    } else if (lc.kind === 'thinking' && rc.kind === 'thinking') {
+      if (
+        lc.id !== rc.id ||
+        lc.text !== rc.text ||
+        !!lc.streaming !== !!rc.streaming ||
+        lc.startedAt !== rc.startedAt ||
+        lc.duration !== rc.duration
+      ) {
+        return false
+      }
+    } else if (lc.kind === 'prose' && rc.kind === 'prose') {
+      if (lc.id !== rc.id || lc.text !== rc.text) return false
+    }
+  }
+  return true
+}
+
+function sameStringList(a?: string[], b?: string[]): boolean {
+  if (a === b) return true
+  const left = a ?? []
+  const right = b ?? []
+  return left.length === right.length && left.every((item, i) => item === right[i])
+}
+
+export const ToolGroupSummary = memo(ToolGroupSummaryImpl, (prev, next) => {
+  if (prev.groupId !== next.groupId || prev.thinkingText !== next.thinkingText) return false
+  if (prev.tools.length !== next.tools.length) return false
+  for (let i = 0; i < prev.tools.length; i++) {
+    const pt = prev.tools[i]
+    const nt = next.tools[i]
+    if (pt !== nt) return false
+    if (!!prev.autoExpandedToolIds?.has(pt.id) !== !!next.autoExpandedToolIds?.has(nt.id)) {
+      return false
+    }
+  }
+  return (
+    sameClusterChildren(prev.clusterChildren, next.clusterChildren) &&
+    sameStringList(prev.foldedAssistantTexts, next.foldedAssistantTexts)
+  )
+})

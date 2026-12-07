@@ -286,7 +286,7 @@ export function registerSessionHandlers(): void {
       sessionId = (state as { sessionId?: string } | null)?.sessionId
     }
     if (!sessionId && req.sessionFile) sessionId = (await readSessionIdFromFile(req.sessionFile)) || undefined
-    return { checkpoints: listRewindCheckpoints(cwd, sessionId || undefined) }
+    return { checkpoints: (await listRewindCheckpoints(cwd, sessionId || undefined)) ?? [] }
   })
 
   registerHandler('ipc:rewind.runCommand', async (req) => {

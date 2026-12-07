@@ -12,7 +12,7 @@ import { resolvePathUnderWorkspace } from './workspace-fs'
 import { getActiveAgentDir } from '../extension-compat/active-dirs'
 
 const execFileAsync = promisify(execFile)
-const FD_ENUMERATION_LIMIT = 100
+const FD_ENUMERATION_LIMIT = 1000
 const SEARCH_RESULT_LIMIT = 20
 const SEARCH_TIMEOUT_MS = 2500
 
@@ -122,13 +122,65 @@ export async function resolveFdExecutable(): Promise<string | null> {
   return null
 }
 
+function collectParentDirectoryEntries(
+  rel: string,
+  scopePrefix: string,
+  needle: string,
+  seenDirs: Set<string>,
+  out: WorkspaceFsSearchEntry[],
+): void {
+  if (!rel.includes('/')) return
+  let dir = ''
+  for (const part of rel.split('/').slice(0, -1)) {
+    dir = dir ? `${dir}/${part}` : part
+    if (seenDirs.has(dir)) continue
+    seenDirs.add(dir)
+    const fullDir = `${scopePrefix}${dir}`
+    if (!needle || fullDir.toLocaleLowerCase().includes(needle)) {
+      out.push({ path: fullDir, name: basename(fullDir), isDirectory: true })
+    }
+  }
+}
+
+async function searchViaGitLsFiles(
+  scoped: WorkspaceFileSearchQuery,
+  req: WorkspaceFsSearchRequest,
+): Promise<WorkspaceFsSearchResponse | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-C', scoped.scopeAbs, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+      { encoding: 'utf8', windowsHide: true, timeout: SEARCH_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 },
+    )
+    const needle = scoped.query.toLocaleLowerCase()
+    const seenDirs = new Set<string>()
+    const entries: WorkspaceFsSearchEntry[] = []
+    for (const raw of stdout.split('\0')) {
+      const rel = raw.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+      if (!rel || rel === '.git' || rel.startsWith('.git/')) continue
+      collectParentDirectoryEntries(rel, scoped.scopePrefix, needle, seenDirs, entries)
+      const fullPath = `${scoped.scopePrefix}${rel}`
+      if (!needle || fullPath.toLocaleLowerCase().includes(needle)) {
+        entries.push({ path: fullPath, name: basename(fullPath), isDirectory: false })
+      }
+      if (entries.length >= FD_ENUMERATION_LIMIT) break
+    }
+    return { ok: true, entries: rankWorkspaceFileSearchEntries(entries, scoped.query, req.maxResults) }
+  } catch {
+    return null
+  }
+}
+
 export async function workspaceFsSearch(
   req: WorkspaceFsSearchRequest,
 ): Promise<WorkspaceFsSearchResponse> {
   const scoped = await buildWorkspaceFileSearchQuery(String(req.workspaceRoot || ''), String(req.query || ''))
   if (!scoped.ok) return { ok: false, entries: [], error: scoped.error }
   const fd = await resolveFdExecutable()
-  if (!fd) return { ok: false, entries: [], error: 'fd_unavailable' }
+  if (!fd) {
+    const gitFallback = await searchViaGitLsFiles(scoped, req)
+    return gitFallback ?? { ok: false, entries: [], error: 'fd_unavailable' }
+  }
 
   const args = [
     '--base-directory',

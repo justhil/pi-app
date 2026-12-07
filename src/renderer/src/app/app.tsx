@@ -316,11 +316,21 @@ export default function App() {
   }, [currentWorkspace, applyRightPanelRuntime])
 
   useEffect(() => {
-    const check = () => { if (document.visibilityState === 'visible') void revalidateActiveAdapterCatalog().catch(() => {}) }
+    const check = () => {
+      if (document.visibilityState === 'visible') {
+        void revalidateActiveAdapterCatalog().catch(() => {})
+      }
+    }
     window.addEventListener('focus', check)
-    const timer = window.setInterval(check, 5000)
-    return () => { window.removeEventListener('focus', check); window.clearInterval(timer) }
-  }, [])
+    document.addEventListener('visibilitychange', check)
+    const isWslUnc = /^\\\\wsl(?:\.localhost|\$)[\\/]/i.test(currentWorkspace || '')
+    const timer = isWslUnc ? null : window.setInterval(check, 30_000)
+    return () => {
+      window.removeEventListener('focus', check)
+      document.removeEventListener('visibilitychange', check)
+      if (timer !== null) window.clearInterval(timer)
+    }
+  }, [currentWorkspace])
 
   useEffect(() => {
     const unsubEvents = onAppEvent((event) => {

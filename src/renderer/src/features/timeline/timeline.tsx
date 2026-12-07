@@ -522,6 +522,19 @@ const TimelineItemBase = memo(function TimelineItem({
   return null
 })
 
+function rowStructureKey(row: TimelineItem): string {
+  if (row.type === 'assistant-message') {
+    const incomplete = (row as { incomplete?: boolean }).incomplete ? '1' : '0'
+    const stop = String((row as { stopReason?: string }).stopReason || '')
+    return `${row.id}:a:${row.sessionEntryId ?? ''}:${incomplete}:${stop}`
+  }
+  if (row.type === 'tool-call') {
+    const tool = row as ToolTimelineItem
+    return `${row.id}:t:${tool.toolPhase ?? ''}:${tool.toolName ?? ''}`
+  }
+  return `${row.id}:${row.type}:${row.sessionEntryId ?? ''}:${row.timestamp ?? 0}`
+}
+
 export function Timeline() {
   const items = useUIStore((s) => s.timelineItems)
   const streamingAssistantId = useUIStore((s) => s.streamingAssistantId)
@@ -577,12 +590,18 @@ export function Timeline() {
         : { sessionFile, count }
     })
   }, [FIRST_PAINT_TURNS])
-  const segments = useMemo(
-    () => splitTimelineRenderSegments(items, { streamingAssistantId, agentRunning }),
-    [items, streamingAssistantId, agentRunning],
-  )
+  const prevHistoryRef = useRef<TimelineItem[]>([])
+  const segments = useMemo(() => {
+    const raw = splitTimelineRenderSegments(items, { streamingAssistantId, agentRunning })
+    const prev = prevHistoryRef.current
+    if (raw.history.length === prev.length && raw.history.every((row, i) => row === prev[i])) {
+      return { history: prev, liveHead: raw.liveHead }
+    }
+    prevHistoryRef.current = raw.history
+    return raw
+  }, [items, streamingAssistantId, agentRunning])
   /** Rows of history the turn window covers (what the row-based reveal/jump logic works in). */
-  const renderCount = useMemo(() => rowsForTurns(segments.history, windowTurns), [segments, windowTurns])
+  const renderCount = useMemo(() => rowsForTurns(segments.history, windowTurns), [segments.history, windowTurns])
   const containerRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -911,10 +930,14 @@ export function Timeline() {
     }
   }, [fetchingOlder, setWindowTurns])
 
-  const visibleItems = useMemo(() => {
-    const historyWindow = sliceHistoryForViewport(segments.history, renderCount)
-    return [...historyWindow, ...segments.liveHead]
-  }, [segments, renderCount])
+  const historyWindow = useMemo(
+    () => sliceHistoryForViewport(segments.history, renderCount),
+    [segments.history, renderCount],
+  )
+  const visibleItems = useMemo(
+    () => (segments.liveHead.length === 0 ? historyWindow : [...historyWindow, ...segments.liveHead]),
+    [historyWindow, segments.liveHead],
+  )
   const visibleHeadId = visibleItems[0]?.id ?? null
 
   // Restore scroll anchor ONLY when the actually mounted DOM slice (`visibleItems`) prepends rows —
@@ -1036,34 +1059,28 @@ export function Timeline() {
         }),
     [visibleItems],
   )
-  const autoExpandedToolIds = useMemo(
-    () =>
-      pickAutoExpandedToolIds(toolExpandSlots, {
-        agentRunning,
-        activeRunId,
-        maxExpanded: timelineMaxAutoExpandedTools,
-      }),
-    [toolExpandSlots, agentRunning, activeRunId, timelineMaxAutoExpandedTools],
-  )
+  const prevAutoExpandedRef = useRef<Set<string>>(new Set())
+  const autoExpandedToolIds = useMemo(() => {
+    const next = pickAutoExpandedToolIds(toolExpandSlots, {
+      agentRunning,
+      activeRunId,
+      maxExpanded: timelineMaxAutoExpandedTools,
+    })
+    const prev = prevAutoExpandedRef.current
+    if (prev.size === next.size && [...next].every((id) => prev.has(id))) return prev
+    prevAutoExpandedRef.current = next
+    return next
+  }, [toolExpandSlots, agentRunning, activeRunId, timelineMaxAutoExpandedTools])
   // Structure-only fingerprint: stream text must not rebuild timings / rewind targets.
-  const structureEpoch = useMemo(
-    () =>
-      items
-        .map((row) => {
-          if (row.type === 'assistant-message') {
-            const incomplete = (row as { incomplete?: boolean }).incomplete ? '1' : '0'
-            const stop = String((row as { stopReason?: string }).stopReason || '')
-            return `${row.id}:a:${row.sessionEntryId ?? ''}:${incomplete}:${stop}`
-          }
-          if (row.type === 'tool-call') {
-            const tool = row as ToolTimelineItem
-            return `${row.id}:t:${tool.toolPhase ?? ''}:${tool.toolName ?? ''}`
-          }
-          return `${row.id}:${row.type}:${row.sessionEntryId ?? ''}:${row.timestamp ?? 0}`
-        })
-        .join('|'),
-    [items],
+  const historyStructureEpoch = useMemo(
+    () => segments.history.map(rowStructureKey).join('|'),
+    [segments.history],
   )
+  const liveStructureEpoch = useMemo(
+    () => segments.liveHead.map(rowStructureKey).join('|'),
+    [segments.liveHead],
+  )
+  const structureEpoch = `${historyStructureEpoch}||${liveStructureEpoch}`
   const isSessionTurnLive =
     !!streamingAssistantId || agentRunning || agentBoot || sessionChrome.phase === 'waiting_ui'
   const editDisabled = isSessionTurnLive || readOnlySubagentPreview
@@ -1144,7 +1161,6 @@ export function Timeline() {
     )
   }
 
-  const historyWindow = sliceHistoryForViewport(segments.history, renderCount)
   const hiddenInMemory = Math.max(0, segments.history.length - historyWindow.length)
   const hiddenOnServer = Math.max(0, historyTotalCount - historyLoadedCount)
   const hiddenCount = hiddenOnServer + hiddenInMemory

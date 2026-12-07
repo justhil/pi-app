@@ -26,6 +26,20 @@ type RawGitDiff = {
   message?: string
 }
 
+function sameGitData(a: ReviewGitData | null, b: ReviewGitData): boolean {
+  if (!a) return false
+  return (
+    a.isRepo === b.isRepo &&
+    a.branch === b.branch &&
+    a.status === b.status &&
+    a.raw === b.raw &&
+    a.stagedRaw === b.stagedRaw &&
+    a.log === b.log &&
+    a.message === b.message &&
+    a.error === b.error
+  )
+}
+
 function normalizeGitData(diff: RawGitDiff): ReviewGitData {
   const isRepo = diff.isRepo !== false
   const raw = diff.raw || ''
@@ -45,7 +59,7 @@ function normalizeGitData(diff: RawGitDiff): ReviewGitData {
     isRepo,
     message,
     error,
-    snapshotKey: JSON.stringify([raw, stagedRaw, status, branch, log, isRepo, message, error]),
+    snapshotKey: `${isRepo ? 1 : 0}:${branch ?? ''}:${status.length}:${raw.length}:${stagedRaw.length}`,
   }
 }
 
@@ -127,7 +141,7 @@ export function useReviewGitData(options: {
         if (identityRef.current !== requestIdentity) return
         const next = normalizeGitData(diff)
         const previous = dataRef.current.identity === requestIdentity ? dataRef.current.data : null
-        const data = previous?.snapshotKey === next.snapshotKey ? previous : next
+        const data = sameGitData(previous, next) ? previous! : next
         dataRef.current = { identity: requestIdentity, data }
         setState({ identity: requestIdentity, data, loading: false, refreshing: false })
       } catch {

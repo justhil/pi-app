@@ -1,5 +1,4 @@
 import { configStore } from '../../config-store'
-import { sqliteIndex } from '../../sqlite-index'
 import { workerManager } from '../../worker-manager'
 import {
   bindSandboxSessionAsync,
@@ -40,11 +39,6 @@ export function registerWorkspaceHandlers(): void {
       configStore.addRecentProject(path)
     }
     configStore.set('currentProject', path)
-    try {
-      sqliteIndex.upsertWorkspace(path, name, path)
-    } catch (e) {
-      console.warn('[IPC] workspace index skipped (sqlite):', (e as Error).message)
-    }
     // awaitWorker true: block until Worker is ready (legacy / explicit).
     // awaitWorker false / omitted: register project only; Worker starts on first
     // Worker-required action (prompt / session.new / ensureWorker).

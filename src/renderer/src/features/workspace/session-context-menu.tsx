@@ -8,6 +8,7 @@ import { selectSessionAttention } from '@renderer/lib/session-attention'
 import { activateWorkspace, switchSessionInPlace } from '@renderer/lib/activate-workspace'
 import { workspacePathsEqual } from '@shared/workspace-path'
 import { ipcClient } from '@renderer/lib/ipc-client'
+import { removeSessionState } from '@renderer/stores/session-scope'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { toast } from 'sonner'
 import {
@@ -157,8 +158,7 @@ export function SessionContextMenuPortal({
           void ipcClient.invoke('session.setPendingBind', { sessionFile: null })
         }
         // Drop the deleted session's per-session state so late events cannot resurrect it.
-        const deletedFile = target.sessionFile
-        void import('@renderer/stores/session-scope').then((m) => m.removeSessionState(deletedFile))
+        removeSessionState(target.sessionFile)
         if (removeWtPath) {
           const wtDel = (await ipcClient.invoke('desktop.removeGitWorktree', {
             workspaceId: target.workspacePath,

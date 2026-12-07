@@ -1,14 +1,15 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   SessionTreeList,
   resolveViewTargetId,
   sessionTreeLineTitle,
   type SessionTreeNode,
 } from './session-tree-list'
-import i18n from '@renderer/lib/i18n'
+import i18n, { ensureLanguageLoaded } from '@renderer/lib/i18n'
 
 const zh = i18n.getFixedT('zh')
+beforeAll(() => ensureLanguageLoaded('zh'))
 
 const userNode: SessionTreeNode = {
   id: 'user-1',

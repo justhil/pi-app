@@ -27,6 +27,15 @@ export function scrubberMarks(items: readonly ItemLike[]): ScrubberMark[] {
   return out
 }
 
+export function sameScrubberMarks(a: readonly ScrubberMark[], b: readonly ScrubberMark[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].entryId !== b[i].entryId || a[i].preview !== b[i].preview) return false
+  }
+  return true
+}
+
 /** Preferred distance between marks; they sit as a compact group in the middle of the rail. */
 export const MARK_GAP = 12
 
