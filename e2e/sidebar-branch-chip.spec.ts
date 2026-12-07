@@ -39,8 +39,10 @@ test('sidebar branch chip gives way to the project name', async () => {
   const long = path.join(home, 'code', 'a-really-long-project-folder-name-here')
   gitProject(short, 'perf/bound-async-git-snapshots')
   gitProject(long, 'feature/other')
+  const plain = path.join(home, 'code', 'hw')
+  fs.mkdirSync(plain, { recursive: true })
   const model = startScriptedModel(() => ({ text: 'ok' }), [])
-  const agent = await launchAgentApp(await listen(model), { home, config: { currentProject: short, recentProjects: [short, long] } })
+  const agent = await launchAgentApp(await listen(model), { home, config: { currentProject: short, recentProjects: [short, long, plain] } })
   const { win } = agent
   try {
     for (const width of [200, 320]) {
@@ -68,6 +70,17 @@ test('sidebar branch chip gives way to the project name', async () => {
         expect(m.chipShown).toBe(false)
       }
     }
+
+    // A short name leaves most of the row empty; a click there still opens the project.
+    const plainRow = win.locator('.sidebar-project-row').filter({ has: win.getByText('hw', { exact: true }) })
+    const plainName = plainRow.locator('.sidebar-project-hit')
+    await expect(plainName).toHaveAttribute('aria-expanded', 'false')
+    const header = plainRow.locator('> div').first()
+    const box = (await header.boundingBox())!
+    const nameBox = (await plainName.boundingBox())!
+    expect(box.x + box.width - 48).toBeGreaterThan(nameBox.x + nameBox.width)
+    await win.mouse.click(box.x + box.width - 48, box.y + box.height / 2)
+    await expect(plainName).toHaveAttribute('aria-expanded', 'true')
   } finally {
     await agent.close()
     model.close()

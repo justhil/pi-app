@@ -557,6 +557,12 @@ export function ProjectDiskRow({
           branchOpen && 'bg-[var(--sidebar-row-hover)] pr-8',
         )}
         {...headerDragProps}
+        // The name button is only as wide as the name (so the branch chip gets the rest); a click on
+        // the row's empty space still opens the project, as it did when the button filled the row.
+        // Keyboard users reach the same action through the name button.
+        onClick={(e) => {
+          if (e.target === e.currentTarget) guardSessionSwitch(onOpenProject || onToggleOpen)
+        }}
       >
         <button
           type="button"
