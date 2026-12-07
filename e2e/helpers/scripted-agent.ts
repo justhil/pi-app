@@ -112,7 +112,11 @@ export async function launchAgentApp(modelPort: number, opts: { language?: 'en' 
         api: 'openai-completions',
         apiKey: 'test-key',
         compat: { supportsDeveloperRole: false, supportsReasoningEffort: false },
-        models: [{ id: 'scripted', name: 'Scripted', reasoning: false, input: ['text', 'image'], contextWindow: 200000, maxTokens: 8000 }],
+        models: [
+          { id: 'scripted', name: 'Scripted', reasoning: false, input: ['text', 'image'], contextWindow: 200000, maxTokens: 8000 },
+          // A second model on the same server, for specs that switch models (rewind sync, dedicated polish model).
+          { id: 'fast-polish', name: 'Fast Polish', reasoning: false, input: ['text'], contextWindow: 200000, maxTokens: 8000 },
+        ],
       },
     },
   }))
