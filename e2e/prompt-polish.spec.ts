@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -71,6 +72,8 @@ test.describe('Context-aware prompt polish E2E', () => {
 
     try {
       const { win } = agent
+      // Make README.md discoverable by the Git fallback on runners without fd.
+      execFileSync('git', ['init', '-q'], { cwd: agent.project })
       // Open the prepared `demo` project (contains README.md) from sidebar before starting session.
       await win.getByRole('button', { name: 'demo', exact: true }).click()
       await win.waitForTimeout(800)
