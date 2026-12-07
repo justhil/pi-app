@@ -20,6 +20,10 @@ const sessionDisplayMeta = new Map<string, SessionDisplayMeta>()
 /** Bumped by every refresh and direct write; an older refresh finishing late must not paint. */
 let displayMetaGeneration = 0
 
+export function getDisplayMetaGeneration(): number {
+  return displayMetaGeneration
+}
+
 function rememberSessionDisplayMeta(
   sessionFile: string | null | undefined,
   meta: SessionDisplayMeta,
@@ -85,20 +89,33 @@ export function notifyModelFallback(message: string | null | undefined): void {
 /**
  * Apply live Worker model/thinking after bind (loadSession / prompt.send).
  * Runtime is authoritative — never keep JSONL meta when Worker is bound to the viewed session.
+ * When `expectedGeneration` is supplied and a newer explicit switch already committed meanwhile,
+ * skip overwriting model/thinking with the stale pre-switch bind snapshot.
  */
-export function applyWorkerBoundModelDisplay(result: {
-  model?: string | null
-  thinkingLevel?: string | null
-  modelFallbackMessage?: string | null
-}): void {
+export function applyWorkerBoundModelDisplay(
+  result: {
+    model?: string | null
+    thinkingLevel?: string | null
+    modelFallbackMessage?: string | null
+  },
+  opts?: { sessionFile?: string | null; expectedGeneration?: number },
+): void {
   const store = useUIStore.getState()
+  const targetFile = opts?.sessionFile ?? store.historySessionFile
+  if (opts?.expectedGeneration !== undefined && opts.expectedGeneration !== displayMetaGeneration) {
+    notifyModelFallback(result.modelFallbackMessage)
+    return
+  }
   const wm = normalizeModelKey(result.model)
   const wt = normalizeThinkingLevel(result.thinkingLevel)
   const patch: SessionDisplayMeta = {}
   if (wm) patch.model = wm
   if (wt) patch.thinkingLevel = wt
-  if (Object.keys(patch).length > 0) store.setRunState(patch)
-  commitSessionDisplayMeta(store.historySessionFile, patch)
+  if (Object.keys(patch).length > 0) {
+    if (targetFile) store.setSessionRunState(targetFile, patch)
+    else store.setRunState(patch)
+  }
+  commitSessionDisplayMeta(targetFile, patch)
   notifyModelFallback(result.modelFallbackMessage)
 }
 

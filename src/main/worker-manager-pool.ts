@@ -264,6 +264,24 @@ export function attachWorkerHandlers(
         .catch(() => undefined)
     }
 
+    if (data.type === 'prompt-polish-stream') {
+      void import('./prompt-polish-bus')
+        .then(({ dispatchPromptPolishChunk }) =>
+          dispatchPromptPolishChunk({
+            polishId: String(data.polishId ?? ''),
+            runner: 'worker',
+            phase: data.phase as 'start' | 'delta' | 'done' | 'error' | 'cancelled',
+            delta: typeof data.delta === 'string' ? data.delta : undefined,
+            text: typeof data.text === 'string' ? data.text : undefined,
+            resolvedModel: typeof data.resolvedModel === 'string' ? data.resolvedModel : undefined,
+            code: typeof data.code === 'string' ? data.code : undefined,
+            message: typeof data.message === 'string' ? data.message : undefined,
+          }),
+        )
+        .catch(() => undefined)
+      return
+    }
+
     if (data.type === 'init-done' && slot.initResolver) {
       slot.sdkFallback = !!data.sdkFallback
       if (slot.sdkFallback) safeWrite('[WorkerManager] Target SDK import failed, worker fell back to builtin')

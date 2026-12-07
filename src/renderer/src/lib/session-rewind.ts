@@ -202,14 +202,20 @@ export async function navigateSessionToEntry(targetId: string): Promise<boolean>
 
       st.setHistoryLoading(false)
       captureFocusFromUiStore()
-      if (r?.sessionMeta?.model) st.setRunState({ model: r.sessionMeta.model })
-      if (r?.sessionMeta?.thinkingLevel) {
-        st.setRunState({ thinkingLevel: r.sessionMeta.thinkingLevel })
+      // Decision 1A: live worker model stays authoritative across rewind (pi CLI semantics);
+      // commit it before refreshing display meta so older branch JSONL cannot overwrite it.
+      const authoritativeMeta = r?.sessionMeta?.model ? r.sessionMeta : (r?.sessionMeta ?? hist.sessionMeta)
+      if (authoritativeMeta?.model) st.setRunState({ model: authoritativeMeta.model })
+      if (authoritativeMeta?.thinkingLevel) {
+        st.setRunState({ thinkingLevel: authoritativeMeta.thinkingLevel })
       }
       void refreshSessionTree(file)
-      const { applyComposerDisplayMeta } = await import('@renderer/lib/session-display-meta')
+      const { applyComposerDisplayMeta, commitSessionDisplayMeta } = await import('@renderer/lib/session-display-meta')
       if (!stillCurrent()) return false
-      await applyComposerDisplayMeta(hist.sessionMeta ?? r?.sessionMeta)
+      if (r?.sessionMeta?.model || r?.sessionMeta?.thinkingLevel) {
+        commitSessionDisplayMeta?.(file, r.sessionMeta)
+      }
+      await applyComposerDisplayMeta(authoritativeMeta)
     } finally {
       if (stillCurrent()) st.setHistoryLoading(false)
     }

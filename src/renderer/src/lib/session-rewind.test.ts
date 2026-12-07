@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GetMessagesResult } from './session-history'
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), fetch: vi.fn(), disk: vi.fn(), meta: vi.fn() }))
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), fetch: vi.fn(), disk: vi.fn(), meta: vi.fn(), commitMeta: vi.fn() }))
 vi.mock('@renderer/lib/ipc-client', () => ({ ipcClient: { invoke: mocks.invoke } }))
 vi.mock('@renderer/lib/session-history', () => ({
   fetchSessionHistoryTail: mocks.fetch, getSessionMessagesFromDiskViaIpc: mocks.disk, clearSessionHistoryCache: vi.fn(),
 }))
 vi.mock('@renderer/lib/session-shell', () => ({
   bumpSessionHydrateEpoch: vi.fn(), captureFocusFromUiStore: vi.fn() }))
-vi.mock('@renderer/lib/session-display-meta', () => ({ applyComposerDisplayMeta: mocks.meta }))
+vi.mock('@renderer/lib/session-display-meta', () => ({
+  applyComposerDisplayMeta: mocks.meta,
+  commitSessionDisplayMeta: mocks.commitMeta,
+}))
 vi.mock('@renderer/lib/rewind-metadata', () => ({ refreshSessionTree: vi.fn() }))
 vi.mock('@renderer/lib/subagent-session-preview', () => ({ isCurrentSubagentSessionPreview: () => false }))
 vi.mock('sonner', () => ({ toast: { warning: vi.fn(), error: vi.fn(), success: vi.fn() } }))
@@ -82,5 +85,27 @@ describe('rewind history session isolation', () => {
     expect(useUIStore.getState().timelineItems.map((item) => item.text)).toEqual(['Rewound A'])
     expect(useUIStore.getState().historySessionFile).toBe('/sessions/a.jsonl')
     expect(mocks.meta).toHaveBeenCalledOnce()
+  })
+
+  it('prefers live worker sessionMeta over older rewound branch disk sessionMeta (Decision 1A)', async () => {
+    mocks.invoke.mockResolvedValue({
+      leafId: 'leaf-old',
+      sessionMeta: { model: 'CloseAI/live-new-model', thinkingLevel: 'high' },
+    })
+    mocks.fetch.mockResolvedValue({
+      ...history,
+      sessionMeta: { model: 'CloseAI/disk-old-branch-model', thinkingLevel: 'low' },
+    })
+
+    expect(await navigateSessionToEntry('entry-a')).toBe(true)
+    expect(mocks.commitMeta).toHaveBeenCalledWith('/sessions/a.jsonl', {
+      model: 'CloseAI/live-new-model',
+      thinkingLevel: 'high',
+    })
+    expect(mocks.meta).toHaveBeenCalledWith({
+      model: 'CloseAI/live-new-model',
+      thinkingLevel: 'high',
+    })
+    expect(useUIStore.getState().runState.model).toBe('CloseAI/live-new-model')
   })
 })

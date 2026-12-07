@@ -24,6 +24,8 @@ import {
   useDraftWorktreeStore,
 } from '@renderer/stores/draft-worktree-store'
 import { getSessionNavigationToken, isSessionNavigationCurrent } from '@renderer/lib/session-navigation'
+import { waitForPendingSessionConfig } from '@renderer/lib/session-config-barrier'
+import { getDisplayMetaGeneration } from '@renderer/lib/session-display-meta'
 import { sessionFilesEqual } from '@renderer/lib/session-file-key'
 import {
   composerDraftContextKey,
@@ -240,11 +242,19 @@ export function useComposerSend(opts: {
           }
           if (!silent) toast.error(t('composer:toast.sendFailed'))
         }
+        let sendMetaGen = getDisplayMetaGeneration()
         const sendPrompt = async () => {
           if (isCancelled()) {
             restoreUnsentDraft(true)
             return null
           }
+          // Ensure any in-flight model/thinking switch commits on the worker before prompt dispatch.
+          await waitForPendingSessionConfig(sessionFile)
+          if (isCancelled()) {
+            restoreUnsentDraft(true)
+            return null
+          }
+          sendMetaGen = getDisplayMetaGeneration()
           const bind = await ipcClient.invoke('prompt.send', promptPayload())
           if ((bind as { cancelledBeforeSend?: boolean } | undefined)?.cancelledBeforeSend) {
             restoreUnsentDraft(true)
@@ -261,7 +271,7 @@ export function useComposerSend(opts: {
           const { afterPromptSent } = await import('@renderer/lib/after-prompt-sent')
           const updateSentView = async (bind: Parameters<typeof afterPromptSent>[0]) => {
             if (sessionFilesEqual(useUIStore.getState().historySessionFile, sessionFile)) {
-              await afterPromptSent(bind)
+              await afterPromptSent(bind, { sessionFile, expectedGeneration: sendMetaGen })
             }
           }
           if (!running && draft) {
@@ -366,6 +376,12 @@ export function useComposerSend(opts: {
               restoreUnsentDraft(true)
               return
             }
+            await waitForPendingSessionConfig(sessionFile)
+            if (isCancelled()) {
+              restoreUnsentDraft(true)
+              return
+            }
+            sendMetaGen = getDisplayMetaGeneration()
             const queue = queueOpts?.queue ?? 'steer'
             if (queue === 'steer') {
               const bind = await ipcClient.invoke('prompt.steer', promptPayload())

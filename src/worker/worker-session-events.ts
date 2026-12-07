@@ -158,7 +158,17 @@ export function handleSessionEvent(event: AgentSessionEvent, deps: SessionEventD
       resetSessionEventTracking()
       lastAssistantPreview = ''
       runStartedAt = Date.now()
-      deps.emit({ ...deps.baseEvent(), type: 'run', phase: 'running' } as AppEvent)
+      const activeModel = deps.getSessionModelKey()
+      const activeThinking = session?.thinkingLevel
+      const availThinking = availableLevelsOf(session)
+      deps.emit({
+        ...deps.baseEvent(),
+        type: 'run',
+        phase: 'running',
+        ...(activeModel ? { model: activeModel } : {}),
+        ...(activeThinking ? { thinkingLevel: activeThinking } : {}),
+        ...(availThinking ? { availableThinkingLevels: availThinking } : {}),
+      } as AppEvent)
       break
     }
     case 'agent_end': {

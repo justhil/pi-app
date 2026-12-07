@@ -194,4 +194,16 @@ describe('worker getState payload', () => {
     expect(liteState).not.toHaveProperty('tools')
     expect(full.mock.calls[0][0].state.tools).toEqual([{ name: 'bash', description: 'x'.repeat(5000) }])
   })
+
+  it('formats real Pi SDK Model objects using .id (without .modelId)', async () => {
+    st.session = {
+      ...sessionWithTools(),
+      model: { provider: 'CloseAI', id: 'gemini-4-neon', name: 'gemini-4-neon' },
+    } as unknown as NonNullable<typeof st.session>
+    const reply = vi.fn()
+
+    await handleGetstate({}, reply)
+
+    expect(reply.mock.calls[0][0].state.model).toBe('CloseAI/gemini-4-neon')
+  })
 })

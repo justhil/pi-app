@@ -86,11 +86,24 @@ export function handleRun(event: RunEvent, api: StoreApi): boolean {
       activeRunId: event.runId,
       startTime: event.timestamp,
     }
-    if (event.model != null && String(event.model).trim()) runPatch.model = event.model
+    const metaPatch: { model?: string; thinkingLevel?: string } = {}
+    if (event.model != null && String(event.model).trim()) {
+      runPatch.model = event.model
+      metaPatch.model = String(event.model)
+    }
     if (event.thinkingLevel != null && String(event.thinkingLevel).trim()) {
       runPatch.thinkingLevel = event.thinkingLevel
+      metaPatch.thinkingLevel = String(event.thinkingLevel)
+    }
+    if (Array.isArray(event.availableThinkingLevels)) {
+      runPatch.availableThinkingLevels = event.availableThinkingLevels
     }
     state.setRunState(runPatch)
+    if (Object.keys(metaPatch).length > 0) {
+      void import('@renderer/lib/session-display-meta').then((m) => {
+        m.commitSessionDisplayMeta(viewFile ?? evFile, metaPatch)
+      })
+    }
     const snap = state.workerLiveSnapshot
     if (viewFile) {
       // Always pin worker snap to the *viewed* session when we accept a visible run.
