@@ -10,6 +10,7 @@ import { useSettingsDraft } from '@renderer/features/settings/settings-draft-con
 import { isSandboxPath } from '@renderer/features/workspace/project-sidebar-types'
 import { PiSettingsPanel } from '@renderer/features/settings/pi-settings-panel'
 import { RuntimeSettingsPanel } from '@renderer/features/settings/runtime-settings-panel'
+import { PromptPolishSettingsSection } from '@renderer/features/settings/prompt-polish-settings-section'
 import { SessionWorkersSection } from '@renderer/features/settings/session-workers-section'
 import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
 import { SettingRow, SettingsSection } from '@renderer/features/settings/settings-page-shared'
@@ -27,7 +28,7 @@ function ShortcutBindingsRow() {
   const { t } = useTranslation()
   const [bindings, setBindings] = useState(readShortcutBindings)
   const [listen, setListen] = useState<ShortcutId | null>(null)
-  const ids: ShortcutId[] = ['commandPalette', 'shortcuts', 'completionNotification']
+  const ids: ShortcutId[] = ['commandPalette', 'shortcuts', 'completionNotification', 'promptPolish']
   return (
     <div className="space-y-2">
       {ids.map((id) => (
@@ -448,6 +449,8 @@ export function GeneralSettings() {
       <SettingsSection title={t('common:shortcuts.title')}>
         <ShortcutBindingsRow />
       </SettingsSection>
+
+      <PromptPolishSettingsSection />
 
       <RuntimeSettingsPanel />
 

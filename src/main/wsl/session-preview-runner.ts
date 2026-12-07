@@ -8,6 +8,7 @@ import { getMainUiLanguage } from '@shared/main-language'
 import { getAgentRuntimeConfig } from './runtime-config'
 import { resolveWslActiveSdk } from './sdk-resolve'
 import { spawnPreviewInWsl, syncPreviewBundleToWsl } from './preview-host'
+import { dispatchPromptPolishChunk } from '../prompt-polish-bus'
 
 export type WslPreviewRequest = {
   type:
@@ -32,6 +33,8 @@ export type WslPreviewRequest = {
     | 'fs.search'
     | 'usage.logs'
     | 'usage.requestDetail'
+    | 'prompt.polish.start'
+    | 'prompt.polish.cancel'
   payload: Record<string, unknown>
   userDataDir: string
   timeoutMs?: number
@@ -153,6 +156,19 @@ export class WslSessionPreviewRunner {
   }
 
   private onMessage(response: Record<string, unknown>): void {
+    if (response.type === 'prompt-polish-stream' && typeof response.polishId === 'string') {
+      dispatchPromptPolishChunk({
+        polishId: response.polishId,
+        runner: 'preview',
+        phase: (response.phase as 'start' | 'delta' | 'done' | 'error' | 'cancelled') || 'error',
+        delta: typeof response.delta === 'string' ? response.delta : undefined,
+        text: typeof response.text === 'string' ? response.text : undefined,
+        resolvedModel: typeof response.resolvedModel === 'string' ? response.resolvedModel : undefined,
+        code: typeof response.code === 'string' ? response.code : undefined,
+        message: typeof response.message === 'string' ? response.message : undefined,
+      })
+      return
+    }
     const requestId = typeof response.requestId === 'string' ? response.requestId : ''
     const pending = this.pending.get(requestId)
     if (!pending) return

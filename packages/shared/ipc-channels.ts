@@ -81,6 +81,17 @@ export const IPC_INVOKE_CHANNELS = [
   'ipc:canvas.file.read',
   'ipc:canvas.file.watch',
   'ipc:canvas.file.unwatch',
+  'ipc:canvas.board.save',
+  'ipc:canvas.board.open',
+  'ipc:canvas.board.pickOpen',
+  'ipc:canvas.board.pickSave',
+  'ipc:canvas.popout.open',
+  'ipc:canvas.popout.close',
+  'ipc:canvas.popout.setAlwaysOnTop',
+  'ipc:canvas.popout.sync',
+  'ipc:canvas.popout.submitPrompt',
+  'ipc:canvas.popout.abortRun',
+  'ipc:canvas.popout.getState',
   'ipc:canvas.media.register',
   'ipc:canvas.media.pick',
   'ipc:canvas.media.revoke',
@@ -315,6 +326,8 @@ export const IPC_INVOKE_CHANNELS = [
   'ipc:snippets.patch',
   'ipc:snippets.delete',
   'ipc:window.setMaterial',
+  'ipc:prompt.polish.start',
+  'ipc:prompt.polish.cancel',
 ] as const
 
 export type IpcInvokeChannel = (typeof IPC_INVOKE_CHANNELS)[number]

@@ -49,6 +49,17 @@ describe('ui-customization schema & DOM applier', () => {
       'attach',
       'tools',
       'purge',
+      'polish',
+      'metrics',
+    ])
+    // Existing saved orders without `polish` get `polish` inserted right after `purge`.
+    expect(normalizeComposerToolbarOrder(['attach', 'tools', 'purge', 'spacer', 'model', 'metrics'])).toEqual([
+      'attach',
+      'tools',
+      'purge',
+      'polish',
+      'spacer',
+      'model',
       'metrics',
     ])
   })
@@ -153,6 +164,22 @@ describe('Interactive Workbench Controls', () => {
     expect(latest.composerToolbarOrder.indexOf('model')).toBeLessThan(
       latest.composerToolbarOrder.indexOf('spacer'),
     )
+
+    // Move 'polish' left of 'purge' and hide it
+    const movePolishLeft = screen.getByRole('button', {
+      name: 'settings:appearance.workbench.moveUp: polish',
+    })
+    fireEvent.click(movePolishLeft)
+    expect(latest.composerToolbarOrder.indexOf('polish')).toBeLessThan(
+      latest.composerToolbarOrder.indexOf('purge'),
+    )
+    const polishRow = document.querySelector('[data-toolbar-item="polish"]')!
+    const hidePolishBtn = Array.from(polishRow.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('settings:appearance.workbench.modes.hidden'),
+    )
+    expect(hidePolishBtn).toBeTruthy()
+    fireEvent.click(hidePolishBtn!)
+    expect(latest.composerPolishMode).toBe('hidden')
   })
 
   it('inserts CSS recipes and [data-pi-slot] selectors on click', () => {

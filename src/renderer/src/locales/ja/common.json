@@ -413,6 +413,7 @@
     "commandPalette": "コマンドパレットを開く",
     "thisSheet": "このショートカット一覧を表示",
     "completionNotification": "直近の完了通知にフォーカス",
+    "promptPolish": "コンテキスト対応プロンプト推敲",
     "sessionTree": "セッションツリーのオーバーレイを開く",
     "restoreQueue": "送信待ちのメッセージを入力欄に戻す",
     "stopOrDismiss": "実行を停止／オーバーレイを閉じる",

@@ -5,6 +5,7 @@ import * as Session from './handlers/worker-handlers-session.js'
 import * as Catalog from './handlers/worker-handlers-catalog.js'
 import * as PiSettings from './handlers/worker-handlers-pi-settings.js'
 import * as Cli from './handlers/worker-handlers-cli.js'
+import * as Polish from './handlers/worker-handlers-polish.js'
 import { handleSetCapabilities } from './worker-capabilities.js'
 import {
   handleInspectBackgroundTask,
@@ -77,6 +78,8 @@ const dispatch: Record<string, (msg: WorkerIncomingMessage, reply: WorkerReply) 
   'lastAssistantText': Cli.handleLastAssistantText,
   'importSession': Cli.handleImportSession,
   'shareSession': Cli.handleShareSession,
+  'promptPolishStart': Polish.handlePromptPolishStart,
+  'promptPolishCancel': Polish.handlePromptPolishCancel,
 }
 
 export async function handleWorkerPortMessage(

@@ -27,6 +27,7 @@ import {
   COMPOSER_METRICS_MODES,
   COMPOSER_MODEL_STRIP_MODES,
   COMPOSER_PRESETS,
+  COMPOSER_POLISH_MODES,
   COMPOSER_PURGE_MODES,
   COMPOSER_TOOLBAR_ITEMS,
   COMPOSER_TOOLS_MODES,
@@ -45,6 +46,7 @@ import {
   type ComposerMetricsMode,
   type ComposerModelStripMode,
   type ComposerPreset,
+  type ComposerPolishMode,
   type ComposerPurgeMode,
   type ComposerToolbarItemId,
   type ComposerToolsMode,
@@ -61,6 +63,7 @@ const SLOT_BY_TOOLBAR_ITEM: Record<ComposerToolbarItemId, string | null> = {
   attach: 'composer-attach-btn',
   tools: 'composer-tools-btn',
   purge: 'composer-purge-btn',
+  polish: 'composer-polish-btn',
   spacer: null,
   model: 'composer-model-strip',
   metrics: 'composer-metrics',
@@ -97,6 +100,8 @@ export function toolbarItemModeSpec(
       return { value: ui.composerToolsMode, options: modes(COMPOSER_TOOLS_MODES), patch: (v) => ({ composerToolsMode: v as ComposerToolsMode }) }
     case 'purge':
       return { value: ui.composerPurgeMode, options: modes(COMPOSER_PURGE_MODES), patch: (v) => ({ composerPurgeMode: v as ComposerPurgeMode }) }
+    case 'polish':
+      return { value: ui.composerPolishMode, options: modes(COMPOSER_POLISH_MODES), patch: (v) => ({ composerPolishMode: v as ComposerPolishMode }) }
     case 'model':
       return { value: ui.composerModelStripMode, options: modes(COMPOSER_MODEL_STRIP_MODES), patch: (v) => ({ composerModelStripMode: v as ComposerModelStripMode }) }
     case 'metrics':
@@ -119,6 +124,8 @@ export function ToolbarItemIcon({ id }: { id: ComposerToolbarItemId }) {
       return <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
     case 'purge':
       return <Bot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+    case 'polish':
+      return <Sparkles className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
     case 'spacer':
       return <Columns2 className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]" />
     case 'model':
@@ -500,7 +507,8 @@ export function WorkbenchComposerControls({
                 className="inline-flex items-center gap-1 rounded border border-border/65 bg-background px-1.5 py-0.5 text-foreground-secondary shadow-2xs"
               >
                 {renderItemIcon(id)}
-                {!(id === 'purge' && ui.composerPurgeMode === 'icon') && (
+                {!(id === 'purge' && ui.composerPurgeMode === 'icon') &&
+                  !(id === 'polish' && ui.composerPolishMode === 'icon') && (
                   <span className="max-w-[76px] truncate">{shortName}</span>
                 )}
               </span>

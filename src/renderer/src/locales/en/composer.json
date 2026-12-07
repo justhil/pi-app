@@ -476,5 +476,47 @@
       "wsl": "In WSL mode, sign in with /login in pi inside a WSL terminal"
     },
     "importNotFound": "That file could not be found"
+  },
+  "polish": {
+    "buttonTitle": "Context-aware prompt polish",
+    "buttonShort": "Polish",
+    "panelLabel": "Prompt polish preview",
+    "gathering": "Gathering context…",
+    "gatheringHint": "Reading recent conversation and workspace facts without touching the session",
+    "analyzing": "Analyzing 4 expert questions…",
+    "analysisToggle": "4-question deep analysis (preview only, not inserted)",
+    "analysisLabel": "Pre-rewrite 4-question deep analysis",
+    "streaming": "Polishing prompt…",
+    "waitingFirstToken": "Waiting for first token…",
+    "streamingHint": "Press Esc to cancel polish only; typing in the draft cancels automatically",
+    "readyTitle": "Polished draft ready",
+    "readyHint": "Tab to apply to editor · Esc to discard · Never auto-sends",
+    "errorTitle": "Polish failed",
+    "styleGroup": "Polish style",
+    "styles": {
+      "concise": "Concise",
+      "structured": "Structured",
+      "clarify": "Clarify",
+      "deep": "Deep"
+    },
+    "diff": "Diff",
+    "retry": "Retry",
+    "accept": "Apply",
+    "cancel": "Cancel",
+    "discard": "Discard",
+    "appliedNotice": "Polished text applied (not sent)",
+    "restoreOriginal": "Restore original",
+    "anchorsRecovered": "Preserved {{count}} attachment/code anchor(s) automatically",
+    "skipSlash": "Slash commands do not need polishing",
+    "skipShell": "Shell commands (! / !!) do not need polishing",
+    "skipTooShort": "Very short acknowledgments or text-free drafts do not need polishing",
+    "errors": {
+      "noModel": "No model with configured credentials is available. Configure a provider in Settings → Models.",
+      "modelNotFound": "The configured polish model is unavailable. Pick another model or switch back to Auto.",
+      "emptyOutput": "The model returned an empty rewrite. Please try again.",
+      "timeout": "Prompt polish timed out. Retry or pick a faster model in Settings.",
+      "cancelled": "Prompt polish cancelled.",
+      "failed": "Prompt polish failed. Please try again."
+    }
   }
 }
