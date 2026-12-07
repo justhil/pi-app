@@ -92,6 +92,7 @@ import {
   strokeBBox,
   transformInkStrokes,
   type InkBBox,
+  type InkPathCache,
 } from '../ink-engine'
 import {
   BoardHistoryStack,
@@ -507,7 +508,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const stageRef = useRef<HTMLDivElement>(null)
   const dryCanvasRef = useRef<HTMLCanvasElement>(null)
   const wetCanvasRef = useRef<HTMLCanvasElement>(null)
-  const pathCacheRef = useRef<Map<string, Path2D>>(new Map())
+  const pathCacheRef = useRef<InkPathCache>(new WeakMap())
   const inkPresenterRef = useRef<DelegatedInkPresenter | null>(null)
   const arbiterRef = useRef<StylusTouchArbiter>(new StylusTouchArbiter())
   const historyRef = useRef<BoardHistoryStack>(new BoardHistoryStack(60))
@@ -544,7 +545,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null)
   const [editingEdgeDraft, setEditingEdgeDraft] = useState('')
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
-  const [eraserCursor, setEraserCursor] = useState<{ x: number; y: number } | null>(null)
+  // The eraser ring follows the pointer by moving its own element; React only hears show/hide,
+  // so hovering with the eraser no longer re-renders the whole board on every pointer move.
+  const [eraserCursorShown, setEraserCursorShown] = useState(false)
+  const eraserCursorRef = useRef<HTMLDivElement>(null)
+  const eraserCursorPosRef = useRef({ x: 0, y: 0 })
   const [lassoAskOpen, setLassoAskOpen] = useState(false)
   const [lassoAskDraft, setLassoAskDraft] = useState('')
   const [interactiveUnlockedNodeId, setInteractiveUnlockedNodeId] = useState<string | null>(null)
@@ -678,7 +683,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     setSelectedStrokeIds([])
     setLassoSelectionBounds(null)
     setSelectedEdgeId(null)
-    pathCacheRef.current.clear()
+    pathCacheRef.current = new WeakMap()
   }, [surface.id])
 
   // Request Chromium OS-level Delegated Ink Presenter when supported (Windows DirectComposition)
@@ -1881,9 +1886,16 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     // Update floating eraser size ring cursor
     if (toolMode === 'eraser' && stageRef.current) {
       const r = stageRef.current.getBoundingClientRect()
-      setEraserCursor({ x: e.clientX - r.left, y: e.clientY - r.top })
-    } else if (eraserCursor) {
-      setEraserCursor(null)
+      const pos = { x: e.clientX - r.left, y: e.clientY - r.top }
+      eraserCursorPosRef.current = pos
+      const ring = eraserCursorRef.current
+      if (ring) {
+        ring.style.left = `${pos.x}px`
+        ring.style.top = `${pos.y}px`
+      }
+      if (!eraserCursorShown) setEraserCursorShown(true)
+    } else if (eraserCursorShown) {
+      setEraserCursorShown(false)
     }
 
     // Active two-finger pinch zoom & pan
@@ -2551,7 +2563,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerUp}
         onPointerCancel={handleStagePointerUp}
-        onPointerLeave={() => setEraserCursor(null)}
+        onPointerLeave={() => setEraserCursorShown(false)}
         onAuxClick={(e) => {
           if (e.button === 1) e.preventDefault()
         }}
@@ -3498,12 +3510,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         ) : null}
 
         {/* Real-size eraser cursor ring */}
-        {toolMode === 'eraser' && eraserCursor ? (
+        {toolMode === 'eraser' && eraserCursorShown ? (
           <div
+            ref={eraserCursorRef}
+            data-eraser-cursor="true"
             className="canvas-hide-on-capture pointer-events-none absolute z-[39] -translate-x-1/2 -translate-y-1/2 rounded-full border border-foreground/75 bg-background/15"
             style={{
-              left: eraserCursor.x,
-              top: eraserCursor.y,
+              left: eraserCursorPosRef.current.x,
+              top: eraserCursorPosRef.current.y,
               width: Math.max(10, eraserSize * 2),
               height: Math.max(10, eraserSize * 2),
             }}

@@ -214,12 +214,19 @@ export function resolveInkColor(color: string, resolvedForeground: string): stri
   return color
 }
 
+/**
+ * Outline cache for committed strokes, keyed by the stroke object itself. Moving, scaling or
+ * splitting a stroke always produces a new object, so a cached outline can never be drawn at a
+ * stroke's old position, and entries go away with the strokes they belong to.
+ */
+export type InkPathCache = WeakMap<CanvasInkStroke, Path2D>
+
 /** Render a single stroke directly onto a CanvasRenderingContext2D in world coordinates. */
 export function drawInkStrokeToContext(
   ctx: CanvasRenderingContext2D,
   stroke: CanvasInkStroke,
   resolvedForeground: string,
-  pathCache?: Map<string, Path2D>,
+  pathCache?: InkPathCache,
 ): void {
   if (!stroke.points.length) return
   const color = resolveInkColor(stroke.color, resolvedForeground)
@@ -232,8 +239,7 @@ export function drawInkStrokeToContext(
   }
 
   if (stroke.tool === 'pen' || stroke.tool === 'highlighter') {
-    const cacheKey = `${stroke.id}:${stroke.points.length}:${stroke.size}:${stroke.hasRealPressure ? 1 : 0}`
-    let path2d = pathCache?.get(cacheKey)
+    let path2d = pathCache?.get(stroke)
     if (!path2d) {
       const d = buildFreehandPathData(stroke)
       if (!d) {
@@ -242,7 +248,7 @@ export function drawInkStrokeToContext(
       }
       if (typeof Path2D !== 'undefined') {
         path2d = new Path2D(d)
-        pathCache?.set(cacheKey, path2d)
+        pathCache?.set(stroke, path2d)
       }
     }
     ctx.fillStyle = color
