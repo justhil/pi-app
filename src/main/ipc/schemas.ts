@@ -352,6 +352,13 @@ const settingsValueSchemas: Record<string, z.ZodTypeAny> = {
   sessionCapabilities: z.record(z.array(z.enum(CAPABILITY_IDS)).max(8)),
   agentPurgeConfig: z.record(z.unknown()),
   purgedSessions: z.record(z.record(z.unknown())),
+  promptPolish: z
+    .object({
+      model: z.string().trim().min(1).max(200),
+      defaultStyle: z.enum(['concise', 'structured', 'clarify', 'deep']),
+      includeContext: z.boolean(),
+    })
+    .strict(),
   browserSearchEngine: z.enum(BROWSER_SEARCH_ENGINE_IDS as [BrowserSearchEngine, ...BrowserSearchEngine[]]),
   browserDownloader: z.enum(['auto', 'electron']),
   browserAria2Path: z.string().max(4096),
@@ -445,3 +452,39 @@ export const packageUpdateSchema = z.object({
 }).strict()
 
 export const packageSearchSchema = z.object({ query: z.string().max(200) }).strict()
+
+export const promptPolishStartSchema = z
+  .object({
+    polishId: z.string().trim().min(1).max(120),
+    draftContextKey: z.string().trim().min(1).max(2048),
+    encodedDraft: z.string().min(1).max(40_000),
+    anchorLegend: z.array(z.string().max(500)).max(64),
+    stagedImageNames: z.array(z.string().max(260)).max(24),
+    language: z.enum(['zh', 'en', 'ru', 'ja']),
+    style: z.enum(['concise', 'structured', 'clarify', 'deep']),
+    modelOverride: z.string().max(200).optional(),
+    sessionModel: z.string().max(200).nullable().optional(),
+    sessionFile: z.string().max(2048).nullable().optional(),
+    workspaceId: z.string().max(2048).nullable().optional(),
+    recentMessages: z
+      .array(
+        z
+          .object({
+            role: z.enum(['user', 'assistant', 'summary']),
+            text: z.string().max(1_500),
+            tools: z.array(z.string().max(200)).max(16).optional(),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional(),
+    includeContext: z.boolean().optional(),
+    proseChars: z.number().int().min(0).max(50_000).optional(),
+  })
+  .strict()
+
+export const promptPolishCancelSchema = z
+  .object({
+    polishId: z.string().trim().min(1).max(120),
+  })
+  .strict()

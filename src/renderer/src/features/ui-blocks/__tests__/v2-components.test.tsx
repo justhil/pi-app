@@ -95,9 +95,12 @@ describe('pi-ui V2 Live Panel, new components & enhanced charts', () => {
     fireEvent.click(screen.getByRole('button', { name: '在画布打开' }))
     expect(useCanvasStore.getState().surfaces).toHaveLength(1)
     expect(useCanvasStore.getState().surfaces[0]).toMatchObject({
-      kind: 'ui-block',
+      kind: 'board',
       title: '延迟指标',
     })
+    expect(
+      (useCanvasStore.getState().surfaces[0].payload as { nodes: Array<{ type: string }> }).nodes[0]?.type,
+    ).toBe('ui-block')
   })
 
   it('renders native SVG radar, funnel, radial, and 100% stacked percent charts cleanly', () => {

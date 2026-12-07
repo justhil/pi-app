@@ -12,6 +12,7 @@
     "src/preload/**/*",
     "src/preview/wsl-session-list.ts",
     "src/preview/package-ops.ts",
+    "src/preview/prompt-polish-ops.ts",
     "src/worker/**/*",
     "src/extension-compat/*.ts",
     "packages/shared/**/*",

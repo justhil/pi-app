@@ -14,8 +14,12 @@ ensureExtensionUIChannel()
 ensureAppUpdateNotify()
 
 performance.mark('pi:boot-script')
-// Kick off fetching & compiling the main app bundle in parallel with startup IPC hydration.
-const appModulePromise = import('./app/app')
+const isCanvasPopout =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('window') === 'canvas-popout'
+// Kick off fetching & compiling this window's bundle in parallel with startup IPC hydration.
+const appModulePromise = isCanvasPopout
+  ? import('./features/canvas/canvas-popout-shell')
+  : import('./app/app')
 const App = React.lazy(() => appModulePromise)
 
 /** Fade out and drop the cold-start splash from index.html (never blocks the UI for long). */

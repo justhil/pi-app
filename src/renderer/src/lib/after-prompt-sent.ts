@@ -12,15 +12,20 @@ export type PromptBindResult = {
 } | null | undefined
 
 /** prompt.send 返回后：同步 Worker 真实模型、解除 pendingBind，不重载历史 */
-export async function afterPromptSent(bind?: PromptBindResult): Promise<void> {
+export async function afterPromptSent(
+  bind?: PromptBindResult,
+  opts?: { sessionFile?: string | null; expectedGeneration?: number },
+): Promise<void> {
   if (bind && (bind.model != null || bind.modelFallbackMessage || bind.thinkingLevel != null)) {
-    applyWorkerBoundModelDisplay(bind)
+    applyWorkerBoundModelDisplay(bind, opts)
   } else {
     // Ensure display tracks runtime after first bind (even if IPC omitted fields)
-    const { applyComposerDisplayMeta } = await import('@renderer/lib/session-display-meta')
-    await applyComposerDisplayMeta(null)
+    const { applyComposerDisplayMeta, getDisplayMetaGeneration } = await import('@renderer/lib/session-display-meta')
+    if (opts?.expectedGeneration === undefined || opts.expectedGeneration === getDisplayMetaGeneration()) {
+      await applyComposerDisplayMeta(null)
+    }
   }
-  const file = useUIStore.getState().historySessionFile
+  const file = opts?.sessionFile ?? useUIStore.getState().historySessionFile
   if (file) clearSessionHistoryCache(file)
   else clearSessionHistoryCache()
   await ipcClient.invoke('session.setPendingBind', { sessionFile: null }).catch(() => {})

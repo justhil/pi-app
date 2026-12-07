@@ -39,7 +39,7 @@ export function useDoubleEscapeTree(enabled: boolean) {
       if (actionRef.current === 'none') return
       const t = e.target as HTMLElement | null
       // Esc that closes a dialog or an open menu is not half of a double-Esc.
-      if (t?.closest('[role="dialog"], [role="menu"], [aria-haspopup][aria-expanded="true"], [data-tree-overlay], [data-fork-overlay]')) {
+      if (t?.closest('[role="dialog"], [role="menu"], [aria-haspopup][aria-expanded="true"], [data-tree-overlay], [data-fork-overlay], [data-polish-overlay]') || document.querySelector('[data-polish-overlay]')) {
         lastEscRef.current = 0
         return
       }

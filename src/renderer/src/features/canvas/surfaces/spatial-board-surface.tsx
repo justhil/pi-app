@@ -8,37 +8,49 @@ import {
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import type {
+  CanvasBoardBackground,
+  CanvasBoardEdge,
+  CanvasBoardEdgeSide,
   CanvasBoardNode,
   CanvasBoardPayload,
   CanvasBoardTone,
   CanvasBoardViewportState,
+  CanvasInkPoint,
+  CanvasInkStroke,
   CanvasMediaMarker,
   CanvasNodeRuntimeMeta,
   CanvasSurface,
 } from '@shared/canvas-types'
 import {
   AlertTriangle,
-  Columns2,
+  ArrowLeft,
+  Boxes,
+  Copy,
+  FileCode2,
   FileText,
   FolderOpen,
+  GitFork,
   Image as ImageIcon,
   Maximize2,
   MessageSquarePlus,
   Minus,
   Music,
   Plus,
-  RotateCcw,
+  Smartphone,
+  Sparkles,
   Trash2,
   Upload,
   Video,
   X,
 } from '@renderer/components/icons'
-import { createPortal } from 'react-dom'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
+import { sanitizeHtml } from '@renderer/lib/sanitize'
 import MarkdownView from '@renderer/features/timeline/markdown-view'
+import { MermaidBlock } from '@renderer/features/timeline/mermaid-block'
 import {
   computeBoardBounds,
   computeBoardSpatialReport,
@@ -46,7 +58,18 @@ import {
   DEFAULT_NODE_SIZE,
   nodeRect,
 } from '../board-layout'
-import { quoteCanvasToComposer, useCanvasStore } from '../canvas-store'
+import {
+  captureCanvasRectPng,
+  quoteCanvasToComposer,
+  useCanvasStore,
+} from '../canvas-store'
+import {
+  computePointerAnchoredPan,
+  isForcePanPointerEvent,
+  NODE_DRAG_DEADZONE_PX,
+  shouldLetTargetScrollOnWheel,
+  useSpacePanKey,
+} from '../canvas-navigation'
 import {
   CanvasAudioPlayer,
   CanvasVideoPlayer,
@@ -54,9 +77,49 @@ import {
   inferMediaKindFromPath,
   useCanvasMediaUrl,
 } from '../media-playback'
+import {
+  buildBoardBackgroundStyle,
+  buildBoardExportSvg,
+  compactInkPoints,
+  computeStrokeBBox,
+  detectRealPressure,
+  drawInkStrokeToContext,
+  eraseStrokesAlongPath,
+  hitTestLassoSelection,
+  normalizeInkStroke,
+  round1,
+  round3,
+  strokeBBox,
+  transformInkStrokes,
+  type InkBBox,
+} from '../ink-engine'
+import {
+  BoardHistoryStack,
+  computeAlignmentSnap,
+  StylusTouchArbiter,
+  type BoardSnapshot,
+  type SnapGuide,
+} from '../board-input-state'
+import {
+  BoardFloatingHud,
+  BoardTopStatusOverlay,
+  isInkDrawingTool,
+  isInkInteractiveTool,
+  type BoardToolId,
+} from '../board-hud'
+import {
+  getActiveCanvasWorkspaceRoot,
+  submitCanvasPromptToAi,
+} from '../canvas-bridge'
+import {
+  CARD_INK_NORM_SCALE,
+  CardAttachedInkOverlay,
+  CompareImageNodeBody,
+  RichBoardNodeBody,
+} from '../board-rich-nodes'
 
 const MIN_ZOOM = 0.15
-const MAX_ZOOM = 2.4
+const MAX_ZOOM = 4.0
 const ZOOM_STEP = 0.15
 
 const TONE_GROUP_STYLE: Record<CanvasBoardTone, string> = {
@@ -90,6 +153,12 @@ function clampZoom(z: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100))
 }
 
+const DEFAULT_NOTE_PLACEHOLDER = '双击或交给 AI 更新此卡片说明。'
+
+interface DelegatedInkPresenter {
+  updateInkTrailStartPoint(event: PointerEvent, style: { color: string; diameter: number }): void
+}
+
 function BoardImageLightbox({
   image,
   onClose,
@@ -99,7 +168,8 @@ function BoardImageLightbox({
 }) {
   const [scale, setScale] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
-  const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
+  const dragRef = useRef<{ x: number; y: number; ox: number; oy: number; moved: boolean } | null>(null)
+  const suppressBackdropCloseRef = useRef(false)
 
   useEffect(() => {
     setScale(1)
@@ -127,20 +197,38 @@ function BoardImageLightbox({
 
   if (!image || typeof document === 'undefined') return null
 
+  const zoomOut = () => setScale((s) => Math.max(0.5, Math.round((s - 0.25) * 100) / 100))
+  const zoomIn = () => setScale((s) => Math.min(4, Math.round((s + 0.25) * 100) / 100))
+  const resetView = () => {
+    setScale(1)
+    setOffset({ x: 0, y: 0 })
+  }
+
   return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={image.title || '图片放大预览'}
-      onClick={onClose}
+      data-board-lightbox=""
+      onClick={(e) => {
+        if (suppressBackdropCloseRef.current) {
+          suppressBackdropCloseRef.current = false
+          return
+        }
+        if (e.target === e.currentTarget) onClose()
+      }}
       onWheel={(e) => {
         e.preventDefault()
         setScale((s) => Math.min(4, Math.max(0.5, Math.round((s + (e.deltaY < 0 ? 0.2 : -0.2)) * 100) / 100)))
       }}
-      className="fixed inset-0 z-[700] flex flex-col bg-black/82 p-4 text-white backdrop-blur-sm"
+      style={{
+        width: 'calc(100vw / var(--ui-zoom, 1))',
+        height: 'calc(100vh / var(--ui-zoom, 1))',
+      }}
+      className="overlay-backdrop electron-no-drag fixed left-0 top-0 z-[700] flex flex-col bg-black/84 px-5 pb-5 pt-10 text-white backdrop-blur-sm"
     >
       <div
-        className="mx-auto flex w-full max-w-5xl shrink-0 items-center justify-between gap-3 pb-3 text-[12px]"
+        className="relative z-20 mx-auto flex w-full max-w-5xl shrink-0 items-center justify-between gap-3 pb-3 text-[12px]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="min-w-0">
@@ -152,27 +240,25 @@ function BoardImageLightbox({
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setScale((s) => Math.max(0.5, Math.round((s - 0.25) * 100) / 100))}
+            onClick={zoomOut}
             aria-label="缩小"
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-white/10 hover:bg-white/20"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white hover:bg-white/20"
           >
             <Minus className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
-            onClick={() => {
-              setScale(1)
-              setOffset({ x: 0, y: 0 })
-            }}
-            className="h-7 rounded-md border border-white/15 bg-white/10 px-2 font-mono text-[11px] tabular-nums hover:bg-white/20"
+            onClick={resetView}
+            title="重置 100% (0)"
+            className="h-8 rounded-lg border border-white/20 bg-white/10 px-2.5 font-mono text-[11.5px] tabular-nums text-white hover:bg-white/20"
           >
             {Math.round(scale * 100)}%
           </button>
           <button
             type="button"
-            onClick={() => setScale((s) => Math.min(4, Math.round((s + 0.25) * 100) / 100))}
+            onClick={zoomIn}
             aria-label="放大"
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-white/10 hover:bg-white/20"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white hover:bg-white/20"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -180,29 +266,39 @@ function BoardImageLightbox({
             type="button"
             onClick={onClose}
             aria-label="关闭放大预览"
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-white/15 bg-white/10 hover:bg-white/20"
+            className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/30 bg-white/95 px-3 text-[12px] font-medium text-neutral-900 shadow-md transition-colors hover:bg-white"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
+            <span>关闭</span>
           </button>
         </div>
       </div>
 
       <div
-        className="flex min-h-0 flex-1 items-center justify-center overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return
-          e.currentTarget.setPointerCapture(e.pointerId)
-          dragRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y }
+        data-board-lightbox-backdrop=""
+        className="relative z-10 flex min-h-0 flex-1 items-center justify-center overflow-hidden"
+        onClick={(e) => {
+          if (suppressBackdropCloseRef.current) {
+            suppressBackdropCloseRef.current = false
+            return
+          }
+          if (e.target === e.currentTarget) onClose()
         }}
         onPointerMove={(e) => {
           if (!dragRef.current) return
+          const dx = e.clientX - dragRef.current.x
+          const dy = e.clientY - dragRef.current.y
+          if (Math.hypot(dx, dy) >= 3) dragRef.current.moved = true
           setOffset({
-            x: dragRef.current.ox + (e.clientX - dragRef.current.x),
-            y: dragRef.current.oy + (e.clientY - dragRef.current.y),
+            x: dragRef.current.ox + dx,
+            y: dragRef.current.oy + dy,
           })
         }}
         onPointerUp={() => {
+          if (dragRef.current?.moved) suppressBackdropCloseRef.current = true
+          dragRef.current = null
+        }}
+        onPointerCancel={() => {
           dragRef.current = null
         }}
       >
@@ -210,12 +306,32 @@ function BoardImageLightbox({
           src={image.src}
           alt={image.title || 'zoomed image'}
           draggable={false}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => {
+            e.stopPropagation()
+            if (Math.abs(scale - 1) > 0.05) resetView()
+            else setScale(2)
+          }}
+          onPointerDown={(e) => {
+            if (e.button !== 0 && e.button !== 1) return
+            e.preventDefault()
+            e.stopPropagation()
+            ;(e.currentTarget.parentElement as HTMLElement | null)?.setPointerCapture?.(e.pointerId)
+            dragRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y, moved: false }
+          }}
           style={{
-            transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+            transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
             transformOrigin: 'center center',
           }}
-          className="max-h-[82vh] max-w-[88vw] cursor-grab rounded-lg object-contain shadow-2xl active:cursor-grabbing"
+          className="max-h-full max-w-full cursor-grab rounded-lg object-contain shadow-2xl active:cursor-grabbing"
         />
+      </div>
+
+      <div
+        className="pointer-events-none relative z-20 mt-2 text-center text-[11px] text-white/55"
+        aria-hidden
+      >
+        滚轮缩放 · 拖拽移动 · 双击切换 200% · 点击空白处或按 Esc 关闭
       </div>
     </div>,
     document.body,
@@ -278,7 +394,9 @@ function ImageNodeBody({
   return (
     <div
       className="group/img relative flex h-full min-h-0 flex-col bg-[var(--bg-1)]/55"
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        if (e.button === 0 && !e.ctrlKey) e.stopPropagation()
+      }}
     >
       <div
         className="relative flex min-h-0 flex-1 cursor-zoom-in items-center justify-center overflow-hidden p-1.5"
@@ -306,7 +424,7 @@ function ImageNodeBody({
               }}
               title="放大查看图片"
               aria-label="放大查看图片"
-              className="absolute bottom-2 right-2 inline-flex h-6 items-center gap-1 rounded-md border border-black/15 bg-black/65 px-2 text-[10.5px] font-medium text-white opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/img:opacity-100 hover:bg-black/80"
+              className="canvas-hide-on-capture absolute bottom-2 right-2 inline-flex h-6 items-center gap-1 rounded-md border border-black/15 bg-black/65 px-2 text-[10.5px] font-medium text-white opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/img:opacity-100 hover:bg-black/80"
             >
               <Maximize2 className="h-2.5 w-2.5" />
               <span>放大</span>
@@ -338,8 +456,34 @@ function NodeTypeGlyph({ type }: { type: CanvasBoardNode['type'] }) {
       return <Video className="h-3 w-3 shrink-0 text-foreground-secondary" />
     case 'image':
       return <ImageIcon className="h-3 w-3 shrink-0 text-foreground-secondary" />
+    case 'diagram':
+      return <Boxes className="h-3 w-3 shrink-0 text-foreground-secondary" />
+    case 'html':
+      return <FileCode2 className="h-3 w-3 shrink-0 text-foreground-secondary" />
+    case 'ui-block':
+      return <Sparkles className="h-3 w-3 shrink-0 text-foreground-secondary" />
+    case 'device-stream':
+      return <Smartphone className="h-3 w-3 shrink-0 text-foreground-secondary" />
+    case 'delegation-tree':
+      return <GitFork className="h-3 w-3 shrink-0 text-foreground-secondary" />
     default:
       return <FileText className="h-3 w-3 shrink-0 text-foreground-secondary" />
+  }
+}
+
+function getAnchorPoint(
+  rect: { x: number; y: number; w: number; h: number },
+  side: Exclude<CanvasBoardEdgeSide, 'auto'>,
+): { x: number; y: number } {
+  switch (side) {
+    case 'top':
+      return { x: rect.x + rect.w / 2, y: rect.y }
+    case 'right':
+      return { x: rect.x + rect.w, y: rect.y + rect.h / 2 }
+    case 'bottom':
+      return { x: rect.x + rect.w / 2, y: rect.y + rect.h }
+    case 'left':
+      return { x: rect.x, y: rect.y + rect.h / 2 }
   }
 }
 
@@ -347,36 +491,174 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const payload = surface.payload as CanvasBoardPayload
   const nodes = useMemo(() => payload.nodes ?? [], [payload.nodes])
   const edges = useMemo(() => payload.edges ?? [], [payload.edges])
+  const boardStrokes = useMemo(() => payload.strokes ?? [], [payload.strokes])
+  const expandedNode = useMemo(
+    () => (payload.expandedNodeId ? nodes.find((n) => n.id === payload.expandedNodeId) ?? null : null),
+    [nodes, payload.expandedNodeId],
+  )
+  const strokes = useMemo(
+    () => (expandedNode ? (expandedNode.strokes ?? []) : boardStrokes),
+    [boardStrokes, expandedNode],
+  )
   const updateSurface = useCanvasStore((s) => s.updateSurface)
-  const presentSurface = useCanvasStore((s) => s.presentSurface)
   const recordInteraction = useCanvasStore((s) => s.recordInteraction)
   const defaultTrustScope: 'user' | 'ai' = surface.source === 'user' ? 'user' : 'ai'
 
   const stageRef = useRef<HTMLDivElement>(null)
+  const dryCanvasRef = useRef<HTMLCanvasElement>(null)
+  const wetCanvasRef = useRef<HTMLCanvasElement>(null)
+  const pathCacheRef = useRef<Map<string, Path2D>>(new Map())
+  const inkPresenterRef = useRef<DelegatedInkPresenter | null>(null)
+  const arbiterRef = useRef<StylusTouchArbiter>(new StylusTouchArbiter())
+  const historyRef = useRef<BoardHistoryStack>(new BoardHistoryStack(60))
   const markerPrefix = `board-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
 
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 32, y: 32 })
   const [zoom, setZoom] = useState(1)
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 800, h: 520 })
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedStrokeIds, setSelectedStrokeIds] = useState<string[]>([])
+  const [lassoSelectionBounds, setLassoSelectionBounds] = useState<InkBBox | null>(null)
+  const [toolMode, setToolMode] = useState<BoardToolId>('select')
+
+  // Brush, eraser & touch preferences
+  const [inkColor, setInkColor] = useState<string>('ink')
+  const [inkSize, setInkSize] = useState<number>(3.5)
+  const [highlighterColor, setHighlighterColor] = useState<string>('#facc15')
+  const [highlighterSize, setHighlighterSize] = useState<number>(22)
+  const [eraserMode, setEraserMode] = useState<'stroke' | 'brush'>('stroke')
+  const [eraserSize, setEraserSize] = useState<number>(24)
+  const [allowEraseAi, setAllowEraseAi] = useState<boolean>(false)
+  const [penOnlyDraw, setPenOnlyDraw] = useState<boolean>(false)
+  const [showAiLayer, setShowAiLayer] = useState<boolean>(true)
+  const [pressureStatus, setPressureStatus] = useState<'idle' | 'real' | 'simulated'>('idle')
+  const [historyTick, setHistoryTick] = useState(0)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+
   const [dragFileOver, setDragFileOver] = useState(false)
   const [lightboxImage, setLightboxImage] = useState<{ src: string; title?: string; filePath?: string } | null>(null)
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
+  const [editingNoteDraft, setEditingNoteDraft] = useState('')
+  const [editingTitleId, setEditingTitleId] = useState<string | null>(null)
+  const [editingTitleDraft, setEditingTitleDraft] = useState('')
+  const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null)
+  const [editingEdgeDraft, setEditingEdgeDraft] = useState('')
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
+  const [eraserCursor, setEraserCursor] = useState<{ x: number; y: number } | null>(null)
+  const [lassoAskOpen, setLassoAskOpen] = useState(false)
+  const [lassoAskDraft, setLassoAskDraft] = useState('')
+  const [interactiveUnlockedNodeId, setInteractiveUnlockedNodeId] = useState<string | null>(null)
+  const expandedBodyRef = useRef<HTMLDivElement>(null)
+  const spacePressed = useSpacePanKey(true)
 
-  // Transient 60fps interaction deltas (committed to Zustand on pointerup)
+  const setExpandedNodeId = useCallback(
+    (nodeId: string | null) => {
+      setSelectedIds(nodeId ? [nodeId] : [])
+      setSelectedStrokeIds([])
+      setLassoSelectionBounds(null)
+      setLassoAskOpen(false)
+      updateSurface(surface.id, { expandedNodeId: nodeId })
+    },
+    [surface.id, updateSurface],
+  )
+
+  const commitActiveStrokes = useCallback(
+    (nextList: CanvasInkStroke[]) => {
+      if (expandedNode) {
+        updateSurface(surface.id, {
+          upsertNodes: [{ ...expandedNode, strokes: nextList }],
+        })
+      } else {
+        updateSurface(surface.id, { replaceStrokes: nextList })
+      }
+    },
+    [expandedNode, surface.id, updateSurface],
+  )
+
+  // Transient 60fps interaction state
   const [panning, setPanning] = useState(false)
   const panOriginRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null)
+  const pinchOriginRef = useRef<{
+    centroidX: number
+    centroidY: number
+    distance: number
+    panX: number
+    panY: number
+    zoom: number
+  } | null>(null)
+
   const [movingIds, setMovingIds] = useState<string[]>([])
+  const [movingStrokeIds, setMovingStrokeIds] = useState<string[]>([])
   const [moveDelta, setMoveDelta] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 })
-  const moveRef = useRef<{ ids: string[]; startX: number; startY: number } | null>(null)
+  const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([])
+  const moveRef = useRef<{
+    nodeIds: string[]
+    strokeIds: string[]
+    startX: number
+    startY: number
+    activated: boolean
+    baseBounds?: InkBBox | null
+  } | null>(null)
+
   const [resizingId, setResizingId] = useState<string | null>(null)
   const [resizeDelta, setResizeDelta] = useState<{ dw: number; dh: number }>({ dw: 0, dh: 0 })
   const resizeRef = useRef<{ id: string; startX: number; startY: number; baseW: number; baseH: number } | null>(null)
 
-  // Live runtime meta map (duration, playback, natural dimensions, errors) flushed to store for `canvas_read`
+  // Lasso selection box scale drag
+  const [lassoScalePreview, setLassoScalePreview] = useState<{
+    sx: number
+    sy: number
+    ox: number
+    oy: number
+  } | null>(null)
+  const lassoScaleRef = useRef<{
+    startX: number
+    startY: number
+    bounds: InkBBox
+    nodeIds: string[]
+    strokeIds: string[]
+  } | null>(null)
+
+  // Marquee / Lasso drawing state
+  const [marqueeRect, setMarqueeRect] = useState<InkBBox | null>(null)
+  const marqueeRef = useRef<{ startX: number; startY: number } | null>(null)
+  const [lassoPoints, setLassoPoints] = useState<{ x: number; y: number }[]>([])
+  const lassoRef = useRef<{ points: { x: number; y: number }[]; rectStart?: { x: number; y: number } } | null>(null)
+
+  // Edge connection drag from node 4-side anchor handles
+  const [connectingEdge, setConnectingEdge] = useState<{
+    fromId: string
+    fromSide: Exclude<CanvasBoardEdgeSide, 'auto'>
+    startX: number
+    startY: number
+    curX: number
+    curY: number
+  } | null>(null)
+
+  // Wet ink & eraser mutable refs (zero React re-renders during 240Hz drawing!)
+  const activeInkRef = useRef<{
+    pointerId: number
+    pointerType: string
+    stroke: CanvasInkStroke
+    rawPoints: CanvasInkPoint[]
+    temporaryEraser?: boolean
+  } | null>(null)
+  const activeEraserRef = useRef<{
+    pointerId: number
+    points: { x: number; y: number }[]
+    beforeSnapshot: BoardSnapshot
+    didErase: boolean
+  } | null>(null)
+  const workingStrokesRef = useRef<CanvasInkStroke[]>(strokes)
+  workingStrokesRef.current = strokes
+
   const runtimeMetaRef = useRef<Record<string, CanvasNodeRuntimeMeta>>({})
   const flushTimerRef = useRef<number | null>(null)
+  const saveTimerRef = useRef<number | null>(null)
   const lastFlushedSigRef = useRef('')
   const lastAutoFitSigRef = useRef('')
+  const lastSavedSigRef = useRef('')
+  const hydratedFileRef = useRef<string | null>(null)
   const userAdjustedViewportRef = useRef(false)
   const lastFocusNonceRef = useRef<number | undefined>(undefined)
 
@@ -387,6 +669,149 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     selectedIds,
   })
   latestFlushInputsRef.current = { pan, zoom, stageSize, selectedIds }
+
+  // Reset history stack when switching boards
+  useEffect(() => {
+    historyRef.current.clear()
+    setHistoryTick((n) => n + 1)
+    setSelectedIds([])
+    setSelectedStrokeIds([])
+    setLassoSelectionBounds(null)
+    setSelectedEdgeId(null)
+    pathCacheRef.current.clear()
+  }, [surface.id])
+
+  // Request Chromium OS-level Delegated Ink Presenter when supported (Windows DirectComposition)
+  useEffect(() => {
+    const canvas = wetCanvasRef.current
+    const nav = typeof navigator !== 'undefined' ? (navigator as unknown as { ink?: { requestPresenter?: (opts: { presentationArea: HTMLElement }) => Promise<DelegatedInkPresenter> } }) : null
+    if (!canvas || !nav?.ink?.requestPresenter) return
+    let cancelled = false
+    void nav.ink
+      .requestPresenter({ presentationArea: canvas })
+      .then((presenter) => {
+        if (!cancelled) inkPresenterRef.current = presenter
+      })
+      .catch(() => {
+        inkPresenterRef.current = null
+      })
+    return () => {
+      cancelled = true
+      inkPresenterRef.current = null
+    }
+  }, [surface.id])
+
+  // Cold-boot only: reload strokes from linked `.canvas.json` on initial mount if localStorage stripped heavy strokes (>180)
+  useEffect(() => {
+    if (hydratedFileRef.current !== null) return
+    hydratedFileRef.current = payload.filePath ?? '__mounted__'
+    const fp = payload.filePath
+    if (!fp || strokes.length > 0) return
+    void ipcClient
+      .invoke('canvas.board.open', {
+        filePath: fp,
+        workspaceRoot: getActiveCanvasWorkspaceRoot(),
+      })
+      .then((res) => {
+        if (res?.ok && res.document?.payload) {
+          const diskPayload = res.document.payload as CanvasBoardPayload
+          if ((diskPayload.strokes?.length ?? 0) > 0) {
+            updateSurface(surface.id, {
+              replaceStrokes: diskPayload.strokes,
+              ...(diskPayload.background ? { background: diskPayload.background } : {}),
+            })
+          }
+        }
+      })
+      .catch(() => {})
+  }, [payload.filePath, strokes.length, surface.id, updateSurface])
+
+  // Debounced atomic auto-save to visible `.canvas.json` once the board has any content (nodes or strokes)
+  useEffect(() => {
+    const hasCardStrokes = nodes.some((n) => (n.strokes?.length ?? 0) > 0)
+    if (nodes.length === 0 && boardStrokes.length === 0 && !hasCardStrokes && !payload.filePath) return
+    const sig = JSON.stringify({
+      title: surface.title,
+      nodes,
+      edges,
+      strokes: boardStrokes,
+      background: payload.background,
+    })
+    if (sig === lastSavedSigRef.current) return
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+    setSaveState('saving')
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null
+      const ws = getActiveCanvasWorkspaceRoot()
+      void ipcClient
+        .invoke('canvas.board.save', {
+          id: surface.id,
+          title: surface.title,
+          subtitle: surface.subtitle,
+          payload: {
+            ...payload,
+            nodes,
+            edges,
+            strokes: boardStrokes,
+          },
+          filePath: payload.filePath ?? null,
+          workspaceRoot: ws,
+        })
+        .then((res) => {
+          if (res?.ok && res.filePath) {
+            lastSavedSigRef.current = sig
+            setSaveState('saved')
+            if (res.filePath !== payload.filePath) {
+              updateSurface(surface.id, { filePath: String(res.filePath) })
+            }
+          } else {
+            setSaveState('error')
+          }
+        })
+        .catch(() => {
+          setSaveState('error')
+        })
+    }, 800)
+    return () => {
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+    }
+  }, [boardStrokes, edges, nodes, payload, surface.id, surface.subtitle, surface.title, updateSurface])
+
+  const captureSnapshot = useCallback((): BoardSnapshot => ({
+    nodes,
+    edges,
+    strokes: boardStrokes,
+  }), [boardStrokes, edges, nodes])
+
+  const pushHistory = useCallback(
+    (before?: BoardSnapshot) => {
+      historyRef.current.push(before ?? captureSnapshot())
+      setHistoryTick((n) => n + 1)
+    },
+    [captureSnapshot],
+  )
+
+  const handleUndo = useCallback(() => {
+    const prev = historyRef.current.undo(captureSnapshot())
+    if (!prev) return
+    updateSurface(surface.id, {
+      payloadPatch: { nodes: prev.nodes, edges: prev.edges, strokes: prev.strokes },
+    })
+    setSelectedStrokeIds([])
+    setLassoSelectionBounds(null)
+    setHistoryTick((n) => n + 1)
+  }, [captureSnapshot, surface.id, updateSurface])
+
+  const handleRedo = useCallback(() => {
+    const next = historyRef.current.redo(captureSnapshot())
+    if (!next) return
+    updateSurface(surface.id, {
+      payloadPatch: { nodes: next.nodes, edges: next.edges, strokes: next.strokes },
+    })
+    setSelectedStrokeIds([])
+    setLassoSelectionBounds(null)
+    setHistoryTick((n) => n + 1)
+  }, [captureSnapshot, surface.id, updateSurface])
 
   const scheduleFlushInteraction = useCallback(() => {
     if (flushTimerRef.current !== null) return
@@ -440,30 +865,185 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     return () => obs.disconnect()
   }, [])
 
+  // Resolve adaptive foreground color for 'ink' strokes based on board paper tone / theme
+  const resolvedForeground = useMemo(() => {
+    const tone = payload.background?.tone ?? 'default'
+    if (tone === 'slate') return '#f1f5f9'
+    if (tone === 'blueprint') return '#e0f2fe'
+    if (tone === 'paper') return '#1c1917'
+    if (typeof window !== 'undefined' && stageRef.current) {
+      const col = getComputedStyle(stageRef.current).color
+      if (col) return col
+    }
+    return '#18181b'
+  }, [payload.background?.tone])
+
+  // Render dry strokes onto the GPU-backed dry `<canvas>` (supports both free-board world coords and expanded-card 0..1000 coords)
+  const renderDryInkCanvas = useCallback(
+    (strokeList: readonly CanvasInkStroke[]) => {
+      const canvas = dryCanvasRef.current
+      if (!canvas || typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) return
+      const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1
+      const hostRect = expandedNode
+        ? expandedBodyRef.current?.getBoundingClientRect()
+        : null
+      const w = Math.max(1, Math.round(hostRect?.width || stageSize.w))
+      const h = Math.max(1, Math.round(hostRect?.height || stageSize.h))
+      const targetW = Math.round(w * dpr)
+      const targetH = Math.round(h * dpr)
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW
+        canvas.height = targetH
+      }
+      const ctx = (() => {
+        try {
+          return canvas.getContext('2d')
+        } catch {
+          return null
+        }
+      })()
+      if (!ctx) return
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, targetW, targetH)
+      if (strokeList.length === 0) return
+
+      if (expandedNode) {
+        ctx.setTransform((w / CARD_INK_NORM_SCALE) * dpr, 0, 0, (h / CARD_INK_NORM_SCALE) * dpr, 0, 0)
+      } else {
+        ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * pan.x, dpr * pan.y)
+      }
+
+      const visMinX = expandedNode ? -64 : -pan.x / zoom - 64
+      const visMinY = expandedNode ? -64 : -pan.y / zoom - 64
+      const visMaxX = expandedNode ? CARD_INK_NORM_SCALE + 64 : (w - pan.x) / zoom + 64
+      const visMaxY = expandedNode ? CARD_INK_NORM_SCALE + 64 : (h - pan.y) / zoom + 64
+
+      const movingSet = movingStrokeIds.length > 0 ? new Set(movingStrokeIds) : null
+      const selectedSet = selectedStrokeIds.length > 0 ? new Set(selectedStrokeIds) : null
+
+      for (const stroke of strokeList) {
+        if (!showAiLayer && stroke.author === 'ai') continue
+        const b = strokeBBox(stroke)
+        const isMoving = Boolean(movingSet?.has(stroke.id))
+        const isScaling = Boolean(lassoScalePreview && selectedSet?.has(stroke.id))
+        if (
+          !isMoving &&
+          !isScaling &&
+          (b.maxX < visMinX || b.minX > visMaxX || b.maxY < visMinY || b.minY > visMaxY)
+        ) {
+          continue
+        }
+        ctx.save()
+        if (isMoving && (moveDelta.dx !== 0 || moveDelta.dy !== 0)) {
+          ctx.translate(moveDelta.dx, moveDelta.dy)
+        } else if (isScaling && lassoScalePreview) {
+          ctx.translate(lassoScalePreview.ox, lassoScalePreview.oy)
+          ctx.scale(lassoScalePreview.sx, lassoScalePreview.sy)
+          ctx.translate(-lassoScalePreview.ox, -lassoScalePreview.oy)
+        }
+        drawInkStrokeToContext(ctx, stroke, resolvedForeground, pathCacheRef.current)
+        ctx.restore()
+      }
+    },
+    [
+      expandedNode,
+      lassoScalePreview,
+      moveDelta.dx,
+      moveDelta.dy,
+      movingStrokeIds,
+      pan.x,
+      pan.y,
+      resolvedForeground,
+      selectedStrokeIds,
+      showAiLayer,
+      stageSize.h,
+      stageSize.w,
+      zoom,
+    ],
+  )
+
+  useEffect(() => {
+    renderDryInkCanvas(strokes)
+  }, [renderDryInkCanvas, strokes])
+
+  // Render live wet stroke directly onto wet `<canvas>` at 120–240Hz without React state churn
+  const renderWetStroke = useCallback(
+    (stroke: CanvasInkStroke | null) => {
+      const canvas = wetCanvasRef.current
+      if (!canvas || (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent))) return
+      const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1
+      const hostRect = expandedNode
+        ? expandedBodyRef.current?.getBoundingClientRect()
+        : null
+      const w = Math.max(1, Math.round(hostRect?.width || stageSize.w))
+      const h = Math.max(1, Math.round(hostRect?.height || stageSize.h))
+      const targetW = Math.round(w * dpr)
+      const targetH = Math.round(h * dpr)
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW
+        canvas.height = targetH
+      }
+      const ctx = (() => {
+        try {
+          return canvas.getContext('2d')
+        } catch {
+          return null
+        }
+      })()
+      if (!ctx) return
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, targetW, targetH)
+      if (!stroke || stroke.points.length === 0) return
+      if (expandedNode) {
+        ctx.setTransform((w / CARD_INK_NORM_SCALE) * dpr, 0, 0, (h / CARD_INK_NORM_SCALE) * dpr, 0, 0)
+      } else {
+        ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * pan.x, dpr * pan.y)
+      }
+      drawInkStrokeToContext(ctx, stroke, resolvedForeground)
+    },
+    [expandedNode, pan.x, pan.y, resolvedForeground, stageSize.h, stageSize.w, zoom],
+  )
+
   const fitBounds = useCallback(
-    (targetNodes: readonly CanvasBoardNode[]) => {
+    (targetNodes: readonly CanvasBoardNode[], includeStrokes = false) => {
       const el = stageRef.current
       const w = el?.clientWidth || stageSize.w
       const h = el?.clientHeight || stageSize.h
-      const bounds = computeBoardBounds(targetNodes)
+      let bounds = computeBoardBounds(targetNodes)
+      if (includeStrokes && strokes.length > 0) {
+        let minX = bounds?.minX ?? Infinity
+        let minY = bounds?.minY ?? Infinity
+        let maxX = bounds?.maxX ?? -Infinity
+        let maxY = bounds?.maxY ?? -Infinity
+        for (const s of strokes) {
+          const b = strokeBBox(s)
+          minX = Math.min(minX, b.minX)
+          minY = Math.min(minY, b.minY)
+          maxX = Math.max(maxX, b.maxX)
+          maxY = Math.max(maxY, b.maxY)
+        }
+        if (Number.isFinite(minX)) {
+          bounds = { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY }
+        }
+      }
       if (!bounds || w <= 0 || h <= 0) {
         setPan({ x: 32, y: 32 })
         setZoom(1)
         return
       }
-      const pad = 44
+      const pad = targetNodes.length === 1 && strokes.length === 0 ? 36 : 48
       const scaleX = (w - pad * 2) / Math.max(1, bounds.width)
-      const scaleY = (h - pad * 2) / Math.max(1, bounds.height)
-      const nextZoom = clampZoom(Math.min(1, scaleX, scaleY))
+      const scaleY = (h - pad * 2 - 48) / Math.max(1, bounds.height)
+      const maxAutoZoom = targetNodes.length === 1 && strokes.length === 0 ? 1.15 : 1
+      const nextZoom = clampZoom(Math.min(maxAutoZoom, scaleX, scaleY))
       const nextX = (w - bounds.width * nextZoom) / 2 - bounds.minX * nextZoom
-      const nextY = (h - bounds.height * nextZoom) / 2 - bounds.minY * nextZoom
+      const nextY = (h - 40 - bounds.height * nextZoom) / 2 - bounds.minY * nextZoom
       setZoom(nextZoom)
       setPan({ x: Math.round(nextX), y: Math.round(nextY) })
     },
-    [stageSize.h, stageSize.w],
+    [stageSize.h, stageSize.w, strokes],
   )
 
-  // Keep board cleanly framed as the Canvas panel animates/resizes until the user manually pans or zooms
   useEffect(() => {
     if (userAdjustedViewportRef.current || nodes.length === 0) return
     if (stageSize.w < 120 || stageSize.h < 120) return
@@ -474,12 +1054,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     fitBounds(nodes)
   }, [fitBounds, nodes, stageSize.w, stageSize.h])
 
-  // Honor AI `canvas_update({ focusNodeId })`
   useEffect(() => {
     if (!payload.focusNodeId || payload.focusNonce === lastFocusNonceRef.current) return
     lastFocusNonceRef.current = payload.focusNonce
     if (payload.focusNodeId === 'fit') {
-      fitBounds(nodes)
+      fitBounds(nodes, true)
       return
     }
     const target = nodes.find((n) => n.id === payload.focusNodeId)
@@ -510,14 +1089,48 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
 
   const screenToWorld = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } => {
+      if (expandedNode) {
+        const rect = (expandedBodyRef.current ?? stageRef.current)?.getBoundingClientRect()
+        if (!rect || rect.width <= 0 || rect.height <= 0) return { x: 500, y: 500 }
+        return {
+          x: round1(((clientX - rect.left) / rect.width) * CARD_INK_NORM_SCALE),
+          y: round1(((clientY - rect.top) / rect.height) * CARD_INK_NORM_SCALE),
+        }
+      }
       const rect = stageRef.current?.getBoundingClientRect()
       if (!rect) return { x: 48, y: 48 }
       return {
-        x: Math.round((clientX - rect.left - pan.x) / zoom),
-        y: Math.round((clientY - rect.top - pan.y) / zoom),
+        x: round1((clientX - rect.left - pan.x) / zoom),
+        y: round1((clientY - rect.top - pan.y) / zoom),
       }
     },
-    [pan.x, pan.y, zoom],
+    [expandedNode, pan.x, pan.y, zoom],
+  )
+
+  const worldBoxToViewportRect = useCallback(
+    (box: InkBBox): { left: number; top: number; width: number; height: number } | null => {
+      if (expandedNode) {
+        const rect = (expandedBodyRef.current ?? stageRef.current)?.getBoundingClientRect()
+        if (!rect || rect.width <= 0 || rect.height <= 0) return null
+        const pad = 12
+        const left = Math.max(rect.left, rect.left + (box.minX / CARD_INK_NORM_SCALE) * rect.width - pad)
+        const top = Math.max(rect.top, rect.top + (box.minY / CARD_INK_NORM_SCALE) * rect.height - pad)
+        const right = Math.min(rect.right, rect.left + (box.maxX / CARD_INK_NORM_SCALE) * rect.width + pad)
+        const bottom = Math.min(rect.bottom, rect.top + (box.maxY / CARD_INK_NORM_SCALE) * rect.height + pad)
+        if (right - left < 16 || bottom - top < 16) return null
+        return { left, top, width: right - left, height: bottom - top }
+      }
+      const rect = stageRef.current?.getBoundingClientRect()
+      if (!rect) return null
+      const pad = 12
+      const left = Math.max(rect.left, rect.left + box.minX * zoom + pan.x - pad)
+      const top = Math.max(rect.top, rect.top + box.minY * zoom + pan.y - pad)
+      const right = Math.min(rect.right, rect.left + box.maxX * zoom + pan.x + pad)
+      const bottom = Math.min(rect.bottom, rect.top + box.maxY * zoom + pan.y + pad)
+      if (right - left < 16 || bottom - top < 16) return null
+      return { left, top, width: right - left, height: bottom - top }
+    },
+    [expandedNode, pan.x, pan.y, zoom],
   )
 
   const addMediaFilesAt = useCallback(
@@ -551,12 +1164,13 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         })
       }
       if (added.length > 0) {
+        pushHistory()
         updateSurface(surface.id, { upsertNodes: added })
         setSelectedIds(added.map((n) => n.id))
         toast.success(`已按路径挂载 ${added.length} 个媒体到画板（未复制原文件）`)
       }
     },
-    [pan.x, pan.y, stageSize.h, stageSize.w, surface.id, updateSurface, zoom],
+    [pan.x, pan.y, pushHistory, stageSize.h, stageSize.w, surface.id, updateSurface, zoom],
   )
 
   const pickMediaFiles = async () => {
@@ -578,6 +1192,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       y: Math.round((stageSize.h / 2 - pan.y) / zoom - 90),
     }
     const id = `note-${Date.now().toString(36)}`
+    pushHistory()
     updateSurface(surface.id, {
       upsertNodes: [
         {
@@ -588,7 +1203,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           w: 280,
           h: 160,
           title: '便签',
-          markdown: '双击或交给 AI 更新此卡片说明。',
+          markdown: DEFAULT_NOTE_PLACEHOLDER,
           tone: 'amber',
           noteStyle: 'sticky',
         },
@@ -596,6 +1211,296 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     })
     setSelectedIds([id])
   }
+
+  const startEditingNote = (node: CanvasBoardNode) => {
+    if (node.locked) return
+    setEditingNoteId(node.id)
+    setEditingNoteDraft(node.markdown ?? node.caption ?? '')
+    setSelectedIds([node.id])
+  }
+
+  const commitEditingNote = (node: CanvasBoardNode, value: string) => {
+    setEditingNoteId(null)
+    const next = value.trim().length > 0 ? value : DEFAULT_NOTE_PLACEHOLDER
+    if (next === (node.markdown ?? node.caption ?? '')) return
+    pushHistory()
+    updateSurface(surface.id, {
+      upsertNodes: [{ ...node, markdown: next }],
+    })
+  }
+
+  const cancelEditingNote = () => setEditingNoteId(null)
+
+  const startEditingTitle = (node: CanvasBoardNode) => {
+    if (node.locked) return
+    setEditingTitleId(node.id)
+    setEditingTitleDraft(node.title || node.filePath?.split(/[\\/]/).pop() || node.id)
+  }
+
+  const commitEditingTitle = (node: CanvasBoardNode, value: string) => {
+    setEditingTitleId(null)
+    const trimmed = value.trim()
+    if (!trimmed || trimmed === node.title) return
+    pushHistory()
+    updateSurface(surface.id, {
+      upsertNodes: [{ ...node, title: trimmed }],
+    })
+  }
+
+  const commitEditingEdge = (edge: CanvasBoardEdge, label: string) => {
+    setEditingEdgeId(null)
+    const trimmed = label.trim()
+    if (trimmed === (edge.label ?? '')) return
+    pushHistory()
+    updateSurface(surface.id, {
+      upsertEdges: [{ ...edge, label: trimmed || undefined }],
+    })
+  }
+
+  const handleClearUserStrokes = () => {
+    const remaining = strokes.filter((s) => s.author === 'ai')
+    if (remaining.length === strokes.length) return
+    pushHistory()
+    commitActiveStrokes(remaining)
+    setSelectedStrokeIds([])
+    setLassoSelectionBounds(null)
+    toast.success(expandedNode ? '已清空当前展开卡片的批注笔迹' : '已清空你的全部笔迹', {
+      action: { label: '撤销', onClick: () => handleUndo() },
+    })
+  }
+
+  const handleClearAiStrokes = () => {
+    const remaining = strokes.filter((s) => s.author !== 'ai')
+    if (remaining.length === strokes.length) return
+    pushHistory()
+    commitActiveStrokes(remaining)
+    toast.success('已清空 AI 批改笔迹', {
+      action: { label: '撤销', onClick: () => handleUndo() },
+    })
+  }
+
+  const handleDeleteSelection = useCallback(() => {
+    if (selectedIds.length === 0 && selectedStrokeIds.length === 0 && !selectedEdgeId) return
+    pushHistory()
+    if (expandedNode) {
+      if (selectedStrokeIds.length > 0) {
+        const rm = new Set(selectedStrokeIds)
+        commitActiveStrokes(strokes.filter((s) => !rm.has(s.id)))
+      }
+    } else {
+      updateSurface(surface.id, {
+        ...(selectedIds.length > 0 ? { removeNodeIds: selectedIds } : {}),
+        ...(selectedStrokeIds.length > 0 ? { removeStrokeIds: selectedStrokeIds } : {}),
+        ...(selectedEdgeId ? { removeEdgeIds: [selectedEdgeId] } : {}),
+      })
+    }
+    setSelectedIds([])
+    setSelectedStrokeIds([])
+    setLassoSelectionBounds(null)
+    setSelectedEdgeId(null)
+  }, [commitActiveStrokes, expandedNode, pushHistory, selectedEdgeId, selectedIds, selectedStrokeIds, strokes, surface.id, updateSurface])
+
+  const handleDuplicateSelection = useCallback(() => {
+    if (selectedIds.length === 0 && selectedStrokeIds.length === 0) return
+    pushHistory()
+    const offset = 28
+    const suffix = Date.now().toString(36).slice(-4)
+    const dupNodes: CanvasBoardNode[] = selectedIds
+      .map((id) => nodes.find((n) => n.id === id))
+      .filter((n): n is CanvasBoardNode => Boolean(n && n.type !== 'group'))
+      .map((n, idx) => {
+        const r = nodeRect(n)
+        return {
+          ...n,
+          id: `${n.id}-dup-${suffix}-${idx}`,
+          x: Math.round(r.x + offset),
+          y: Math.round(r.y + offset),
+        }
+      })
+    const dupStrokes: CanvasInkStroke[] = selectedStrokeIds
+      .map((id) => strokes.find((s) => s.id === id))
+      .filter((s): s is CanvasInkStroke => Boolean(s))
+      .map((s, idx) => {
+        const pts: CanvasInkPoint[] = s.points.map((pt): CanvasInkPoint =>
+          pt.length >= 5
+            ? [round1(pt[0] + offset), round1(pt[1] + offset), pt[2], pt[3] ?? 0, pt[4] ?? 0]
+            : [round1(pt[0] + offset), round1(pt[1] + offset), pt[2]],
+        )
+        const next: CanvasInkStroke = { ...s, id: `stroke-dup-${suffix}-${idx}`, points: pts }
+        next.bbox = computeStrokeBBox(next)
+        return next
+      })
+    updateSurface(surface.id, {
+      ...(dupNodes.length > 0 ? { upsertNodes: dupNodes } : {}),
+      ...(dupStrokes.length > 0 ? { upsertStrokes: dupStrokes } : {}),
+    })
+    setSelectedIds(dupNodes.map((n) => n.id))
+    setSelectedStrokeIds(dupStrokes.map((s) => s.id))
+    if (lassoSelectionBounds) {
+      setLassoSelectionBounds({
+        minX: lassoSelectionBounds.minX + offset,
+        minY: lassoSelectionBounds.minY + offset,
+        maxX: lassoSelectionBounds.maxX + offset,
+        maxY: lassoSelectionBounds.maxY + offset,
+      })
+    }
+  }, [lassoSelectionBounds, nodes, pushHistory, selectedIds, selectedStrokeIds, strokes, surface.id, updateSurface])
+
+  const buildAiBoardContextSummary = useCallback(
+    (opts?: { region?: InkBBox | null; focusNodeIds?: string[]; focusStrokeIds?: string[] }) => {
+      const chosenNodes =
+        opts?.focusNodeIds && opts.focusNodeIds.length > 0
+          ? liveSpatial.nodes.filter((n) => opts.focusNodeIds!.includes(n.id))
+          : liveSpatial.nodes
+      const lines = chosenNodes.slice(0, 20).map((n) => {
+        const rawNode = nodes.find((x) => x.id === n.id)
+        const snippet = rawNode?.markdown ? ` · 内容: ${rawNode.markdown.replace(/\s+/g, ' ').slice(0, 90)}` : ''
+        return `- [${n.type}] id=${n.id}${n.title ? ` (${n.title})` : ''} pos=(${n.x},${n.y}) ${n.w}×${n.h}${snippet}`
+      })
+      const regionLine = opts?.region
+        ? `圈选世界坐标范围: x=[${Math.round(opts.region.minX)}, ${Math.round(opts.region.maxX)}], y=[${Math.round(opts.region.minY)}, ${Math.round(opts.region.maxY)}], 含 ${opts.focusStrokeIds?.length ?? 0} 条笔迹与 ${opts.focusNodeIds?.length ?? 0} 个卡片`
+        : `画布笔迹统计: 用户笔迹 ${liveSpatial.userStrokeCount ?? 0} 条, AI 批改 ${liveSpatial.aiStrokeCount ?? 0} 条`
+      const inkRegionSummary =
+        (liveSpatial.inkRegions?.length ?? 0) > 0
+          ? `用户手写占用区 (inkRegions): ${liveSpatial.inkRegions!
+              .slice(0, 8)
+              .map(
+                (r) =>
+                  `${r.id}(${r.bounds.minX},${r.bounds.minY},${r.bounds.width}×${r.bounds.height}${r.nearNodeIds.length ? `, near:${r.nearNodeIds.join('/')}` : ''})`,
+              )
+              .join('; ')}`
+          : null
+
+      return [
+        `[空间画板 · ${surface.title} (id=${surface.id})]`,
+        ...(payload.filePath ? [`画板文件 (.canvas.json): ${payload.filePath}`] : []),
+        regionLine,
+        ...(inkRegionSummary ? [inkRegionSummary] : []),
+        ...lines,
+      ].join('\n')
+    },
+    [liveSpatial, nodes, payload.filePath, surface.id, surface.title],
+  )
+
+  const handleSendCurrentPageToAi = useCallback(
+    async (instruction: string, sendImmediately: boolean) => {
+      const el = stageRef.current
+      if (!el) return
+      const rect = el.getBoundingClientRect()
+      const shot = await captureCanvasRectPng(rect, { maxWidth: 1600, format: 'png' })
+      const contextBlock = buildAiBoardContextSummary()
+      const promptText = `${contextBlock}\n\n${instruction}`
+      const res = await submitCanvasPromptToAi({
+        text: promptText,
+        imageBase64: shot?.data,
+        imageMimeType: shot?.mimeType ?? 'image/png',
+        imageName: `${surface.id}-page.png`,
+        sendImmediately,
+      })
+      if (res.ok) {
+        toast.success(sendImmediately ? '已将当前画布页（含笔迹截图）发送给 AI' : '已将当前画布页截图填入输入框')
+      } else if (res.error === 'no_workspace') {
+        toast.message('已填入输入框，请先选择一个项目或开启会话后发送')
+      } else {
+        toast.error(`发送失败：${res.error || '未知错误'}`)
+      }
+    },
+    [buildAiBoardContextSummary, surface.id],
+  )
+
+  const handleSendLassoRegionToAi = useCallback(
+    async (instruction: string, sendImmediately: boolean) => {
+      if (!lassoSelectionBounds) return
+      const clipRect = worldBoxToViewportRect(lassoSelectionBounds) ?? stageRef.current?.getBoundingClientRect()
+      const shot = clipRect ? await captureCanvasRectPng(clipRect, { maxWidth: 1600, format: 'png' }) : null
+      const contextBlock = buildAiBoardContextSummary({
+        region: lassoSelectionBounds,
+        focusNodeIds: selectedIds,
+        focusStrokeIds: selectedStrokeIds,
+      })
+      const promptText = `${contextBlock}\n\n${instruction}`
+      const res = await submitCanvasPromptToAi({
+        text: promptText,
+        imageBase64: shot?.data,
+        imageMimeType: shot?.mimeType ?? 'image/png',
+        imageName: `${surface.id}-selection.png`,
+        sendImmediately,
+      })
+      if (res.ok) {
+        toast.success(sendImmediately ? '已将圈选区域发给 AI' : '已将圈选区域截图填入输入框')
+        setLassoAskOpen(false)
+        setLassoAskDraft('')
+      } else if (res.error === 'no_workspace') {
+        toast.message('已填入输入框，请先选择项目或开启会话后发送')
+      } else {
+        toast.error(`发送失败：${res.error || '未知错误'}`)
+      }
+    },
+    [buildAiBoardContextSummary, lassoSelectionBounds, selectedIds, selectedStrokeIds, surface.id, worldBoxToViewportRect],
+  )
+
+  const handleExportPng = useCallback(async () => {
+    const el = stageRef.current
+    if (!el) return
+    const shot = await captureCanvasRectPng(el.getBoundingClientRect(), { maxWidth: 2560, format: 'png' })
+    if (!shot) {
+      toast.error('导出 PNG 失败')
+      return
+    }
+    const a = document.createElement('a')
+    a.href = `data:${shot.mimeType};base64,${shot.data}`
+    a.download = `${surface.title || surface.id}.png`
+    a.click()
+    toast.success('已导出当前画布高清 PNG')
+  }, [surface.id, surface.title])
+
+  const handleExportSvg = useCallback(() => {
+    const svg = buildBoardExportSvg({
+      title: surface.title,
+      nodes,
+      strokes: showAiLayer ? strokes : strokes.filter((s) => s.author !== 'ai'),
+      nodeRectFn: nodeRect,
+      foregroundColor: resolvedForeground,
+      backgroundColor:
+        payload.background?.tone === 'blueprint'
+          ? '#0f2440'
+          : payload.background?.tone === 'slate'
+            ? '#181c22'
+            : payload.background?.tone === 'paper'
+              ? '#faf7f0'
+              : '#ffffff',
+    })
+    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${surface.title || surface.id}.svg`
+    a.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    toast.success('已导出矢量 SVG')
+  }, [nodes, payload.background?.tone, resolvedForeground, showAiLayer, strokes, surface.id, surface.title])
+
+  const handleSaveAsFile = useCallback(async () => {
+    try {
+      const res = await ipcClient.invoke('canvas.board.pickSave', {
+        id: surface.id,
+        title: surface.title,
+        subtitle: surface.subtitle,
+        payload: { ...payload, nodes, edges, strokes },
+        workspaceRoot: getActiveCanvasWorkspaceRoot(),
+      })
+      if (res?.cancelled) return
+      if (res?.ok && res.filePath) {
+        updateSurface(surface.id, { filePath: String(res.filePath) })
+        setSaveState('saved')
+        toast.success(`已保存至 ${String(res.filePath)}`)
+      } else {
+        toast.error(`保存失败：${res?.error || '未知错误'}`)
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
+  }, [edges, nodes, payload, strokes, surface.id, surface.subtitle, surface.title, updateSurface])
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -622,7 +1527,6 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     }
   }
 
-  // Allow Ctrl+V pasting a local media path when board stage is focused
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
@@ -638,10 +1542,207 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     }
   }
 
+  const beginViewportPan = (e: ReactPointerEvent<HTMLDivElement>, clearSelection: boolean) => {
+    userAdjustedViewportRef.current = true
+    if (clearSelection) {
+      setSelectedIds([])
+      setSelectedStrokeIds([])
+      setLassoSelectionBounds(null)
+      setSelectedEdgeId(null)
+    }
+    panOriginRef.current = { clientX: e.clientX, clientY: e.clientY, panX: pan.x, panY: pan.y }
+    setPanning(true)
+    stageRef.current?.setPointerCapture?.(e.pointerId)
+  }
+
+  const beginInkStroke = (e: ReactPointerEvent<HTMLDivElement>, tool: CanvasInkStroke['tool']) => {
+    userAdjustedViewportRef.current = true
+    const world = screenToWorld(e.clientX, e.clientY)
+    const p = e.pressure > 0 ? round3(e.pressure) : 0.5
+    const tx = typeof e.tiltX === 'number' ? Math.round(e.tiltX) : 0
+    const ty = typeof e.tiltY === 'number' ? Math.round(e.tiltY) : 0
+    const firstPt: CanvasInkPoint = tx || ty ? [world.x, world.y, p, tx, ty] : [world.x, world.y, p]
+    const isHl = tool === 'highlighter'
+    const baseSize = isHl ? highlighterSize : inkSize
+    const hostRect = expandedNode ? (expandedBodyRef.current ?? stageRef.current)?.getBoundingClientRect() : null
+    const coordScale =
+      expandedNode && hostRect && hostRect.width > 0
+        ? CARD_INK_NORM_SCALE / hostRect.width
+        : 1
+    const stroke: CanvasInkStroke = {
+      id: `stroke-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      tool,
+      color: isHl ? highlighterColor : inkColor,
+      size: round1(baseSize * coordScale),
+      opacity: isHl ? 0.34 : 1,
+      author: 'user',
+      layer: 'ink',
+      hasRealPressure: e.pointerType === 'pen' && p !== 0.5,
+      points: [firstPt],
+      createdAt: Date.now(),
+    }
+    activeInkRef.current = {
+      pointerId: e.pointerId,
+      pointerType: e.pointerType || 'mouse',
+      stroke,
+      rawPoints: [firstPt],
+    }
+    if (e.pointerType === 'touch') {
+      arbiterRef.current.markTouchStrokeStarted()
+    }
+    stageRef.current?.setPointerCapture?.(e.pointerId)
+    renderWetStroke(stroke)
+  }
+
+  const effectiveEraserRadiusWorld = useCallback(() => {
+    if (expandedNode) {
+      const hostRect = (expandedBodyRef.current ?? stageRef.current)?.getBoundingClientRect()
+      const scale = hostRect && hostRect.width > 0 ? CARD_INK_NORM_SCALE / hostRect.width : 1
+      return eraserSize * scale
+    }
+    return eraserSize / zoom
+  }, [eraserSize, expandedNode, zoom])
+
+  const beginEraserStroke = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const world = screenToWorld(e.clientX, e.clientY)
+    const snap = captureSnapshot()
+    const radiusWorld = effectiveEraserRadiusWorld()
+    const res = eraseStrokesAlongPath(workingStrokesRef.current, [world], radiusWorld, eraserMode, allowEraseAi)
+    activeEraserRef.current = {
+      pointerId: e.pointerId,
+      points: [world],
+      beforeSnapshot: snap,
+      didErase: res.changed,
+    }
+    if (res.changed) {
+      workingStrokesRef.current = res.strokes
+      renderDryInkCanvas(res.strokes)
+    }
+    stageRef.current?.setPointerCapture?.(e.pointerId)
+  }
+
+  // Capture-phase unified pointer arbiter:
+  // 1) Palm rejection + multi-touch pinch-zoom + 2nd-finger stray stroke rollback
+  // 2) Middle-click / Ctrl+Left / Space+Left / Hand tool pan directly over any card/media
+  // 3) Stylus tail eraser (`buttons === 32`) auto-switches to eraser regardless of active tool
+  // 4) Ink / Eraser / Lasso tools intercept directly over cards so students can write on top of exam cards!
+  const handleStagePointerDownCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null
+    if (
+      target?.closest('[data-canvas-hud="true"]') ||
+      target?.closest('[data-canvas-status-overlay="true"]') ||
+      target?.closest('[data-lasso-toolbar="true"]') ||
+      target?.closest('[data-expanded-card-header="true"]')
+    ) {
+      return
+    }
+
+    // Re-lock interactive iframe/ADB shield when clicking outside the unlocked card
+    if (interactiveUnlockedNodeId && !target?.closest(`[data-board-node-id="${interactiveUnlockedNodeId}"]`)) {
+      setInteractiveUnlockedNodeId(null)
+    }
+
+    // Track stylus priority & palm rejection
+    if (e.pointerType === 'pen') {
+      arbiterRef.current.onPenDown(e.pointerId)
+    } else if (e.pointerType === 'touch') {
+      const t = arbiterRef.current.onTouchDown({
+        pointerId: e.pointerId,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        width: e.width,
+        height: e.height,
+      })
+      if (t.ignoredAsPalm) {
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
+      if (t.shouldRollbackRecentTouchStroke && activeInkRef.current) {
+        activeInkRef.current = null
+        renderWetStroke(null)
+      }
+      if (t.shouldStartPinch) {
+        const metrics = arbiterRef.current.getActivePinchMetrics()
+        if (metrics) {
+          userAdjustedViewportRef.current = true
+          panOriginRef.current = null
+          setPanning(false)
+          pinchOriginRef.current = {
+            centroidX: metrics.centroid.x,
+            centroidY: metrics.centroid.y,
+            distance: metrics.distance,
+            panX: pan.x,
+            panY: pan.y,
+            zoom,
+          }
+        }
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
+    }
+
+    // Force pan (middle-click / Ctrl+Left / Space+Left) or Hand tool (only in free-board view)
+    const forcePan = isForcePanPointerEvent(e, spacePressed)
+    const handToolPan = toolMode === 'pan' && e.button === 0
+    if (!expandedNode && (forcePan || handToolPan)) {
+      e.preventDefault()
+      e.stopPropagation()
+      beginViewportPan(e, false)
+      return
+    }
+
+    // Pen-only draw mode: single finger touch pans the board smoothly while pen draws
+    if (!expandedNode && penOnlyDraw && e.pointerType === 'touch' && isInkInteractiveTool(toolMode)) {
+      e.preventDefault()
+      e.stopPropagation()
+      beginViewportPan(e, false)
+      return
+    }
+
+    // Stylus inverted tail/barrel eraser auto-erases without manually switching tool
+    if (StylusTouchArbiter.isPenEraserEvent(e)) {
+      e.preventDefault()
+      e.stopPropagation()
+      beginEraserStroke(e)
+      return
+    }
+
+    // When a drawing/eraser/lasso tool is active, intercept primary pointer over cards & media
+    if (e.button === 0 && isInkInteractiveTool(toolMode)) {
+      // Allow clicking/dragging inside existing lasso selection box to move it
+      if (toolMode === 'lasso' && target?.closest('[data-lasso-box="true"]')) {
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      if (toolMode === 'eraser') {
+        beginEraserStroke(e)
+      } else if (toolMode === 'lasso') {
+        const world = screenToWorld(e.clientX, e.clientY)
+        setSelectedIds([])
+        setSelectedStrokeIds([])
+        setLassoSelectionBounds(null)
+        setLassoAskOpen(false)
+        if (e.shiftKey) {
+          lassoRef.current = { points: [], rectStart: world }
+          setMarqueeRect({ minX: world.x, minY: world.y, maxX: world.x, maxY: world.y })
+        } else {
+          lassoRef.current = { points: [world] }
+          setLassoPoints([world])
+        }
+        stageRef.current?.setPointerCapture?.(e.pointerId)
+      } else if (isInkDrawingTool(toolMode)) {
+        beginInkStroke(e, toolMode)
+      }
+    }
+  }
+
   const startNodeMove = (node: CanvasBoardNode, e: ReactPointerEvent) => {
-    if (node.locked || e.button !== 0) return
+    if (node.locked || e.button !== 0 || e.ctrlKey || spacePressed || toolMode !== 'select') return
     e.stopPropagation()
-    const multiSelect = e.shiftKey || e.ctrlKey || e.metaKey
+    const multiSelect = e.shiftKey
     const nextSel = multiSelect
       ? selectedIds.includes(node.id)
         ? selectedIds.filter((id) => id !== node.id)
@@ -650,8 +1751,10 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         ? selectedIds
         : [node.id]
     setSelectedIds(nextSel)
+    setSelectedStrokeIds([])
+    setLassoSelectionBounds(null)
+    setSelectedEdgeId(null)
 
-    // When dragging a group frame, carry every enclosed child node along smoothly
     const dragIds = new Set<string>(nextSel)
     for (const id of [...dragIds]) {
       const candidate = nodes.find((n) => n.id === id)
@@ -669,14 +1772,48 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       }
     }
     const ids = [...dragIds]
-    moveRef.current = { ids, startX: e.clientX, startY: e.clientY }
+    moveRef.current = { nodeIds: ids, strokeIds: [], startX: e.clientX, startY: e.clientY, activated: false }
     setMovingIds(ids)
+    setMovingStrokeIds([])
     setMoveDelta({ dx: 0, dy: 0 })
     stageRef.current?.setPointerCapture?.(e.pointerId)
   }
 
+  const startLassoSelectionMove = (e: ReactPointerEvent) => {
+    if (e.button !== 0 || !lassoSelectionBounds) return
+    e.preventDefault()
+    e.stopPropagation()
+    moveRef.current = {
+      nodeIds: [...selectedIds],
+      strokeIds: [...selectedStrokeIds],
+      startX: e.clientX,
+      startY: e.clientY,
+      activated: false,
+      baseBounds: { ...lassoSelectionBounds },
+    }
+    setMovingIds([...selectedIds])
+    setMovingStrokeIds([...selectedStrokeIds])
+    setMoveDelta({ dx: 0, dy: 0 })
+    stageRef.current?.setPointerCapture?.(e.pointerId)
+  }
+
+  const startLassoSelectionScale = (e: ReactPointerEvent) => {
+    if (e.button !== 0 || !lassoSelectionBounds) return
+    e.preventDefault()
+    e.stopPropagation()
+    lassoScaleRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      bounds: { ...lassoSelectionBounds },
+      nodeIds: [...selectedIds],
+      strokeIds: [...selectedStrokeIds],
+    }
+    setLassoScalePreview({ sx: 1, sy: 1, ox: lassoSelectionBounds.minX, oy: lassoSelectionBounds.minY })
+    stageRef.current?.setPointerCapture?.(e.pointerId)
+  }
+
   const startNodeResize = (node: CanvasBoardNode, e: ReactPointerEvent) => {
-    if (node.locked || e.button !== 0) return
+    if (node.locked || e.button !== 0 || e.ctrlKey || spacePressed || toolMode !== 'select') return
     e.stopPropagation()
     const r = nodeRect(node)
     resizeRef.current = { id: node.id, startX: e.clientX, startY: e.clientY, baseW: r.w, baseH: r.h }
@@ -685,23 +1822,253 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     stageRef.current?.setPointerCapture?.(e.pointerId)
   }
 
+  const startEdgeConnect = (
+    node: CanvasBoardNode,
+    side: Exclude<CanvasBoardEdgeSide, 'auto'>,
+    e: ReactPointerEvent,
+  ) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const anchor = getAnchorPoint(nodeRect(node), side)
+    setConnectingEdge({
+      fromId: node.id,
+      fromSide: side,
+      startX: anchor.x,
+      startY: anchor.y,
+      curX: anchor.x,
+      curY: anchor.y,
+    })
+    stageRef.current?.setPointerCapture?.(e.pointerId)
+  }
+
+  // Empty stage pointer down (Select tool -> marquee multi-select on mouse, pan on touch)
   const handleStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null
+    if (
+      expandedNode ||
+      target?.closest('[data-canvas-hud="true"]') ||
+      target?.closest('[data-canvas-status-overlay="true"]') ||
+      target?.closest('[data-lasso-toolbar="true"]')
+    ) {
+      return
+    }
     if (e.button !== 0 && e.button !== 1) return
-    userAdjustedViewportRef.current = true
-    setSelectedIds([])
-    panOriginRef.current = { clientX: e.clientX, clientY: e.clientY, panX: pan.x, panY: pan.y }
-    setPanning(true)
-    e.currentTarget.setPointerCapture(e.pointerId)
+
+    if (e.button === 0 && toolMode === 'select' && e.pointerType !== 'touch') {
+      if (!e.shiftKey) {
+        setSelectedIds([])
+        setSelectedStrokeIds([])
+        setLassoSelectionBounds(null)
+        setSelectedEdgeId(null)
+      }
+      const world = screenToWorld(e.clientX, e.clientY)
+      marqueeRef.current = { startX: world.x, startY: world.y }
+      setMarqueeRect({ minX: world.x, minY: world.y, maxX: world.x, maxY: world.y })
+      stageRef.current?.setPointerCapture?.(e.pointerId)
+      return
+    }
+
+    beginViewportPan(e, e.button === 0 && !e.shiftKey)
   }
 
   const handleStagePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (moveRef.current) {
-      setMoveDelta({
-        dx: Math.round((e.clientX - moveRef.current.startX) / zoom),
-        dy: Math.round((e.clientY - moveRef.current.startY) / zoom),
+    // Track stylus hover to activate palm guard even slightly before pen touches glass
+    if (e.pointerType === 'pen' && e.buttons === 0) {
+      arbiterRef.current.notePenHover()
+    }
+
+    // Update floating eraser size ring cursor
+    if (toolMode === 'eraser' && stageRef.current) {
+      const r = stageRef.current.getBoundingClientRect()
+      setEraserCursor({ x: e.clientX - r.left, y: e.clientY - r.top })
+    } else if (eraserCursor) {
+      setEraserCursor(null)
+    }
+
+    // Active two-finger pinch zoom & pan
+    if (e.pointerType === 'touch') {
+      const m = arbiterRef.current.onTouchMove({
+        pointerId: e.pointerId,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      })
+      if (pinchOriginRef.current && m.touchCount >= 2 && m.centroid && m.distance && stageRef.current) {
+        const orig = pinchOriginRef.current
+        const rect = stageRef.current.getBoundingClientRect()
+        const ratio = m.distance / Math.max(10, orig.distance)
+        const nextZoom = clampZoom(orig.zoom * ratio)
+        // Keep the world point under the initial midpoint pinned to the current midpoint (zero drift)
+        const worldMidX = (orig.centroidX - rect.left - orig.panX) / orig.zoom
+        const worldMidY = (orig.centroidY - rect.top - orig.panY) / orig.zoom
+        const nextPanX = Math.round(m.centroid.x - rect.left - worldMidX * nextZoom)
+        const nextPanY = Math.round(m.centroid.y - rect.top - worldMidY * nextZoom)
+        setZoom(nextZoom)
+        setPan({ x: nextPanX, y: nextPanY })
+        return
+      }
+    }
+
+    // Live high-frequency wet ink stroke capture (coalesced 240Hz events + OS delegated ink)
+    if (activeInkRef.current && e.pointerId === activeInkRef.current.pointerId) {
+      const state = activeInkRef.current
+      const native = e.nativeEvent as PointerEvent & { getCoalescedEvents?: () => PointerEvent[] }
+      const samples =
+        typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [native]
+      const list = samples.length > 0 ? samples : [native]
+
+      if (state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter') {
+        for (const ev of list) {
+          const w = screenToWorld(ev.clientX, ev.clientY)
+          const p = ev.pressure > 0 ? round3(ev.pressure) : 0.5
+          const tx = typeof ev.tiltX === 'number' ? Math.round(ev.tiltX) : 0
+          const ty = typeof ev.tiltY === 'number' ? Math.round(ev.tiltY) : 0
+          state.rawPoints.push(tx || ty ? [w.x, w.y, p, tx, ty] : [w.x, w.y, p])
+        }
+        state.stroke.points = state.rawPoints
+        state.stroke.hasRealPressure = detectRealPressure(state.rawPoints, state.pointerType)
+        if (inkPresenterRef.current && state.stroke.tool === 'pen') {
+          try {
+            inkPresenterRef.current.updateInkTrailStartPoint(native, {
+              color: state.stroke.color === 'ink' ? resolvedForeground : state.stroke.color,
+              diameter: Math.max(1.5, state.stroke.size * zoom),
+            })
+          } catch {
+            /* ignore unsupported delegated ink call */
+          }
+        }
+      } else {
+        // Shape preview (line / arrow / rect / ellipse) with Shift constraint
+        const start = state.rawPoints[0]
+        const w = screenToWorld(e.clientX, e.clientY)
+        let ex = w.x
+        let ey = w.y
+        if (e.shiftKey) {
+          const dx = ex - start[0]
+          const dy = ey - start[1]
+          if (state.stroke.tool === 'line' || state.stroke.tool === 'arrow') {
+            const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
+            const len = Math.hypot(dx, dy)
+            ex = round1(start[0] + Math.cos(angle) * len)
+            ey = round1(start[1] + Math.sin(angle) * len)
+          } else {
+            const side = Math.max(Math.abs(dx), Math.abs(dy))
+            ex = round1(start[0] + Math.sign(dx || 1) * side)
+            ey = round1(start[1] + Math.sign(dy || 1) * side)
+          }
+        }
+        state.stroke.points = [start, [ex, ey, 0.5]]
+      }
+      renderWetStroke(state.stroke)
+      return
+    }
+
+    // Active eraser sweep
+    if (activeEraserRef.current && e.pointerId === activeEraserRef.current.pointerId) {
+      const world = screenToWorld(e.clientX, e.clientY)
+      activeEraserRef.current.points.push(world)
+      const radiusWorld = effectiveEraserRadiusWorld()
+      const recent = activeEraserRef.current.points.slice(-4)
+      const res = eraseStrokesAlongPath(workingStrokesRef.current, recent, radiusWorld, eraserMode, allowEraseAi)
+      if (res.changed) {
+        activeEraserRef.current.didErase = true
+        workingStrokesRef.current = res.strokes
+        renderDryInkCanvas(res.strokes)
+      }
+      return
+    }
+
+    // Active lasso drag
+    if (lassoRef.current) {
+      const world = screenToWorld(e.clientX, e.clientY)
+      if (lassoRef.current.rectStart) {
+        const s = lassoRef.current.rectStart
+        setMarqueeRect({
+          minX: Math.min(s.x, world.x),
+          minY: Math.min(s.y, world.y),
+          maxX: Math.max(s.x, world.x),
+          maxY: Math.max(s.y, world.y),
+        })
+      } else {
+        const pts = lassoRef.current.points
+        const last = pts[pts.length - 1]
+        if (!last || Math.hypot(world.x - last.x, world.y - last.y) >= 4) {
+          pts.push(world)
+          setLassoPoints([...pts])
+        }
+      }
+      return
+    }
+
+    // Active empty-space marquee box (Select mode)
+    if (marqueeRef.current) {
+      const world = screenToWorld(e.clientX, e.clientY)
+      const s = marqueeRef.current
+      setMarqueeRect({
+        minX: Math.min(s.startX, world.x),
+        minY: Math.min(s.startY, world.y),
+        maxX: Math.max(s.startX, world.x),
+        maxY: Math.max(s.startY, world.y),
       })
       return
     }
+
+    // Active manual edge connection preview
+    if (connectingEdge) {
+      const world = screenToWorld(e.clientX, e.clientY)
+      setConnectingEdge((prev) => (prev ? { ...prev, curX: world.x, curY: world.y } : null))
+      return
+    }
+
+    // Active lasso selection scaling
+    if (lassoScaleRef.current) {
+      const { startX, startY, bounds } = lassoScaleRef.current
+      const baseW = Math.max(24, bounds.maxX - bounds.minX)
+      const baseH = Math.max(24, bounds.maxY - bounds.minY)
+      const dw = (e.clientX - startX) / zoom
+      const dh = (e.clientY - startY) / zoom
+      const rawSx = Math.max(0.25, Math.min(4, (baseW + dw) / baseW))
+      const rawSy = Math.max(0.25, Math.min(4, (baseH + dh) / baseH))
+      const uniform = e.shiftKey ? Math.max(rawSx, rawSy) : null
+      setLassoScalePreview({
+        sx: round3(uniform ?? rawSx),
+        sy: round3(uniform ?? rawSy),
+        ox: bounds.minX,
+        oy: bounds.minY,
+      })
+      return
+    }
+
+    // Moving cards + optionally lasso-selected strokes with 6px alignment snap guides
+    if (moveRef.current) {
+      const rawDx = e.clientX - moveRef.current.startX
+      const rawDy = e.clientY - moveRef.current.startY
+      if (!moveRef.current.activated) {
+        if (Math.hypot(rawDx, rawDy) < NODE_DRAG_DEADZONE_PX) return
+        moveRef.current.activated = true
+      }
+      let dx = Math.round(rawDx / zoom)
+      let dy = Math.round(rawDy / zoom)
+
+      if (!e.altKey && moveRef.current.nodeIds.length > 0 && moveRef.current.strokeIds.length === 0) {
+        const primary = nodes.find((n) => n.id === moveRef.current!.nodeIds[0])
+        if (primary) {
+          const pr = nodeRect(primary)
+          const others = nodes
+            .filter((n) => n.type !== 'group' && !moveRef.current!.nodeIds.includes(n.id))
+            .map((n) => nodeRect(n))
+          const snap = computeAlignmentSnap({ x: pr.x + dx, y: pr.y + dy, w: pr.w, h: pr.h }, others, 6)
+          dx += Math.round(snap.dx)
+          dy += Math.round(snap.dy)
+          setSnapGuides(snap.guides)
+        }
+      } else if (snapGuides.length > 0) {
+        setSnapGuides([])
+      }
+      setMoveDelta({ dx, dy })
+      return
+    }
+
     if (resizeRef.current) {
       setResizeDelta({
         dw: Math.round((e.clientX - resizeRef.current.startX) / zoom),
@@ -709,6 +2076,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       })
       return
     }
+
     if (panOriginRef.current) {
       setPan({
         x: Math.round(panOriginRef.current.panX + (e.clientX - panOriginRef.current.clientX)),
@@ -717,25 +2085,227 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     }
   }
 
-  const handleStagePointerUp = () => {
-    if (moveRef.current) {
-      const { ids } = moveRef.current
-      const { dx, dy } = moveDelta
-      moveRef.current = null
-      setMovingIds([])
-      setMoveDelta({ dx: 0, dy: 0 })
-      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
-        const patched: CanvasBoardNode[] = ids
-          .map((id) => nodes.find((n) => n.id === id))
-          .filter((n): n is CanvasBoardNode => Boolean(n))
-          .map((n) => {
-            const r = nodeRect(n)
-            return { ...n, x: Math.round(r.x + dx), y: Math.round(r.y + dy) }
-          })
-        if (patched.length > 0) updateSurface(surface.id, { upsertNodes: patched })
+  const handleStagePointerUp = (e?: ReactPointerEvent<HTMLDivElement>) => {
+    if (e?.pointerType === 'pen') {
+      arbiterRef.current.onPenUp(e.pointerId)
+    } else if (e?.pointerType === 'touch') {
+      const up = arbiterRef.current.onTouchUp(e.pointerId)
+      if (up.touchCount < 2) {
+        pinchOriginRef.current = null
+      }
+      if (up.tapGesture === 'two-finger-undo') {
+        handleUndo()
+        return
+      }
+      if (up.tapGesture === 'three-finger-redo') {
+        handleRedo()
+        return
+      }
+    }
+
+    // Commit wet ink stroke
+    if (activeInkRef.current) {
+      const state = activeInkRef.current
+      activeInkRef.current = null
+      renderWetStroke(null)
+      const hasReal = detectRealPressure(state.rawPoints, state.pointerType)
+      setPressureStatus(hasReal ? 'real' : 'simulated')
+      const finalPoints =
+        state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter'
+          ? compactInkPoints(state.rawPoints)
+          : state.stroke.points
+      if (finalPoints.length >= 1) {
+        const finalized = normalizeInkStroke({
+          ...state.stroke,
+          hasRealPressure: hasReal,
+          points: finalPoints,
+        })
+        pushHistory()
+        if (expandedNode) {
+          commitActiveStrokes([...strokes, finalized])
+        } else {
+          updateSurface(surface.id, { upsertStrokes: [finalized] })
+        }
       }
       return
     }
+
+    // Commit eraser batch
+    if (activeEraserRef.current) {
+      const state = activeEraserRef.current
+      activeEraserRef.current = null
+      if (state.didErase) {
+        pushHistory(state.beforeSnapshot)
+        commitActiveStrokes(workingStrokesRef.current)
+      }
+      return
+    }
+
+    // Finish lasso selection
+    if (lassoRef.current) {
+      const state = lassoRef.current
+      lassoRef.current = null
+      const rectModeBox = state.rectStart ? marqueeRect : null
+      setMarqueeRect(null)
+      setLassoPoints([])
+      const hit = hitTestLassoSelection({
+        polygon: state.points,
+        rect: rectModeBox,
+        nodes: expandedNode ? [] : nodes,
+        strokes: showAiLayer ? strokes : strokes.filter((s) => s.author !== 'ai'),
+        nodeRectFn: nodeRect,
+      })
+      setSelectedIds(expandedNode ? [expandedNode.id] : hit.nodeIds)
+      setSelectedStrokeIds(hit.strokeIds)
+      if (hit.bounds && (hit.nodeIds.length > 0 || hit.strokeIds.length > 0 || (hit.bounds.maxX - hit.bounds.minX > 18 && hit.bounds.maxY - hit.bounds.minY > 18))) {
+        setLassoSelectionBounds(hit.bounds)
+      } else {
+        setLassoSelectionBounds(null)
+      }
+      return
+    }
+
+    // Finish empty-space marquee select
+    if (marqueeRef.current) {
+      marqueeRef.current = null
+      const box = marqueeRect
+      setMarqueeRect(null)
+      if (box && (box.maxX - box.minX > 6 || box.maxY - box.minY > 6)) {
+        const hit = hitTestLassoSelection({
+          polygon: [],
+          rect: box,
+          nodes,
+          strokes: showAiLayer ? strokes : strokes.filter((s) => s.author !== 'ai'),
+          nodeRectFn: nodeRect,
+        })
+        setSelectedIds(hit.nodeIds)
+        setSelectedStrokeIds(hit.strokeIds)
+        if (hit.strokeIds.length > 0 && hit.bounds) {
+          setLassoSelectionBounds(hit.bounds)
+        }
+      }
+      return
+    }
+
+    // Finish manual edge connection
+    if (connectingEdge) {
+      const conn = connectingEdge
+      setConnectingEdge(null)
+      const targetNode = nodes.find((n) => {
+        if (n.id === conn.fromId || n.type === 'group') return false
+        const r = nodeRect(n)
+        return conn.curX >= r.x - 16 && conn.curX <= r.x + r.w + 16 && conn.curY >= r.y - 16 && conn.curY <= r.y + r.h + 16
+      })
+      if (targetNode) {
+        pushHistory()
+        const id = `edge-${Date.now().toString(36)}`
+        updateSurface(surface.id, {
+          upsertEdges: [
+            {
+              id,
+              from: conn.fromId,
+              to: targetNode.id,
+              fromSide: conn.fromSide,
+              toSide: 'auto',
+              arrow: 'end',
+            },
+          ],
+        })
+        setSelectedEdgeId(id)
+      }
+      return
+    }
+
+    // Commit lasso scale transform
+    if (lassoScaleRef.current) {
+      const state = lassoScaleRef.current
+      const preview = lassoScalePreview
+      lassoScaleRef.current = null
+      setLassoScalePreview(null)
+      if (preview && (Math.abs(preview.sx - 1) > 0.01 || Math.abs(preview.sy - 1) > 0.01)) {
+        pushHistory()
+        const strokeSet = new Set(state.strokeIds)
+        const nextStrokes =
+          strokeSet.size > 0
+            ? transformInkStrokes(strokes, strokeSet, {
+                scaleX: preview.sx,
+                scaleY: preview.sy,
+                originX: preview.ox,
+                originY: preview.oy,
+              })
+            : undefined
+        if (expandedNode) {
+          if (nextStrokes) commitActiveStrokes(nextStrokes)
+        } else {
+          const nextNodes: CanvasBoardNode[] = state.nodeIds
+            .map((id) => nodes.find((n) => n.id === id))
+            .filter((n): n is CanvasBoardNode => Boolean(n))
+            .map((n) => {
+              const r = nodeRect(n)
+              return {
+                ...n,
+                x: Math.round(preview.ox + (r.x - preview.ox) * preview.sx),
+                y: Math.round(preview.oy + (r.y - preview.oy) * preview.sy),
+                w: Math.max(180, Math.round(r.w * preview.sx)),
+                h: Math.max(96, Math.round(r.h * preview.sy)),
+              }
+            })
+          updateSurface(surface.id, {
+            ...(nextNodes.length > 0 ? { upsertNodes: nextNodes } : {}),
+            ...(nextStrokes ? { replaceStrokes: nextStrokes } : {}),
+          })
+        }
+        setLassoSelectionBounds({
+          minX: state.bounds.minX,
+          minY: state.bounds.minY,
+          maxX: round1(state.bounds.minX + (state.bounds.maxX - state.bounds.minX) * preview.sx),
+          maxY: round1(state.bounds.minY + (state.bounds.maxY - state.bounds.minY) * preview.sy),
+        })
+      }
+      return
+    }
+
+    // Commit move (cards + strokes together)
+    if (moveRef.current) {
+      const { nodeIds, strokeIds, activated, baseBounds } = moveRef.current
+      const { dx, dy } = moveDelta
+      moveRef.current = null
+      setMovingIds([])
+      setMovingStrokeIds([])
+      setMoveDelta({ dx: 0, dy: 0 })
+      setSnapGuides([])
+      if (activated && (Math.abs(dx) > 0 || Math.abs(dy) > 0)) {
+        pushHistory()
+        const strokeSet = new Set(strokeIds)
+        const nextStrokes =
+          strokeSet.size > 0 ? transformInkStrokes(strokes, strokeSet, { dx, dy }) : undefined
+        if (expandedNode) {
+          if (nextStrokes) commitActiveStrokes(nextStrokes)
+        } else {
+          const patchedNodes: CanvasBoardNode[] = nodeIds
+            .map((id) => nodes.find((n) => n.id === id))
+            .filter((n): n is CanvasBoardNode => Boolean(n))
+            .map((n) => {
+              const r = nodeRect(n)
+              return { ...n, x: Math.round(r.x + dx), y: Math.round(r.y + dy) }
+            })
+          updateSurface(surface.id, {
+            ...(patchedNodes.length > 0 ? { upsertNodes: patchedNodes } : {}),
+            ...(nextStrokes ? { replaceStrokes: nextStrokes } : {}),
+          })
+        }
+        if (baseBounds) {
+          setLassoSelectionBounds({
+            minX: round1(baseBounds.minX + dx),
+            minY: round1(baseBounds.minY + dy),
+            maxX: round1(baseBounds.maxX + dx),
+            maxY: round1(baseBounds.maxY + dy),
+          })
+        }
+      }
+      return
+    }
+
     if (resizeRef.current) {
       const { id, baseW, baseH } = resizeRef.current
       const { dw, dh } = resizeDelta
@@ -745,6 +2315,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       if (Math.abs(dw) > 1 || Math.abs(dh) > 1) {
         const target = nodes.find((n) => n.id === id)
         if (target) {
+          pushHistory()
           updateSurface(surface.id, {
             upsertNodes: [{ ...target, w: Math.max(200, baseW + dw), h: Math.max(100, baseH + dh) }],
           })
@@ -752,6 +2323,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       }
       return
     }
+
     if (panOriginRef.current) {
       panOriginRef.current = null
       setPanning(false)
@@ -795,6 +2367,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     )
     const text = [
       `[空间画板 · ${surface.title} (id=${surface.id})]`,
+      ...(payload.filePath ? [`文件: ${payload.filePath}`] : []),
       ...lines,
       ...(rels.length > 0 ? [`空间关系: ${rels.slice(0, 8).join('; ')}`] : []),
     ].join('\n')
@@ -802,32 +2375,161 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     toast.success(`已引用 ${chosen.length} 个画板节点及空间上下文到输入框`)
   }
 
-  // Compute live visual node rectangles including active drag/resize offsets so SVG edges follow smoothly at 60fps!
   const effectiveNodes = useMemo(
     () =>
       nodes.map((n) => {
         const r = nodeRect(n)
         const moved = movingIds.includes(n.id)
         const resized = resizingId === n.id
+        const scaled = lassoScalePreview && selectedIds.includes(n.id)
         return {
           ...n,
-          x: moved ? r.x + moveDelta.dx : r.x,
-          y: moved ? r.y + moveDelta.dy : r.y,
-          w: resized ? Math.max(200, r.w + resizeDelta.dw) : r.w,
-          h: resized ? Math.max(100, r.h + resizeDelta.dh) : r.h,
+          x: scaled
+            ? Math.round(lassoScalePreview.ox + (r.x - lassoScalePreview.ox) * lassoScalePreview.sx)
+            : moved
+              ? r.x + moveDelta.dx
+              : r.x,
+          y: scaled
+            ? Math.round(lassoScalePreview.oy + (r.y - lassoScalePreview.oy) * lassoScalePreview.sy)
+            : moved
+              ? r.y + moveDelta.dy
+              : r.y,
+          w: scaled
+            ? Math.max(180, Math.round(r.w * lassoScalePreview.sx))
+            : resized
+              ? Math.max(200, r.w + resizeDelta.dw)
+              : r.w,
+          h: scaled
+            ? Math.max(96, Math.round(r.h * lassoScalePreview.sy))
+            : resized
+              ? Math.max(100, r.h + resizeDelta.dh)
+              : r.h,
         }
       }),
-    [nodes, movingIds, moveDelta.dx, moveDelta.dy, resizingId, resizeDelta.dw, resizeDelta.dh],
+    [
+      lassoScalePreview,
+      moveDelta.dx,
+      moveDelta.dy,
+      movingIds,
+      nodes,
+      resizeDelta.dh,
+      resizeDelta.dw,
+      resizingId,
+      selectedIds,
+    ],
   )
 
   const effectiveById = useMemo(() => new Map(effectiveNodes.map((n) => [n.id, n])), [effectiveNodes])
   const groupNodes = useMemo(() => effectiveNodes.filter((n) => n.type === 'group'), [effectiveNodes])
   const cardNodes = useMemo(() => effectiveNodes.filter((n) => n.type !== 'group'), [effectiveNodes])
 
+  const handleBoardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null
+    if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable) return
+
+    const mod = e.ctrlKey || e.metaKey
+    if (mod) {
+      if (e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        e.stopPropagation()
+        if (e.shiftKey) handleRedo()
+        else handleUndo()
+        return
+      }
+      if (e.key.toLowerCase() === 'y') {
+        e.preventDefault()
+        e.stopPropagation()
+        handleRedo()
+        return
+      }
+      if (e.key.toLowerCase() === 'd') {
+        e.preventDefault()
+        e.stopPropagation()
+        handleDuplicateSelection()
+        return
+      }
+      return
+    }
+    if (e.altKey) return
+
+    const k = e.key.toLowerCase()
+    if (k === 'v') setToolMode('select')
+    else if (k === 'h') setToolMode('pan')
+    else if (k === 'l') setToolMode('lasso')
+    else if (k === 'p') setToolMode('pen')
+    else if (k === 'm') setToolMode('highlighter')
+    else if (k === 'r') setToolMode('rect')
+    else if (k === 'o') setToolMode('ellipse')
+    else if (k === 'a') setToolMode('arrow')
+    else if (k === 'e') setToolMode('eraser')
+    else if (k === '0') {
+      userAdjustedViewportRef.current = false
+      fitBounds(nodes, true)
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (selectedIds.length > 0 || selectedStrokeIds.length > 0 || selectedEdgeId) {
+        e.preventDefault()
+        handleDeleteSelection()
+      }
+    } else if (e.key === 'Escape') {
+      if (lassoSelectionBounds || selectedStrokeIds.length > 0 || selectedIds.length > 0 || selectedEdgeId || lassoAskOpen) {
+        setSelectedIds([])
+        setSelectedStrokeIds([])
+        setLassoSelectionBounds(null)
+        setSelectedEdgeId(null)
+        setLassoAskOpen(false)
+      } else if (expandedNode) {
+        e.preventDefault()
+        setExpandedNodeId(null)
+      }
+    }
+  }
+
+  const effectiveCursorClass = panning
+    ? 'cursor-grabbing'
+    : spacePressed || toolMode === 'pan'
+      ? 'cursor-grab'
+      : isInkDrawingTool(toolMode) || toolMode === 'lasso'
+        ? 'cursor-crosshair'
+        : toolMode === 'eraser'
+          ? 'cursor-none'
+          : 'cursor-default'
+
+  const bgConfig = useMemo(
+    () => buildBoardBackgroundStyle(payload.background, pan, zoom),
+    [payload.background, pan, zoom],
+  )
+
+  const userStrokeCount = useMemo(() => strokes.filter((s) => s.author !== 'ai').length, [strokes])
+  const aiStrokeCount = strokes.length - userStrokeCount
+  const canUndo = useMemo(() => historyRef.current.canUndo(), [historyTick])
+  const canRedo = useMemo(() => historyRef.current.canRedo(), [historyTick])
+
+  const liveLassoBox: InkBBox | null = useMemo(() => {
+    if (!lassoSelectionBounds) return null
+    if (lassoScalePreview) {
+      return {
+        minX: lassoSelectionBounds.minX,
+        minY: lassoSelectionBounds.minY,
+        maxX: round1(lassoSelectionBounds.minX + (lassoSelectionBounds.maxX - lassoSelectionBounds.minX) * lassoScalePreview.sx),
+        maxY: round1(lassoSelectionBounds.minY + (lassoSelectionBounds.maxY - lassoSelectionBounds.minY) * lassoScalePreview.sy),
+      }
+    }
+    if (movingStrokeIds.length > 0 || (movingIds.length > 0 && moveRef.current?.baseBounds)) {
+      return {
+        minX: lassoSelectionBounds.minX + moveDelta.dx,
+        minY: lassoSelectionBounds.minY + moveDelta.dy,
+        maxX: lassoSelectionBounds.maxX + moveDelta.dx,
+        maxY: lassoSelectionBounds.maxY + moveDelta.dy,
+      }
+    }
+    return lassoSelectionBounds
+  }, [lassoScalePreview, lassoSelectionBounds, moveDelta.dx, moveDelta.dy, movingIds.length, movingStrokeIds.length])
+
   return (
     <div
       data-canvas-surface-id={surface.id}
       tabIndex={0}
+      onKeyDown={handleBoardKeyDown}
       onPaste={handlePaste}
       onDragOver={(e) => {
         e.preventDefault()
@@ -839,152 +2541,70 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       onDrop={handleDrop}
       className="relative flex h-full min-h-0 flex-col bg-[var(--bg-base)] outline-none"
     >
-      {/* Top spatial workbench bar */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/35 px-3 text-[11px] text-foreground-secondary">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="rounded bg-[var(--bg-2)] px-1.5 py-0.5 font-mono text-[10px] uppercase">BOARD</span>
-          <span className="tabular-nums opacity-80">
-            {cardNodes.length} 项{edges.length > 0 ? ` · ${edges.length} 连线` : ''}
-          </span>
-          {liveSpatial.overlaps.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => updateSurface(surface.id, { autoLayout: 'grid' })}
-              title="检测到卡片重叠，点击一键整理"
-              className="inline-flex h-5 items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300"
-            >
-              <AlertTriangle className="h-3 w-3" />
-              <span>{liveSpatial.overlaps.length} 处重叠 · 一键整理</span>
-            </button>
-          ) : null}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => void pickMediaFiles()}
-            title="按路径挂载本地语音/视频/图片（不复制原文件）"
-            className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] hover:bg-foreground/[0.05] hover:text-foreground"
-          >
-            <Plus className="h-3 w-3" />
-            <span>媒体</span>
-          </button>
-          <button
-            type="button"
-            onClick={addNoteCard}
-            title="添加文字便签卡"
-            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] hover:bg-foreground/[0.05] hover:text-foreground"
-          >
-            <FileText className="h-3 w-3" />
-            <span>便签</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => updateSurface(surface.id, { autoLayout: groupNodes.length > 0 ? 'storyboard' : 'grid' })}
-            title="自动整理排版"
-            className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
-          >
-            <Columns2 className="h-3 w-3" />
-          </button>
-          <div className="mx-0.5 h-3.5 w-px bg-border/50" />
-          <button
-            type="button"
-            onClick={() => {
-              userAdjustedViewportRef.current = true
-              setZoom((z) => clampZoom(z - ZOOM_STEP))
-            }}
-            title="缩小"
-            className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
-          >
-            <Minus className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              userAdjustedViewportRef.current = false
-              fitBounds(nodes)
-            }}
-            title="适应全览"
-            className="h-6 rounded-md px-1.5 font-mono text-[10.5px] tabular-nums hover:bg-foreground/[0.05] hover:text-foreground"
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              userAdjustedViewportRef.current = true
-              setZoom((z) => clampZoom(z + ZOOM_STEP))
-            }}
-            title="放大"
-            className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
-          >
-            <Plus className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              userAdjustedViewportRef.current = true
-              setZoom(1)
-              setPan({ x: 32, y: 32 })
-            }}
-            title="重置 100%"
-            className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-foreground/[0.05] hover:text-foreground"
-          >
-            <RotateCcw className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => quoteBoardContext()}
-            title="引用选中节点或整板空间位置与媒体路径到对话"
-            className="ml-1 inline-flex h-6 items-center gap-1 rounded-md border border-border/55 bg-background px-2 text-[11px] font-medium text-foreground-secondary hover:border-border hover:text-foreground"
-          >
-            <MessageSquarePlus className="h-3 w-3" />
-            <span>{selectedIds.length > 0 ? `引用 (${selectedIds.length})` : '引用画板'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Infinite dot-grid pan/zoom world */}
       <div
         ref={stageRef}
+        data-board-stage=""
+        data-board-pattern={bgConfig.pattern}
+        data-board-tone={bgConfig.tone}
+        onPointerDownCapture={handleStagePointerDownCapture}
         onPointerDown={handleStagePointerDown}
         onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerUp}
         onPointerCancel={handleStagePointerUp}
+        onPointerLeave={() => setEraserCursor(null)}
+        onAuxClick={(e) => {
+          if (e.button === 1) e.preventDefault()
+        }}
         onWheel={(e) => {
-          if (!stageRef.current) return
+          if (!stageRef.current || expandedNode) return
+          if (!e.ctrlKey && !e.metaKey && shouldLetTargetScrollOnWheel(e.target, e.deltaY, e.deltaX, stageRef.current)) {
+            return
+          }
           e.preventDefault()
           userAdjustedViewportRef.current = true
           const rect = stageRef.current.getBoundingClientRect()
-          const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1
+          // Smooth logarithmic zoom works cleanly for both discrete mouse wheels and continuous macOS trackpad pinch streams
+          const factor = e.ctrlKey
+            ? Math.exp(-e.deltaY * 0.008)
+            : e.deltaY < 0
+              ? 1.1
+              : 1 / 1.1
           const nextZoom = clampZoom(zoom * factor)
-          const mx = e.clientX - rect.left
-          const my = e.clientY - rect.top
-          const wx = (mx - pan.x) / zoom
-          const wy = (my - pan.y) / zoom
+          if (nextZoom === zoom) return
           setZoom(nextZoom)
-          setPan({ x: Math.round(mx - wx * nextZoom), y: Math.round(my - wy * nextZoom) })
+          setPan(
+            computePointerAnchoredPan({
+              clientX: e.clientX,
+              clientY: e.clientY,
+              rectLeft: rect.left,
+              rectTop: rect.top,
+              panX: pan.x,
+              panY: pan.y,
+              zoom,
+              nextZoom,
+            }),
+          )
         }}
         style={{
-          backgroundImage:
-            'radial-gradient(circle, color-mix(in srgb, var(--text-secondary) 24%, transparent) 1px, transparent 1px)',
-          backgroundSize: `${Math.max(12, 24 * zoom)}px ${Math.max(12, 24 * zoom)}px`,
-          backgroundPosition: `${pan.x}px ${pan.y}px`,
+          ...bgConfig.style,
+          touchAction: 'none',
         }}
         className={cn(
-          'relative min-h-0 flex-1 select-none overflow-hidden bg-[var(--bg-1)]/40',
-          panning ? 'cursor-grabbing' : 'cursor-grab',
+          'relative min-h-0 flex-1 select-none overflow-hidden',
+          bgConfig.surfaceClass,
+          effectiveCursorClass,
         )}
       >
-        {/* World plane */}
+        {/* World plane: cards, groups, edges, snap guides, lasso box */}
         <div
+          data-board-world=""
           style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
             transformOrigin: '0 0',
           }}
-          className="absolute left-0 top-0"
+          className="absolute left-0 top-0 will-change-transform"
         >
-          {/* 1. Group frame containers (behind edges & content cards) */}
+          {/* 1. Group frame containers */}
           {groupNodes.map((grp) => {
             const tone: CanvasBoardTone = grp.tone ?? 'neutral'
             const selected = selectedIds.includes(grp.id)
@@ -1007,9 +2627,12 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                   <button
                     type="button"
                     onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => updateSurface(surface.id, { removeNodeIds: [grp.id] })}
+                    onClick={() => {
+                      pushHistory()
+                      updateSurface(surface.id, { removeNodeIds: [grp.id] })
+                    }}
                     title="移除分组框"
-                    className="flex h-5 w-5 items-center justify-center rounded opacity-45 hover:bg-destructive/10 hover:text-destructive hover:opacity-100"
+                    className="canvas-hide-on-capture flex h-5 w-5 items-center justify-center rounded opacity-45 hover:bg-destructive/10 hover:text-destructive hover:opacity-100"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -1022,7 +2645,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
             )
           })}
 
-          {/* 2. Directed SVG edge curves (behind cards) */}
+          {/* 2. Directed SVG edge curves + live connection drag preview + alignment snap guides */}
           <svg
             width={1}
             height={1}
@@ -1052,39 +2675,137 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
               if (!fromNode || !toNode) return null
               const geom = computeEdgeGeometry(fromNode, toNode, edge.fromSide ?? 'auto', edge.toSide ?? 'auto')
               const tone: CanvasBoardTone = edge.tone ?? 'neutral'
-              const stroke = TONE_EDGE_STROKE[tone]
+              const stroke = selectedEdgeId === edge.id ? '#2563eb' : TONE_EDGE_STROKE[tone]
               const arrow = edge.arrow ?? 'end'
               return (
-                <path
-                  key={edge.id}
-                  d={geom.path}
-                  fill="none"
-                  stroke={stroke}
-                  strokeWidth={1.8}
-                  strokeDasharray={edge.style === 'dashed' ? '6 4' : undefined}
-                  markerEnd={arrow === 'end' || arrow === 'both' ? `url(#${markerPrefix}-${tone})` : undefined}
-                  markerStart={arrow === 'both' ? `url(#${markerPrefix}-${tone})` : undefined}
-                />
+                <g key={edge.id}>
+                  {/* Wide transparent hit area for clicking/double-clicking edges */}
+                  <path
+                    d={geom.path}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={14}
+                    style={{ pointerEvents: toolMode === 'select' ? 'stroke' : 'none', cursor: 'pointer' }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setSelectedEdgeId(edge.id)
+                      setSelectedIds([])
+                    }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation()
+                      setEditingEdgeId(edge.id)
+                      setEditingEdgeDraft(edge.label ?? '')
+                    }}
+                  />
+                  <path
+                    d={geom.path}
+                    fill="none"
+                    stroke={stroke}
+                    strokeWidth={selectedEdgeId === edge.id ? 2.6 : 1.8}
+                    strokeDasharray={edge.style === 'dashed' ? '6 4' : undefined}
+                    markerEnd={arrow === 'end' || arrow === 'both' ? `url(#${markerPrefix}-${tone})` : undefined}
+                    markerStart={arrow === 'both' ? `url(#${markerPrefix}-${tone})` : undefined}
+                  />
+                </g>
               )
             })}
+            {connectingEdge ? (
+              <line
+                x1={connectingEdge.startX}
+                y1={connectingEdge.startY}
+                x2={connectingEdge.curX}
+                y2={connectingEdge.curY}
+                stroke="#2563eb"
+                strokeWidth={2}
+                strokeDasharray="5 4"
+              />
+            ) : null}
+            {snapGuides.map((g, i) =>
+              g.orientation === 'v' ? (
+                <line
+                  key={`sg-${i}`}
+                  x1={g.pos}
+                  y1={g.start}
+                  x2={g.pos}
+                  y2={g.end}
+                  stroke="#0ea5e9"
+                  strokeWidth={1 / zoom}
+                  strokeDasharray={`${4 / zoom} ${3 / zoom}`}
+                />
+              ) : (
+                <line
+                  key={`sg-${i}`}
+                  x1={g.start}
+                  y1={g.pos}
+                  x2={g.end}
+                  y2={g.pos}
+                  stroke="#0ea5e9"
+                  strokeWidth={1 / zoom}
+                  strokeDasharray={`${4 / zoom} ${3 / zoom}`}
+                />
+              ),
+            )}
           </svg>
 
-          {/* 2b. Edge midpoint label pills rendered above cards so labels are never clipped in tight gaps */}
+          {/* 2b. Edge midpoint labels (click to select, double-click to edit inline) */}
           <div className="pointer-events-none absolute left-0 top-0 z-[25]">
             {edges.map((edge) => {
-              if (!edge.label) return null
               const fromNode = effectiveById.get(edge.from)
               const toNode = effectiveById.get(edge.to)
               if (!fromNode || !toNode) return null
+              const isEditing = editingEdgeId === edge.id
+              if (!edge.label && !isEditing && selectedEdgeId !== edge.id) return null
               const geom = computeEdgeGeometry(fromNode, toNode, edge.fromSide ?? 'auto', edge.toSide ?? 'auto')
               return (
-                <span
+                <div
                   key={`lbl-${edge.id}`}
                   style={{ left: geom.labelX, top: geom.labelY }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md border border-[color:var(--composer-shell-border)] bg-[var(--bg-base)]/95 px-1.5 py-0.5 text-[10.5px] font-medium text-foreground shadow-sm"
+                  className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2"
                 >
-                  {edge.label}
-                </span>
+                  {isEditing ? (
+                    <input
+                      type="text"
+                      autoFocus
+                      value={editingEdgeDraft}
+                      onChange={(e) => setEditingEdgeDraft(e.target.value)}
+                      onBlur={() => commitEditingEdge(edge, editingEdgeDraft)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation()
+                        if (e.key === 'Enter') commitEditingEdge(edge, editingEdgeDraft)
+                        else if (e.key === 'Escape') setEditingEdgeId(null)
+                      }}
+                      placeholder="连线标签…"
+                      className="h-6 w-28 rounded-md border border-foreground/45 bg-background px-1.5 text-[11px] text-foreground shadow-md outline-none"
+                    />
+                  ) : (
+                    <span
+                      onDoubleClick={(e) => {
+                        e.stopPropagation()
+                        setEditingEdgeId(edge.id)
+                        setEditingEdgeDraft(edge.label ?? '')
+                      }}
+                      title="双击编辑连线标签"
+                      className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-[color:var(--composer-shell-border)] bg-[var(--bg-base)]/95 px-1.5 py-0.5 text-[10.5px] font-medium text-foreground shadow-sm"
+                    >
+                      <span>{edge.label || '添加标签'}</span>
+                      {selectedEdgeId === edge.id ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            pushHistory()
+                            updateSurface(surface.id, { removeEdgeIds: [edge.id] })
+                            setSelectedEdgeId(null)
+                          }}
+                          title="删除连线"
+                          className="ml-0.5 text-destructive hover:opacity-80"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      ) : null}
+                    </span>
+                  )}
+                </div>
               )
             })}
           </div>
@@ -1100,194 +2821,333 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                 data-node-type={node.type}
                 style={{ left: node.x, top: node.y, width: node.w, height: node.h }}
                 onPointerDown={(e) => {
+                  if (e.button !== 0 || e.ctrlKey || spacePressed || toolMode !== 'select') return
                   e.stopPropagation()
+                  setSelectedEdgeId(null)
                   if (!selectedIds.includes(node.id)) {
                     setSelectedIds(e.shiftKey ? [...selectedIds, node.id] : [node.id])
                   }
                 }}
                 className={cn(
-                  'absolute flex flex-col overflow-hidden rounded-xl border bg-[var(--bg-base)] shadow-[var(--composer-shell-shadow)] transition-shadow',
+                  'group/card absolute flex flex-col overflow-visible rounded-xl border bg-[var(--bg-base)] shadow-[var(--composer-shell-shadow)] transition-shadow',
                   selected ? 'z-20 border-foreground/45 ring-2 ring-foreground/15' : cn('z-10', TONE_CARD_ACCENT[tone]),
                 )}
               >
-                {/* Draggable node title bar */}
-                <div
-                  onPointerDown={(e) => startNodeMove(node, e)}
-                  className="flex h-7 shrink-0 cursor-move items-center justify-between gap-1.5 border-b border-border/40 bg-[var(--bg-1)]/75 px-2.5 text-[11px]"
-                >
-                  <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
-                    <NodeTypeGlyph type={node.type} />
-                    <span className="truncate">{node.title || node.filePath?.split(/[\\/]/).pop() || node.id}</span>
-                  </span>
+                <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl">
+                  {/* Draggable node title bar */}
                   <div
-                    className="flex shrink-0 items-center gap-0.5"
-                    onPointerDown={(e) => e.stopPropagation()}
+                    data-board-node-titlebar={node.id}
+                    onPointerDown={(e) => {
+                      if (editingTitleId === node.id) {
+                        e.stopPropagation()
+                        return
+                      }
+                      startNodeMove(node, e)
+                    }}
+                    className={cn(
+                      'flex h-7 shrink-0 items-center justify-between gap-1.5 border-b border-border/40 bg-[var(--bg-1)]/75 px-2.5 text-[11px]',
+                      spacePressed || toolMode === 'pan' ? 'cursor-grab' : 'cursor-move',
+                    )}
                   >
-                    {node.filePath ? (
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5 font-medium text-foreground">
+                      <NodeTypeGlyph type={node.type} />
+                      {editingTitleId === node.id ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          data-board-title-input={node.id}
+                          value={editingTitleDraft}
+                          onChange={(e) => setEditingTitleDraft(e.target.value)}
+                          onBlur={() => commitEditingTitle(node, editingTitleDraft)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation()
+                            if (e.key === 'Enter') {
+                              e.preventDefault()
+                              commitEditingTitle(node, editingTitleDraft)
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              setEditingTitleId(null)
+                            }
+                          }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          className="h-5 min-w-0 flex-1 rounded border border-border bg-background px-1.5 text-[11px] font-medium text-foreground outline-none focus:border-foreground/45"
+                        />
+                      ) : (
+                        <span
+                          className="truncate"
+                          title="双击重命名"
+                          onDoubleClick={(e) => {
+                            e.stopPropagation()
+                            startEditingTitle(node)
+                          }}
+                        >
+                          {node.title || node.filePath?.split(/[\\/]/).pop() || node.id}
+                        </span>
+                      )}
+                    </span>
+                    <div
+                      className="canvas-hide-on-capture flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/card:opacity-100"
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
                       <button
                         type="button"
-                        onClick={() => void ipcClient.invoke('shell.showItemInFolder', { path: node.filePath })}
-                        title="在文件夹中定位"
-                        className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary/75 hover:bg-foreground/[0.06] hover:text-foreground"
+                        onClick={() => setExpandedNodeId(node.id)}
+                        title="展开铺满画布 (Esc 缩回)"
+                        aria-label={`展开 ${node.title || node.id}`}
+                        className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary hover:bg-foreground/[0.08] hover:text-foreground"
                       >
-                        <FolderOpen className="h-3 w-3" />
+                        <Maximize2 className="h-3 w-3" />
                       </button>
-                    ) : null}
-                    {node.type === 'image' && (node.filePath || node.src) ? (
+                      {node.filePath ? (
+                        <button
+                          type="button"
+                          onClick={() => void ipcClient.invoke('shell.showItemInFolder', { path: node.filePath! })}
+                          title="打开所在文件夹"
+                          className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary hover:bg-foreground/[0.08] hover:text-foreground"
+                        >
+                          <FolderOpen className="h-3 w-3" />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
-                        onClick={() =>
-                          presentSurface({
-                            id: `image-${node.id}`,
-                            title: node.title || node.id,
-                            kind: 'image',
-                            source: 'user',
-                            sessionFile: surface.sessionFile ?? null,
-                            payload: {
-                              mode: 'single',
-                              filePath: node.filePath,
-                              src: node.src,
-                              caption: node.caption,
-                            },
-                            focus: true,
-                          })
-                        }
-                        title="单独展开可缩放图片视图"
-                        className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary/75 hover:bg-foreground/[0.06] hover:text-foreground"
+                        onClick={() => quoteBoardContext([node.id])}
+                        title="引用此卡片到对话"
+                        className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary hover:bg-foreground/[0.08] hover:text-foreground"
                       >
-                        <Maximize2 className="h-2.5 w-2.5" />
+                        <MessageSquarePlus className="h-3 w-3" />
                       </button>
-                    ) : null}
-                    {(node.type === 'audio' || node.type === 'video') && node.filePath ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const mediaKind = node.type === 'video' ? 'video' : 'audio'
-                          presentSurface({
-                            id: `media-${node.id}`,
-                            title: node.title || node.id,
-                            kind: 'media',
-                            source: 'user',
-                            sessionFile: surface.sessionFile ?? null,
-                            payload: {
-                              mode: 'single',
-                              mediaKind,
-                              filePath: node.filePath,
-                              src: node.src,
-                              title: node.title,
-                              caption: node.caption,
-                              markers: node.markers,
-                              trustScope: node.trustScope ?? defaultTrustScope,
-                            },
-                            focus: true,
-                          })
+                      {!node.locked ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            pushHistory()
+                            updateSurface(surface.id, { removeNodeIds: [node.id] })
+                          }}
+                          title="从画板移除"
+                          className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Card body */}
+                  <div className="relative min-h-0 flex-1 overflow-hidden">
+                    {node.type === 'audio' ? (
+                      <CanvasAudioPlayer
+                        filePath={node.filePath}
+                        src={node.src}
+                        title={node.title}
+                        caption={node.caption}
+                        trustScope={node.trustScope ?? defaultTrustScope}
+                        markers={node.markers}
+                        compact
+                        onAddMarker={(m) => patchNodeMarkers(node.id, (prev) => [...prev, m])}
+                        onRemoveMarker={(mid) => patchNodeMarkers(node.id, (prev) => prev.filter((x) => x.id !== mid))}
+                        onQuote={(ctx) => {
+                          const p = ctx.absPath || ctx.filePath || ''
+                          const label = node.title || p.split(/[\\/]/).pop() || node.id
+                          const text = [
+                            `[画板音频节点 · ${label} (board=${surface.id}, node=${node.id})]`,
+                            ...(p ? [`路径: ${p}`] : []),
+                            `时间点: ${formatMediaTime(ctx.currentTimeSec)}${ctx.durationSec ? ` / ${formatMediaTime(ctx.durationSec)}` : ''}`,
+                          ].join('\n')
+                          quoteCanvasToComposer(text, p ? [{ path: p, name: label, kind: 'audio' }] : [])
+                          toast.success('已引用音频时间点与路径到输入框')
                         }}
-                        title="单独展开精研播放视图"
-                        className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary/75 hover:bg-foreground/[0.06] hover:text-foreground"
+                        onRuntimeChange={(meta) => handleNodeRuntime(node.id, meta)}
+                      />
+                    ) : node.type === 'video' ? (
+                      <CanvasVideoPlayer
+                        filePath={node.filePath}
+                        src={node.src}
+                        poster={node.poster}
+                        title={node.title}
+                        caption={node.caption}
+                        trustScope={node.trustScope ?? defaultTrustScope}
+                        markers={node.markers}
+                        muted={node.muted}
+                        loop={node.loop}
+                        compact
+                        onAddMarker={(m) => patchNodeMarkers(node.id, (prev) => [...prev, m])}
+                        onRemoveMarker={(mid) => patchNodeMarkers(node.id, (prev) => prev.filter((x) => x.id !== mid))}
+                        onCaptureFrame={async (dataUrl, timeSec) => {
+                          const base64 = dataUrl.replace(/^data:image\/[^;]+;base64,/, '')
+                          try {
+                            const saved = await ipcClient.invoke('clipboard.writeTempImage', {
+                              data: base64,
+                              mimeType: 'image/png',
+                            })
+                            const label = `${node.title || node.id} @ ${formatMediaTime(timeSec)}`
+                            const imgPath = saved?.path ? String(saved.path) : ''
+                            quoteCanvasToComposer(
+                              `[视频静帧 · ${label}]\n${imgPath ? `截图路径: ${imgPath}` : ''}`,
+                              imgPath ? [{ path: imgPath, name: `${node.id}-${Math.round(timeSec)}s.png`, kind: 'image' }] : [],
+                            )
+                            toast.success(`已截取 ${formatMediaTime(timeSec)} 视频帧到输入框`)
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : String(err))
+                          }
+                        }}
+                        onQuote={(ctx) => {
+                          const p = ctx.absPath || ctx.filePath || ''
+                          const label = node.title || p.split(/[\\/]/).pop() || node.id
+                          const text = [
+                            `[画板视频节点 · ${label} (board=${surface.id}, node=${node.id})]`,
+                            ...(p ? [`路径: ${p}`] : []),
+                            `时间点: ${formatMediaTime(ctx.currentTimeSec)}${ctx.durationSec ? ` / ${formatMediaTime(ctx.durationSec)}` : ''}`,
+                          ].join('\n')
+                          quoteCanvasToComposer(text, p ? [{ path: p, name: label, kind: 'video' }] : [])
+                          toast.success('已引用视频时间点与路径到输入框')
+                        }}
+                        onRuntimeChange={(meta) => handleNodeRuntime(node.id, meta)}
+                      />
+                    ) : node.type === 'image' && (node.imageMode === 'compare' || Boolean(node.compareSrc || node.compareFilePath)) ? (
+                      <CompareImageNodeBody node={node} trustScope={defaultTrustScope} />
+                    ) : node.type === 'image' ? (
+                      <ImageNodeBody
+                        node={node}
+                        trustScope={defaultTrustScope}
+                        onRuntimeChange={(meta) => handleNodeRuntime(node.id, meta)}
+                        onZoom={(src, title, filePath) => setLightboxImage({ src, title, filePath })}
+                      />
+                    ) : node.type === 'html' ||
+                      node.type === 'ui-block' ||
+                      node.type === 'device-stream' ||
+                      node.type === 'delegation-tree' ? (
+                      <RichBoardNodeBody
+                        parentSurface={surface}
+                        node={node}
+                        expanded={false}
+                        interactiveUnlocked={interactiveUnlockedNodeId === node.id}
+                        blockInternalPointer={isInkInteractiveTool(toolMode) || toolMode === 'pan' || spacePressed}
+                        onUnlockInteractive={() => setInteractiveUnlockedNodeId(node.id)}
+                        onExpand={() => setExpandedNodeId(node.id)}
+                      />
+                    ) : node.type === 'diagram' ? (
+                      <div
+                        data-canvas-scrollable="true"
+                        className="studio-thin-scroll flex h-full items-center justify-center overflow-auto bg-[var(--bg-1)]/35 p-2.5"
+                        onPointerDown={(e) => {
+                          if (e.button === 0 && !e.ctrlKey && !spacePressed && toolMode === 'select') e.stopPropagation()
+                        }}
                       >
-                        <Maximize2 className="h-2.5 w-2.5" />
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={() => quoteBoardContext([node.id])}
-                      title="引用此节点到对话"
-                      className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary/75 hover:bg-foreground/[0.06] hover:text-foreground"
-                    >
-                      <MessageSquarePlus className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateSurface(surface.id, { removeNodeIds: [node.id] })}
-                      title="移出画板（不删除原文件）"
-                      className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary/65 hover:bg-destructive/10 hover:text-destructive"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                        {node.diagramFormat === 'svg' ? (
+                          <div
+                            className="h-full w-full [&_svg]:h-full [&_svg]:w-full [&_svg]:object-contain"
+                            dangerouslySetInnerHTML={{ __html: sanitizeHtml(node.code || '') }}
+                          />
+                        ) : (
+                          <MermaidBlock code={node.code || ''} streaming={false} />
+                        )}
+                      </div>
+                    ) : editingNoteId === node.id ? (
+                      <div
+                        data-canvas-scrollable="true"
+                        className="flex h-full flex-col bg-background/85 p-2"
+                        onPointerDown={(e) => {
+                          if (e.button === 0 && !e.ctrlKey && !spacePressed && toolMode === 'select') e.stopPropagation()
+                        }}
+                      >
+                        <textarea
+                          autoFocus
+                          data-board-note-editor={node.id}
+                          aria-label="编辑便签内容"
+                          value={editingNoteDraft}
+                          onFocus={(e) => {
+                            if (e.currentTarget.value === DEFAULT_NOTE_PLACEHOLDER) {
+                              e.currentTarget.select()
+                            }
+                          }}
+                          onChange={(e) => setEditingNoteDraft(e.target.value)}
+                          onBlur={() => commitEditingNote(node, editingNoteDraft)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation()
+                            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                              e.preventDefault()
+                              commitEditingNote(node, editingNoteDraft)
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault()
+                              cancelEditingNote()
+                            }
+                          }}
+                          placeholder="输入便签内容（支持 Markdown）…"
+                          className="studio-thin-scroll min-h-0 flex-1 resize-none rounded border border-border/60 bg-background px-2 py-1.5 text-[12px] leading-relaxed text-foreground outline-none focus:border-foreground/45"
+                        />
+                        <div className="mt-1 flex shrink-0 items-center justify-between text-[10px] text-foreground-secondary">
+                          <span>Ctrl+Enter 保存 · Esc 取消</span>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault()
+                              commitEditingNote(node, editingNoteDraft)
+                            }}
+                            className="rounded px-1.5 py-0.5 font-medium text-foreground hover:bg-foreground/[0.06]"
+                          >
+                            完成
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        data-canvas-scrollable="true"
+                        data-board-note-body={node.id}
+                        title={node.locked ? undefined : '双击编辑便签内容'}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation()
+                          startEditingNote(node)
+                        }}
+                        className="studio-thin-scroll h-full cursor-text select-text overflow-y-auto px-3 py-2 text-[12px]"
+                        onPointerDown={(e) => {
+                          if (e.button === 0 && !e.ctrlKey && !spacePressed && toolMode === 'select') e.stopPropagation()
+                        }}
+                      >
+                        <MarkdownView>{node.markdown || node.caption || ''}</MarkdownView>
+                      </div>
+                    )}
+
+                    {/* Card-attached normalized ink annotations (perfectly aligned when collapsed from expanded view!) */}
+                    <CardAttachedInkOverlay
+                      strokes={node.strokes}
+                      showAiLayer={showAiLayer}
+                      resolvedForeground={resolvedForeground}
+                    />
                   </div>
                 </div>
 
-                {/* Node body by type */}
-                <div className="min-h-0 flex-1 overflow-auto">
-                  {node.type === 'audio' ? (
-                    <CanvasAudioPlayer
-                      compact
-                      filePath={node.filePath}
-                      src={node.src}
-                      trustScope={node.trustScope ?? defaultTrustScope}
-                      title={node.title}
-                      caption={node.caption}
-                      markers={node.markers}
-                      onAddMarker={(m) => patchNodeMarkers(node.id, (prev) => [...prev, m])}
-                      onRemoveMarker={(mid) =>
-                        patchNodeMarkers(node.id, (prev) => prev.filter((x) => x.id !== mid))
-                      }
-                      onRuntimeChange={(meta) => handleNodeRuntime(node.id, meta)}
-                    />
-                  ) : node.type === 'video' ? (
-                    <CanvasVideoPlayer
-                      compact
-                      filePath={node.filePath}
-                      src={node.src}
-                      poster={node.poster}
-                      trustScope={node.trustScope ?? defaultTrustScope}
-                      title={node.title}
-                      caption={node.caption}
-                      markers={node.markers}
-                      muted={node.muted}
-                      loop={node.loop}
-                      onAddMarker={(m) => patchNodeMarkers(node.id, (prev) => [...prev, m])}
-                      onRemoveMarker={(mid) =>
-                        patchNodeMarkers(node.id, (prev) => prev.filter((x) => x.id !== mid))
-                      }
-                      onCaptureFrame={(frameDataUrl, sec) => {
-                        updateSurface(surface.id, {
-                          upsertNodes: [
-                            {
-                              id: `frame-${node.id}-${Math.round(sec * 10)}`,
-                              type: 'image',
-                              title: `${node.title || node.id} @ ${formatMediaTime(sec)}`,
-                              src: frameDataUrl,
-                              caption: `截取自 ${node.title || node.id} (${formatMediaTime(sec)})`,
-                              place: { relativeTo: node.id, side: 'right', gap: 28 },
-                            },
-                          ],
-                          upsertEdges: [
-                            {
-                              id: `edge-${node.id}-frame-${Math.round(sec * 10)}`,
-                              from: node.id,
-                              to: `frame-${node.id}-${Math.round(sec * 10)}`,
-                              label: `截帧 ${formatMediaTime(sec)}`,
-                              style: 'dashed',
-                            },
-                          ],
-                        })
-                      }}
-                      onRuntimeChange={(meta) => handleNodeRuntime(node.id, meta)}
-                    />
-                  ) : node.type === 'image' ? (
-                    <ImageNodeBody
-                      node={node}
-                      trustScope={defaultTrustScope}
-                      onRuntimeChange={(meta) => handleNodeRuntime(node.id, meta)}
-                      onZoom={(src, title, filePath) => setLightboxImage({ src, title, filePath })}
-                    />
-                  ) : (
-                    <div
-                      className="studio-thin-scroll h-full overflow-y-auto px-3 py-2 text-[12px]"
-                      onPointerDown={(e) => e.stopPropagation()}
-                    >
-                      <MarkdownView>{node.markdown || node.caption || ''}</MarkdownView>
-                    </div>
-                  )}
-                </div>
+                {/* 4-side edge connection handles (visible on card hover in Select mode) */}
+                {toolMode === 'select' && !node.locked ? (
+                  <>
+                    {(
+                      [
+                        { side: 'top', cls: '-top-1.5 left-1/2 -translate-x-1/2' },
+                        { side: 'right', cls: '-right-1.5 top-1/2 -translate-y-1/2' },
+                        { side: 'bottom', cls: '-bottom-1.5 left-1/2 -translate-x-1/2' },
+                        { side: 'left', cls: '-left-1.5 top-1/2 -translate-y-1/2' },
+                      ] as const
+                    ).map((h) => (
+                      <button
+                        key={h.side}
+                        type="button"
+                        aria-label={`从${h.side}边拉连线`}
+                        title="按住拖出连线到另一张卡片"
+                        onPointerDown={(e) => startEdgeConnect(node, h.side, e)}
+                        className={cn(
+                          'canvas-hide-on-capture absolute z-30 h-3 w-3 rounded-full border border-foreground/60 bg-background opacity-0 shadow-xs transition-opacity group-hover/card:opacity-100 hover:scale-125 hover:border-sky-500 hover:bg-sky-500',
+                          h.cls,
+                        )}
+                      />
+                    ))}
+                  </>
+                ) : null}
 
                 {/* Corner resize grip */}
-                {!node.locked ? (
+                {!node.locked && toolMode === 'select' ? (
                   <div
                     onPointerDown={(e) => startNodeResize(node, e)}
                     title="拖动调整卡片尺寸"
-                    className="absolute bottom-0 right-0 h-3.5 w-3.5 cursor-nwse-resize"
+                    className="canvas-hide-on-capture absolute bottom-0 right-0 h-3.5 w-3.5 cursor-nwse-resize"
                   >
                     <svg viewBox="0 0 12 12" className="h-3 w-3 text-foreground-secondary/40">
                       <path d="M10 3 L3 10 M10 7 L7 10" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
@@ -1297,21 +3157,447 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
               </div>
             )
           })}
+
+          {/* 4. Active Marquee box & Freehand Lasso trail */}
+          {marqueeRect ? (
+            <div
+              className="canvas-hide-on-capture pointer-events-none absolute z-[35] rounded border border-sky-500 bg-sky-500/10"
+              style={{
+                left: marqueeRect.minX,
+                top: marqueeRect.minY,
+                width: Math.max(2, marqueeRect.maxX - marqueeRect.minX),
+                height: Math.max(2, marqueeRect.maxY - marqueeRect.minY),
+              }}
+            />
+          ) : null}
+
+          {lassoPoints.length > 1 ? (
+            <svg
+              width={1}
+              height={1}
+              style={{ overflow: 'visible' }}
+              className="canvas-hide-on-capture pointer-events-none absolute left-0 top-0 z-[36]"
+            >
+              <polygon
+                points={lassoPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                fill="rgba(14, 165, 233, 0.10)"
+                stroke="#0284c7"
+                strokeWidth={1.6 / zoom}
+                strokeDasharray={`${5 / zoom} ${4 / zoom}`}
+              />
+            </svg>
+          ) : null}
+
+          {/* 5. Interactive Lasso Selection Box (drag to move strokes+cards together, handle to scale, bar to send to AI) */}
+          {liveLassoBox ? (
+            <div
+              data-lasso-box="true"
+              style={{
+                left: liveLassoBox.minX - 6,
+                top: liveLassoBox.minY - 6,
+                width: Math.max(28, liveLassoBox.maxX - liveLassoBox.minX + 12),
+                height: Math.max(28, liveLassoBox.maxY - liveLassoBox.minY + 12),
+              }}
+              onPointerDown={startLassoSelectionMove}
+              className="canvas-hide-on-capture absolute z-[38] cursor-move rounded-lg border-2 border-dashed border-sky-500/85 bg-sky-500/[0.04]"
+            >
+              {/* Scale corner handle */}
+              <div
+                onPointerDown={startLassoSelectionScale}
+                title="拖动缩放圈选内容（按住 Shift 等比缩放）"
+                className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-sky-600 bg-background shadow-sm"
+              />
+
+              {/* Floating action bar anchored above lasso selection */}
+              <div
+                data-lasso-toolbar="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{ transform: `scale(${1 / zoom})`, transformOrigin: 'bottom left' }}
+                className="absolute -top-9 left-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-border/75 bg-background/96 px-1.5 py-1 text-[11px] text-foreground shadow-xl backdrop-blur-md"
+              >
+                <span className="px-1 text-[10px] text-foreground-secondary">
+                  已圈选 {selectedIds.length}卡 / {selectedStrokeIds.length}笔
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleSendLassoRegionToAi(
+                      '请仔细查看我圈选的这部分画布区域（含底图与手写笔迹），批改/解答或针对性点评，并按需用 canvas_update 把批注回写到画布旁侧。',
+                      true,
+                    )
+                  }
+                  className="inline-flex h-6 items-center gap-1 rounded-md bg-foreground px-2 text-[10.5px] font-medium text-background hover:opacity-90"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>发给 AI</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLassoAskOpen((v) => !v)}
+                  className="h-6 rounded-md border border-border/70 px-1.5 text-[10.5px] text-foreground-secondary hover:text-foreground"
+                >
+                  追问…
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDuplicateSelection}
+                  title="复制圈选内容 (Ctrl+D)"
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-foreground-secondary hover:bg-foreground/[0.06] hover:text-foreground"
+                >
+                  <Copy className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteSelection}
+                  title="删除圈选内容 (Delete)"
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-destructive hover:bg-destructive/10"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+
+              {lassoAskOpen ? (
+                <form
+                  data-lasso-toolbar="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const q = lassoAskDraft.trim() || '请查看我圈选的这部分画布并给出建议。'
+                    void handleSendLassoRegionToAi(q, true)
+                  }}
+                  style={{ transform: `scale(${1 / zoom})`, transformOrigin: 'top left' }}
+                  className="absolute left-0 top-full mt-2 flex w-[300px] items-center gap-1 rounded-lg border border-border/75 bg-background/96 p-1.5 shadow-xl backdrop-blur-md"
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    value={lassoAskDraft}
+                    onChange={(e) => setLassoAskDraft(e.target.value)}
+                    placeholder="对圈选区域提问，回车直发 AI…"
+                    className="h-6 min-w-0 flex-1 rounded border border-border/70 bg-[var(--bg-1)] px-2 text-[11px] text-foreground outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="h-6 rounded bg-foreground px-2 text-[10.5px] font-medium text-background"
+                  >
+                    发送
+                  </button>
+                </form>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
+        {/* 5b. Full-canvas Expanded Card Stage (containment model: expand any card full-stage, write card-attached ink, Esc/button to shrink back to board) */}
+        {expandedNode ? (
+          <div
+            data-expanded-card-stage={expandedNode.id}
+            className="absolute inset-0 z-[22] flex flex-col bg-[var(--bg-base)] pb-14"
+          >
+            <div
+              data-expanded-card-header="true"
+              className="canvas-hide-on-capture flex h-8 shrink-0 items-center justify-between gap-2 border-b border-border/50 bg-[var(--bg-1)]/85 px-3 text-[11.5px]"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setExpandedNodeId(null)}
+                  aria-label="缩回空间画板"
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border/70 bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <ArrowLeft className="h-3 w-3" />
+                  <span>缩回画板</span>
+                </button>
+                <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                  <NodeTypeGlyph type={expandedNode.type} />
+                  <span className="truncate">{expandedNode.title || expandedNode.id}</span>
+                </span>
+                {(expandedNode.strokes?.length ?? 0) > 0 ? (
+                  <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] text-foreground-secondary">
+                    卡片批注 {expandedNode.strokes!.length} 笔（缩回后自动随卡贴合）
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5 pr-28 text-[10.5px] text-foreground-secondary">
+                <span>按 Esc 退出展开</span>
+              </div>
+            </div>
+
+            <div
+              ref={expandedBodyRef}
+              data-expanded-card-body={expandedNode.id}
+              className="relative min-h-0 flex-1 overflow-hidden"
+            >
+              {expandedNode.type === 'audio' ? (
+                <CanvasAudioPlayer
+                  filePath={expandedNode.filePath}
+                  src={expandedNode.src}
+                  title={expandedNode.title}
+                  caption={expandedNode.caption}
+                  trustScope={expandedNode.trustScope ?? defaultTrustScope}
+                  markers={expandedNode.markers}
+                  onAddMarker={(m) => patchNodeMarkers(expandedNode.id, (prev) => [...prev, m])}
+                  onRemoveMarker={(mid) => patchNodeMarkers(expandedNode.id, (prev) => prev.filter((x) => x.id !== mid))}
+                  onRuntimeChange={(meta) => handleNodeRuntime(expandedNode.id, meta)}
+                />
+              ) : expandedNode.type === 'video' ? (
+                <CanvasVideoPlayer
+                  filePath={expandedNode.filePath}
+                  src={expandedNode.src}
+                  poster={expandedNode.poster}
+                  title={expandedNode.title}
+                  caption={expandedNode.caption}
+                  trustScope={expandedNode.trustScope ?? defaultTrustScope}
+                  markers={expandedNode.markers}
+                  muted={expandedNode.muted}
+                  loop={expandedNode.loop}
+                  onAddMarker={(m) => patchNodeMarkers(expandedNode.id, (prev) => [...prev, m])}
+                  onRemoveMarker={(mid) => patchNodeMarkers(expandedNode.id, (prev) => prev.filter((x) => x.id !== mid))}
+                  onRuntimeChange={(meta) => handleNodeRuntime(expandedNode.id, meta)}
+                />
+              ) : expandedNode.type === 'image' &&
+                (expandedNode.imageMode === 'compare' || Boolean(expandedNode.compareSrc || expandedNode.compareFilePath)) ? (
+                <CompareImageNodeBody node={expandedNode} trustScope={defaultTrustScope} />
+              ) : expandedNode.type === 'image' ? (
+                <ImageNodeBody
+                  node={expandedNode}
+                  trustScope={defaultTrustScope}
+                  onRuntimeChange={(meta) => handleNodeRuntime(expandedNode.id, meta)}
+                  onZoom={(src, title, filePath) => setLightboxImage({ src, title, filePath })}
+                />
+              ) : expandedNode.type === 'html' ||
+                expandedNode.type === 'ui-block' ||
+                expandedNode.type === 'device-stream' ||
+                expandedNode.type === 'delegation-tree' ||
+                expandedNode.type === 'diagram' ? (
+                <RichBoardNodeBody
+                  parentSurface={surface}
+                  node={expandedNode}
+                  expanded
+                  interactiveUnlocked
+                  blockInternalPointer={isInkInteractiveTool(toolMode)}
+                  onUnlockInteractive={() => {}}
+                  onExpand={() => {}}
+                />
+              ) : editingNoteId === expandedNode.id ? (
+                <div className="flex h-full flex-col bg-background p-4">
+                  <textarea
+                    autoFocus
+                    data-board-note-editor={expandedNode.id}
+                    aria-label="编辑便签内容"
+                    value={editingNoteDraft}
+                    onChange={(e) => setEditingNoteDraft(e.target.value)}
+                    onBlur={() => commitEditingNote(expandedNode, editingNoteDraft)}
+                    onKeyDown={(e) => {
+                      e.stopPropagation()
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        e.preventDefault()
+                        commitEditingNote(expandedNode, editingNoteDraft)
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        cancelEditingNote()
+                      }
+                    }}
+                    className="studio-thin-scroll min-h-0 flex-1 resize-none rounded-lg border border-border/65 bg-background p-3 text-[13px] leading-relaxed text-foreground outline-none"
+                  />
+                </div>
+              ) : (
+                <div
+                  data-canvas-scrollable="true"
+                  data-board-note-body={expandedNode.id}
+                  onDoubleClick={() => startEditingNote(expandedNode)}
+                  className="studio-thin-scroll h-full overflow-y-auto px-6 py-4 text-[13px]"
+                >
+                  <MarkdownView>{expandedNode.markdown || expandedNode.caption || ''}</MarkdownView>
+                </div>
+              )}
+
+              {/* Dry & wet ink overlays scoped precisely to the expanded card body */}
+              <canvas
+                ref={dryCanvasRef}
+                data-board-ink-dry=""
+                className="pointer-events-none absolute inset-0 z-[26] h-full w-full"
+              />
+              <canvas
+                ref={wetCanvasRef}
+                data-board-ink-wet=""
+                className="pointer-events-none absolute inset-0 z-[27] h-full w-full"
+              />
+
+              {/* Expanded-mode lasso overlay */}
+              {lassoPoints.length > 1 ? (
+                <svg className="canvas-hide-on-capture pointer-events-none absolute inset-0 z-[28] h-full w-full" viewBox={`0 0 ${CARD_INK_NORM_SCALE} ${CARD_INK_NORM_SCALE}`} preserveAspectRatio="none">
+                  <polygon
+                    points={lassoPoints.map((p) => `${p.x},${p.y}`).join(' ')}
+                    fill="rgba(14, 165, 233, 0.10)"
+                    stroke="#0284c7"
+                    strokeWidth={3}
+                    strokeDasharray="10 8"
+                  />
+                </svg>
+              ) : null}
+
+              {liveLassoBox ? (
+                <div
+                  data-lasso-box="true"
+                  style={{
+                    left: `${(liveLassoBox.minX / CARD_INK_NORM_SCALE) * 100}%`,
+                    top: `${(liveLassoBox.minY / CARD_INK_NORM_SCALE) * 100}%`,
+                    width: `${Math.max(3, ((liveLassoBox.maxX - liveLassoBox.minX) / CARD_INK_NORM_SCALE) * 100)}%`,
+                    height: `${Math.max(3, ((liveLassoBox.maxY - liveLassoBox.minY) / CARD_INK_NORM_SCALE) * 100)}%`,
+                  }}
+                  onPointerDown={startLassoSelectionMove}
+                  className="canvas-hide-on-capture absolute z-[29] cursor-move rounded-lg border-2 border-dashed border-sky-500/85 bg-sky-500/[0.04]"
+                >
+                  <div
+                    data-lasso-toolbar="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="absolute -top-9 left-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-border/75 bg-background/96 px-1.5 py-1 text-[11px] text-foreground shadow-xl backdrop-blur-md"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSendLassoRegionToAi(
+                          '请查看我在展开卡片上圈选的这部分内容与手写批注，给出解答或修改建议。',
+                          true,
+                        )
+                      }
+                      className="inline-flex h-6 items-center gap-1 rounded-md bg-foreground px-2 text-[10.5px] font-medium text-background"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      <span>发给 AI</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteSelection}
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-destructive hover:bg-destructive/10"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {/* 6. Free-board Dual-layer GPU-accelerated vector Ink Canvases (mounted when not in expanded card mode) */}
+        {!expandedNode ? (
+          <>
+            <canvas
+              ref={dryCanvasRef}
+              data-board-ink-dry=""
+              className="pointer-events-none absolute inset-0 z-[26] h-full w-full"
+            />
+            <canvas
+              ref={wetCanvasRef}
+              data-board-ink-wet=""
+              className="pointer-events-none absolute inset-0 z-[27] h-full w-full"
+            />
+          </>
+        ) : null}
+
+        {/* Real-size eraser cursor ring */}
+        {toolMode === 'eraser' && eraserCursor ? (
+          <div
+            className="canvas-hide-on-capture pointer-events-none absolute z-[39] -translate-x-1/2 -translate-y-1/2 rounded-full border border-foreground/75 bg-background/15"
+            style={{
+              left: eraserCursor.x,
+              top: eraserCursor.y,
+              width: Math.max(10, eraserSize * 2),
+              height: Math.max(10, eraserSize * 2),
+            }}
+          />
+        ) : null}
+
         {/* Empty board guidance */}
-        {nodes.length === 0 ? (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center">
-            <div className="text-[13px] font-medium text-foreground">空间多模态画板就绪</div>
-            <p className="max-w-[300px] text-[11.5px] leading-relaxed text-foreground-secondary">
-              拖入本地语音、视频或图片（按路径挂载、不复制原文件），或让 AI 通过 canvas_present 在此按空间关系排布产出。
+        {nodes.length === 0 && strokes.length === 0 ? (
+          <div className="canvas-hide-on-capture pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center">
+            <div className="text-[13px] font-medium text-foreground">空间画板就绪</div>
+            <p className="max-w-[340px] text-[11.5px] leading-relaxed text-foreground-secondary">
+              拖入图片/音视频、按 P 用钢笔压感书写或按 L 套索圈选发给 AI；中键 / Ctrl+左键 / 双指随时平移缩放。
             </p>
           </div>
         ) : null}
 
+        {/* Non-intrusive top-right AI activity + `.canvas.json` save pill */}
+        <BoardTopStatusOverlay filePath={payload.filePath} saveState={saveState} />
+
+        {/* Floating engineering bottom HUD */}
+        <BoardFloatingHud
+          surfaceId={surface.id}
+          toolMode={toolMode}
+          spacePressed={spacePressed}
+          onToolModeChange={setToolMode}
+          inkColor={inkColor}
+          onInkColorChange={setInkColor}
+          inkSize={inkSize}
+          onInkSizeChange={setInkSize}
+          highlighterColor={highlighterColor}
+          onHighlighterColorChange={setHighlighterColor}
+          highlighterSize={highlighterSize}
+          onHighlighterSizeChange={setHighlighterSize}
+          eraserMode={eraserMode}
+          onEraserModeChange={setEraserMode}
+          eraserSize={eraserSize}
+          onEraserSizeChange={setEraserSize}
+          allowEraseAi={allowEraseAi}
+          onAllowEraseAiChange={setAllowEraseAi}
+          penOnlyDraw={penOnlyDraw}
+          onPenOnlyDrawChange={setPenOnlyDraw}
+          pressureStatus={pressureStatus}
+          background={payload.background}
+          onBackgroundChange={(bg: CanvasBoardBackground) => {
+            updateSurface(surface.id, { background: bg })
+          }}
+          userStrokeCount={userStrokeCount}
+          aiStrokeCount={aiStrokeCount}
+          showAiLayer={showAiLayer}
+          onToggleAiLayer={() => setShowAiLayer((v) => !v)}
+          onClearUserStrokes={handleClearUserStrokes}
+          onClearAiStrokes={handleClearAiStrokes}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          overlapCount={liveSpatial.overlaps.length}
+          selectedCount={selectedIds.length + selectedStrokeIds.length}
+          zoom={zoom}
+          filePath={payload.filePath}
+          saveState={saveState}
+          onPickMedia={() => void pickMediaFiles()}
+          onAddNote={addNoteCard}
+          onAutoLayout={() => {
+            pushHistory()
+            updateSurface(surface.id, { autoLayout: groupNodes.length > 0 ? 'storyboard' : 'grid' })
+          }}
+          onZoomOut={() => {
+            userAdjustedViewportRef.current = true
+            setZoom((z) => clampZoom(z - ZOOM_STEP))
+          }}
+          onZoomIn={() => {
+            userAdjustedViewportRef.current = true
+            setZoom((z) => clampZoom(z + ZOOM_STEP))
+          }}
+          onFitView={() => {
+            userAdjustedViewportRef.current = false
+            fitBounds(nodes, true)
+          }}
+          onReset100={() => {
+            userAdjustedViewportRef.current = true
+            setZoom(1)
+            setPan({ x: 32, y: 32 })
+          }}
+          onQuoteBoard={() => quoteBoardContext()}
+          onSendCurrentPageToAi={handleSendCurrentPageToAi}
+          onExportPng={() => void handleExportPng()}
+          onExportSvg={handleExportSvg}
+          onSaveAsFile={() => void handleSaveAsFile()}
+        />
+
         {/* Drag-and-drop overlay */}
         {dragFileOver ? (
-          <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-foreground/35 bg-[var(--bg-base)]/85 backdrop-blur-sm">
+          <div className="canvas-hide-on-capture pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-foreground/35 bg-[var(--bg-base)]/85 backdrop-blur-sm">
             <Upload className="h-6 w-6 text-foreground/75" />
             <div className="text-[12.5px] font-medium text-foreground">松开以路径挂载到画板当前位置</div>
             <div className="text-[11px] text-foreground-secondary">支持音频 / 视频 / 图片 · 原生流式播放，不复制原文件</div>

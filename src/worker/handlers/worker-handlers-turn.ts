@@ -17,6 +17,7 @@ import {
   beginRunIdentity,
   emit,
   currentSessionModelKey,
+  availableThinkingLevels,
 } from '../worker-runtime.js'
 
 async function loadBuiltinSdk() {
@@ -173,7 +174,15 @@ export async function handlePrompt(msg: WorkerIncomingMessage, reply: WorkerRepl
           st.promptPreflightActive = true
           st.abortAfterPreflight = false
           st.abortedTurnSeq = 0
-          emit({ ...baseEvent(), type: 'run', phase: 'started' })
+          const startedModel = currentSessionModelKey()
+          emit({
+            ...baseEvent(),
+            type: 'run',
+            phase: 'started',
+            ...(startedModel ? { model: startedModel } : {}),
+            ...(promptSession.thinkingLevel ? { thinkingLevel: promptSession.thinkingLevel } : {}),
+            availableThinkingLevels: availableThinkingLevels(),
+          })
         }
         reply({ type: 'prompt-done' })
         let executionPromise: Promise<void> | null = null
@@ -196,7 +205,15 @@ export async function handlePrompt(msg: WorkerIncomingMessage, reply: WorkerRepl
               st.promptPreflightActive = true
               st.abortAfterPreflight = false
               st.abortedTurnSeq = 0
-              emit({ ...baseEvent(), type: 'run', phase: 'started' })
+              const queuedModel = currentSessionModelKey()
+              emit({
+                ...baseEvent(),
+                type: 'run',
+                phase: 'started',
+                ...(queuedModel ? { model: queuedModel } : {}),
+                ...(promptSession.thinkingLevel ? { thinkingLevel: promptSession.thinkingLevel } : {}),
+                availableThinkingLevels: availableThinkingLevels(),
+              })
             }
             const extra = msg.options as Parameters<typeof promptSession.prompt>[1]
             const merged =

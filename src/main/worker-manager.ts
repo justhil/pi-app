@@ -32,6 +32,7 @@ import {
 import type { WorkerInitResult, WorkerSlot } from './worker-manager-types'
 import { normalizeSessionKey, workspacePoolKey } from './worker-session-key'
 import { isWslWindowsPath, windowsPathToWsl, wslPathToWindows, wslWindowsPathDistro } from '@shared/wsl-path'
+import { workspacePathsEqual } from '@shared/workspace-path'
 import { isSshWindowsPath } from './ssh/ssh-exec'
 import { mainLabel } from '@shared/main-labels'
 import { getMainUiLanguage } from '@shared/main-language'
@@ -239,7 +240,11 @@ export class WorkerManager {
       })
       if (existing.initPromise) await existing.initPromise
       // Bind live session on worker; a failed/cancelled load must reach the caller.
-      await this.requestOnSlot(existing, 'loadSession', { sessionFile: sk })
+      const existingLeaf = getSessionLeafOverride(sk)
+      await this.requestOnSlot(existing, 'loadSession', {
+        sessionFile: sk,
+        ...(existingLeaf !== undefined ? { leafId: existingLeaf } : {}),
+      })
       existing.sessionFile = sk
       return this.initResultFromSlot(existing)
     }
@@ -250,7 +255,11 @@ export class WorkerManager {
       if (reusable.initPromise) await reusable.initPromise
       // Commit point: the worker may cancel or fail the switch and keep its old
       // session, so the pool identity only moves after loadSession succeeds.
-      await this.requestOnSlot(reusable, 'loadSession', { sessionFile: sk })
+      const reusableLeaf = getSessionLeafOverride(sk)
+      await this.requestOnSlot(reusable, 'loadSession', {
+        sessionFile: sk,
+        ...(reusableLeaf !== undefined ? { leafId: reusableLeaf } : {}),
+      })
       if (reusable.stopping) throw new Error('Worker stopped')
       const oldKey = reusable.poolKey
       const wasForeground = this.foregroundPoolKey === oldKey
@@ -1223,6 +1232,53 @@ export class WorkerManager {
 
   async runExtensionCommand(text: string): Promise<void> {
     await this.request('runExtensionCommand', { text })
+  }
+
+  /**
+   * Pick an already-running Worker slot matching the active runtime (prefer exact session,
+   * then workspace, then any ready slot) without ever forking a cold worker.
+   */
+  findReadyWorkerForPolish(sessionFile?: string | null, workspaceId?: string | null): WorkerSlot | null {
+    const activeRuntime = getAgentRuntimeConfig()
+    const matchesRuntime = (slot: WorkerSlot) =>
+      !slot.stopping &&
+      !slot.initPromise &&
+      slot.runtime.mode === activeRuntime.mode &&
+      (slot.runtime.mode !== 'wsl' || slot.runtime.distro === activeRuntime.distro)
+
+    if (sessionFile) {
+      const sk = normalizeSessionKey(sessionFile)
+      const exact = this.pool.get(sk)
+      if (exact && matchesRuntime(exact)) return exact
+    }
+    if (workspaceId) {
+      for (const slot of this.pool.values()) {
+        if (matchesRuntime(slot) && slot.cwd && workspacePathsEqual(slot.cwd, workspaceId)) {
+          return slot
+        }
+      }
+    }
+    if (this.foregroundPoolKey) {
+      const fg = this.pool.get(this.foregroundPoolKey)
+      if (fg && matchesRuntime(fg)) return fg
+    }
+    for (const slot of this.pool.values()) {
+      if (matchesRuntime(slot)) return slot
+    }
+    return null
+  }
+
+  async startPromptPolishOnSlot(
+    slot: WorkerSlot,
+    payload: Record<string, unknown>,
+  ): Promise<{ ok: boolean }> {
+    const res = await slotRequest(slot, 'promptPolishStart', payload, { timeoutMs: 10_000 })
+    return { ok: res.ok !== false }
+  }
+
+  async cancelPromptPolishOnSlot(slot: WorkerSlot, polishId: string): Promise<void> {
+    if (slot.stopping) return
+    await slotRequest(slot, 'promptPolishCancel', { polishId }, { timeoutMs: 5_000 }).catch(() => undefined)
   }
 
   respondExtensionUI(response: {

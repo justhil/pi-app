@@ -154,7 +154,7 @@ export function ImageLightbox({ src, alt, onClose }: { src: string | null; alt?:
       </div>
 
       {zoomed ? (
-        <div className="fixed right-5 top-5 z-10 flex items-center gap-2">
+        <div className="fixed right-5 top-10 z-20 flex items-center gap-2">
           <button
             type="button"
             onClick={resetZoom}

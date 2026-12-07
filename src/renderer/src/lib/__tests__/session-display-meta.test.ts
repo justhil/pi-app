@@ -47,7 +47,9 @@ vi.mock('@renderer/lib/session-worker-sync', () => ({
 import {
   applyComposerDisplayMeta,
   applyWorkerBoundModelDisplay,
+  commitSessionDisplayMeta,
   forgetSessionDisplayMeta,
+  getDisplayMetaGeneration,
   notifyModelFallback,
 } from '../session-display-meta'
 
@@ -295,6 +297,19 @@ describe('session-display-meta model authority', () => {
       thinkingLevel: 'high',
     })
     expect(toastWarning).toHaveBeenCalled()
+  })
+
+  it('applyWorkerBoundModelDisplay ignores stale pre-switch bind when a newer model switch committed', () => {
+    const genBeforeSend = getDisplayMetaGeneration()
+    // User switched model while prompt.send / high-TTFT bind was in flight
+    commitSessionDisplayMeta('/proj/sessions/a.jsonl', { model: 'CloseAI/new-model' })
+
+    applyWorkerBoundModelDisplay(
+      { model: 'CloseAI/old-model', thinkingLevel: 'low' },
+      { sessionFile: '/proj/sessions/a.jsonl', expectedGeneration: genBeforeSend },
+    )
+
+    expect(setRunState).not.toHaveBeenCalled()
   })
 
   it('notifyModelFallback ignores empty', () => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Minus, Plus, RotateCcw, Target } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
+import { isForcePanPointerEvent, useSpacePanKey } from './canvas-navigation'
 
 const MIN_SCALE = 0.25
 const MAX_SCALE = 5
@@ -34,6 +35,7 @@ export function CanvasViewport({
   const [scale, setScale] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
+  const spacePressed = useSpacePanKey(true)
   const dragOriginRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
 
   const resetToOne = useCallback(() => {
@@ -89,13 +91,29 @@ export function CanvasViewport({
     })
   }, [])
 
+  const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture?.(e.pointerId)
+    dragOriginRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y }
+    setDragging(true)
+  }
+
+  // Capture-phase interceptor: middle-click, Ctrl+Left, and Space+Left ALWAYS pan the viewport
+  // even when the pointer sits directly over child SVGs, images, or interactive elements.
+  const onPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null
+    if (target?.closest('[data-no-pan="true"]')) return
+    if (isForcePanPointerEvent(e, spacePressed)) {
+      e.preventDefault()
+      e.stopPropagation()
+      startPan(e)
+    }
+  }
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
     const target = e.target as HTMLElement | null
     if (target?.closest('button, a, input, textarea, [data-no-pan="true"]')) return
-    e.currentTarget.setPointerCapture(e.pointerId)
-    dragOriginRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y }
-    setDragging(true)
+    startPan(e)
   }
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -116,10 +134,14 @@ export function CanvasViewport({
     <div
       ref={containerRef}
       onWheel={onWheel}
+      onPointerDownCapture={onPointerDownCapture}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onAuxClick={(e) => {
+        if (e.button === 1) e.preventDefault()
+      }}
       className={cn(
         'relative flex min-h-0 flex-1 select-none items-center justify-center overflow-hidden bg-[var(--bg-base)]',
         dragging ? 'cursor-grabbing' : 'cursor-grab',

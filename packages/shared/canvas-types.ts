@@ -50,10 +50,67 @@ export interface CanvasMediaPayload {
   items?: CanvasMediaItem[]
 }
 
-export type CanvasBoardNodeType = 'audio' | 'video' | 'image' | 'note' | 'group'
+export type CanvasBoardNodeType =
+  | 'audio'
+  | 'video'
+  | 'image'
+  | 'note'
+  | 'diagram'
+  | 'html'
+  | 'ui-block'
+  | 'device-stream'
+  | 'delegation-tree'
+  | 'group'
 export type CanvasBoardEdgeSide = 'auto' | 'top' | 'right' | 'bottom' | 'left'
 export type CanvasBoardTone = 'neutral' | 'blue' | 'emerald' | 'amber' | 'rose' | 'violet'
 export type CanvasBoardLayout = 'free' | 'row' | 'column' | 'grid' | 'storyboard'
+
+/** Background pattern & paper surface for spatial boards (default: 'dots' + 'default' theme). */
+export type CanvasBoardBackgroundPattern = 'dots' | 'grid' | 'ruled' | 'isometric' | 'blank'
+export type CanvasBoardPaperTone = 'default' | 'paper' | 'slate' | 'blueprint'
+
+export interface CanvasBoardBackground {
+  pattern?: CanvasBoardBackgroundPattern
+  tone?: CanvasBoardPaperTone
+}
+
+/** Compact sampled point: [worldX, worldY, pressure(0..1), tiltX?, tiltY?]. */
+export type CanvasInkPoint =
+  | [number, number, number]
+  | [number, number, number, number, number]
+
+export type CanvasInkTool = 'pen' | 'highlighter' | 'line' | 'arrow' | 'rect' | 'ellipse'
+export type CanvasInkAuthor = 'user' | 'ai'
+export type CanvasInkLayer = 'ink' | 'grading'
+
+export interface CanvasInkStroke {
+  id: string
+  tool: CanvasInkTool
+  /** Stroke color (CSS color or 'ink' meaning adaptive foreground). */
+  color: string
+  /** Base stroke diameter in world px. */
+  size: number
+  /** Opacity 0..1 (highlighter defaults ~0.35 with multiply blend). */
+  opacity?: number
+  /** Author attribution so user ink and AI grading can be toggled/cleared independently. */
+  author?: CanvasInkAuthor
+  layer?: CanvasInkLayer
+  /** True when captured from real stylus pressure (skip velocity pressure simulation). */
+  hasRealPressure?: boolean
+  /** World-space points: for pen/highlighter freehand polyline; for shapes [start, end]. */
+  points: CanvasInkPoint[]
+  /** Cached bounding box in world coordinates for fast hit-testing and AI spatial reporting. */
+  bbox?: { minX: number; minY: number; maxX: number; maxY: number }
+  createdAt?: number
+}
+
+export interface CanvasInkRegionSummary {
+  id: string
+  author: CanvasInkAuthor
+  strokeCount: number
+  bounds: { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number }
+  nearNodeIds: string[]
+}
 
 export interface CanvasBoardPlace {
   relativeTo: string
@@ -79,9 +136,15 @@ export interface CanvasBoardNode {
   filePath?: string
   src?: string
   trustScope?: 'user' | 'ai'
-  /** For `image` nodes */
+  /** For `image` nodes (supports single image and before/after compare slider) */
   alt?: string
   fit?: 'contain' | 'cover'
+  imageMode?: 'single' | 'compare'
+  compareSrc?: string
+  compareFilePath?: string
+  leftLabel?: string
+  rightLabel?: string
+  watch?: boolean
   /** For `audio` / `video` nodes */
   poster?: string
   startSec?: number
@@ -92,6 +155,19 @@ export interface CanvasBoardNode {
   /** For `note` nodes */
   markdown?: string
   noteStyle?: 'card' | 'sticky' | 'label'
+  /** For `diagram` nodes (Mermaid or SVG rendered directly on the spatial board) */
+  diagramFormat?: 'mermaid' | 'svg'
+  code?: string
+  /** For `html` nodes (offline HTML or React JSX/TSX + Tailwind interactive prototype card) */
+  htmlPayload?: CanvasHtmlPayload
+  /** For `ui-block` nodes (declarative widget / chart card) */
+  uiBlockPayload?: CanvasUiBlockPayload
+  /** For `device-stream` nodes (live Android ADB screen card) */
+  devicePayload?: CanvasDevicePayload
+  /** For `delegation-tree` nodes (live subagent topology card) */
+  delegationPayload?: CanvasDelegationPayload
+  /** Card-attached vector ink strokes in normalized 0..1000 card coordinates (preserved across expand/collapse & card drag). */
+  strokes?: CanvasInkStroke[]
 }
 
 export interface CanvasBoardEdge {
@@ -112,6 +188,14 @@ export interface CanvasBoardPayload {
   gap?: number
   nodes: CanvasBoardNode[]
   edges?: CanvasBoardEdge[]
+  /** World-space vector ink strokes & shapes (user handwriting + AI grading annotations). */
+  strokes?: CanvasInkStroke[]
+  /** Manual background pattern / paper surface preset (defaults to existing dot grid). */
+  background?: CanvasBoardBackground
+  /** Linked visible `.canvas.json` file path on disk (auto-saved & watched). */
+  filePath?: string
+  /** Optional node id currently expanded to fill the board viewport (`null` = free spatial board view). */
+  expandedNodeId?: string | null
   focusNodeId?: string
   focusNonce?: number
 }
@@ -147,6 +231,10 @@ export interface CanvasBoardSpatialReport {
   layout: CanvasBoardLayout
   nodeCount: number
   edgeCount: number
+  strokeCount?: number
+  userStrokeCount?: number
+  aiStrokeCount?: number
+  canvasFilePath?: string
   bounds: { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number } | null
   viewport: CanvasBoardViewportState | null
   overlaps: CanvasBoardOverlap[]
@@ -155,6 +243,7 @@ export interface CanvasBoardSpatialReport {
   brokenMediaNodeIds: string[]
   selectedNodeIds: string[]
   activePlayingNodeId: string | null
+  inkRegions?: CanvasInkRegionSummary[]
   nodes: Array<{
     id: string
     type: CanvasBoardNodeType
@@ -382,8 +471,56 @@ export interface CanvasFileChangedEvent {
   error?: string
 }
 
+/** Serialized on-disk `.canvas.json` document format (human-readable, Git-friendly, AI-readable). */
+export interface CanvasBoardDocumentV1 {
+  version: 1
+  id: string
+  title: string
+  subtitle?: string
+  updatedAt: number
+  payload: CanvasBoardPayload
+}
+
+export interface CanvasPopoutStateEvent {
+  type: 'canvas-popout-state'
+  open: boolean
+  alwaysOnTop: boolean
+}
+
+export interface CanvasPopoutSyncEvent {
+  type: 'canvas-popout-sync'
+  source: 'main' | 'popout'
+  surfaces: CanvasSurface[]
+  activeSurfaceId: string | null
+  showAllSessions: boolean
+  workspaceRoot?: string | null
+  sessionFile?: string | null
+  aiRunState?: {
+    running: boolean
+    lastReplyPreview?: string
+    updatedAt?: number
+  }
+}
+
+export interface CanvasPopoutSubmitPromptEvent {
+  type: 'canvas-popout-submit-prompt'
+  text: string
+  imageBase64?: string
+  imageMimeType?: 'image/png' | 'image/jpeg' | 'image/webp'
+  imageName?: string
+  sendImmediately: boolean
+}
+
+export interface CanvasPopoutAbortRunEvent {
+  type: 'canvas-popout-abort-run'
+}
+
 export type CanvasEvent =
   | CanvasToolCallEvent
   | CanvasAdbFrameEvent
   | CanvasAdbStatusEvent
   | CanvasFileChangedEvent
+  | CanvasPopoutStateEvent
+  | CanvasPopoutSyncEvent
+  | CanvasPopoutSubmitPromptEvent
+  | CanvasPopoutAbortRunEvent

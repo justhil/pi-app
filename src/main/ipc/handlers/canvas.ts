@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import { z } from 'zod'
 import { registerHandlerWithSchema } from '../registry'
 import { resolveCanvasToolFromRenderer } from '../../canvas/canvas-tool-bridge'
@@ -11,10 +11,28 @@ import {
 } from '../../canvas/adb-service'
 import {
   readCanvasFile,
+  registerExtraCanvasWindowGetter,
   unwatchAllCanvasFiles,
   unwatchCanvasFile,
   watchCanvasFile,
 } from '../../canvas/canvas-file-service'
+import {
+  openCanvasBoardDocument,
+  pickOpenCanvasBoardFile,
+  pickSaveCanvasBoardFile,
+  saveCanvasBoardDocument,
+} from '../../canvas/canvas-board-files'
+import {
+  closeCanvasPopoutWindow,
+  forwardPopoutAbortToMain,
+  forwardPopoutPromptToMain,
+  getActiveCanvasHostWindow,
+  getCanvasPopoutState,
+  getCanvasPopoutWindow,
+  openCanvasPopoutWindow,
+  setCanvasPopoutAlwaysOnTop,
+  syncCanvasPopoutState,
+} from '../../canvas/canvas-popout-window'
 import { exportSvgToPng } from '../../canvas/svg-png-exporter'
 import {
   clearAllCanvasMediaGrants,
@@ -23,6 +41,7 @@ import {
   revokeCanvasMediaToken,
 } from '../../canvas/media-protocol'
 import { getMainWindow } from '../../window'
+import type { CanvasBoardPayload, CanvasSurface } from '@shared/canvas-types'
 
 const toolResponseSchema = z.object({
   callId: z.string().min(1).max(128),
@@ -44,7 +63,62 @@ const captureSurfaceSchema = z.object({
     width: z.number().min(16).max(20_000),
     height: z.number().min(16).max(20_000),
   }),
-  maxWidth: z.number().min(200).max(1920).optional(),
+  maxWidth: z.number().min(200).max(2560).optional(),
+  format: z.enum(['png', 'jpeg']).optional(),
+})
+
+const boardSaveSchema = z.object({
+  id: z.string().min(1).max(256),
+  title: z.string().min(1).max(256),
+  subtitle: z.string().max(512).optional(),
+  payload: z.record(z.string(), z.unknown()),
+  filePath: z.string().max(2048).nullable().optional(),
+  workspaceRoot: z.string().max(2048).nullable().optional(),
+})
+
+const boardOpenSchema = z.object({
+  filePath: z.string().min(1).max(2048),
+  workspaceRoot: z.string().max(2048).nullable().optional(),
+  allowAnyPath: z.boolean().optional(),
+})
+
+const boardPickOpenSchema = z
+  .object({
+    workspaceRoot: z.string().max(2048).nullable().optional(),
+  })
+  .optional()
+
+const popoutSyncPayloadSchema = z.object({
+  surfaces: z.array(z.record(z.string(), z.unknown())).max(64),
+  activeSurfaceId: z.string().nullable(),
+  showAllSessions: z.boolean(),
+  workspaceRoot: z.string().max(2048).nullable().optional(),
+  sessionFile: z.string().max(2048).nullable().optional(),
+  aiRunState: z
+    .object({
+      running: z.boolean(),
+      lastReplyPreview: z.string().max(8000).optional(),
+      updatedAt: z.number().optional(),
+    })
+    .optional(),
+})
+
+const popoutOpenSchema = popoutSyncPayloadSchema.optional()
+
+const popoutSyncSchema = popoutSyncPayloadSchema.extend({
+  source: z.enum(['main', 'popout']),
+})
+
+const popoutAlwaysOnTopSchema = z.object({
+  enabled: z.boolean(),
+})
+
+const popoutSubmitPromptSchema = z.object({
+  text: z.string().max(64_000),
+  imageBase64: z.string().max(16_000_000).optional(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
+  imageName: z.string().max(256).optional(),
+  sendImmediately: z.boolean(),
 })
 
 const prototypeCompileSchema = z.object({
@@ -140,12 +214,14 @@ const adbInputSchema = z.discriminatedUnion('action', [
 let quitHooked = false
 
 export function registerCanvasHandlers(): void {
+  registerExtraCanvasWindowGetter(getCanvasPopoutWindow)
   if (!quitHooked) {
     quitHooked = true
     app.once('before-quit', () => {
       stopAllAdbStreams()
       unwatchAllCanvasFiles()
       clearAllCanvasMediaGrants()
+      closeCanvasPopoutWindow()
     })
   }
 
@@ -157,8 +233,11 @@ export function registerCanvasHandlers(): void {
     return { ok: true }
   })
 
-  registerHandlerWithSchema('ipc:canvas.captureSurface', captureSurfaceSchema, async (req) => {
-    const win = getMainWindow()
+  registerHandlerWithSchema('ipc:canvas.captureSurface', captureSurfaceSchema, async (req, event) => {
+    const win =
+      (event ? BrowserWindow.fromWebContents(event.sender) : null) ??
+      getActiveCanvasHostWindow() ??
+      getMainWindow()
     if (!win || win.isDestroyed()) return { ok: false, error: 'window_unavailable' }
     try {
       const zFactor = win.webContents.getZoomFactor() || 1
@@ -170,16 +249,17 @@ export function registerCanvasHandlers(): void {
       }
       let img = await win.webContents.capturePage(clip)
       if (img.isEmpty()) return { ok: false, error: 'empty_capture' }
-      const maxWidth = req.maxWidth ?? 1024
+      const maxWidth = req.maxWidth ?? 1600
       if (img.getSize().width > maxWidth) {
-        img = img.resize({ width: maxWidth, quality: 'good' })
+        img = img.resize({ width: maxWidth, quality: 'best' })
       }
-      const jpeg = img.toJPEG(78)
+      const format = req.format ?? 'png'
+      const buf = format === 'jpeg' ? img.toJPEG(84) : img.toPNG()
       const size = img.getSize()
       return {
         ok: true,
-        data: jpeg.toString('base64'),
-        mimeType: 'image/jpeg',
+        data: buf.toString('base64'),
+        mimeType: format === 'jpeg' ? 'image/jpeg' : 'image/png',
         width: size.width,
         height: size.height,
       }
@@ -216,6 +296,92 @@ export function registerCanvasHandlers(): void {
 
   registerHandlerWithSchema('ipc:canvas.file.unwatch', fileUnwatchSchema, async (req) => {
     return { ok: unwatchCanvasFile(req.watchId) }
+  })
+
+  registerHandlerWithSchema('ipc:canvas.board.save', boardSaveSchema, async (req) => {
+    return saveCanvasBoardDocument({
+      id: req.id,
+      title: req.title,
+      subtitle: req.subtitle,
+      payload: req.payload as unknown as CanvasBoardPayload,
+      filePath: req.filePath,
+      workspaceRoot: req.workspaceRoot,
+    })
+  })
+
+  registerHandlerWithSchema('ipc:canvas.board.open', boardOpenSchema, async (req) => {
+    return openCanvasBoardDocument({
+      filePath: req.filePath,
+      workspaceRoot: req.workspaceRoot,
+      allowAnyPath: req.allowAnyPath,
+    })
+  })
+
+  registerHandlerWithSchema('ipc:canvas.board.pickOpen', boardPickOpenSchema, async (req, event) => {
+    const win = (event ? BrowserWindow.fromWebContents(event.sender) : null) ?? getActiveCanvasHostWindow()
+    return pickOpenCanvasBoardFile(win, req?.workspaceRoot)
+  })
+
+  registerHandlerWithSchema('ipc:canvas.board.pickSave', boardSaveSchema, async (req, event) => {
+    const win = (event ? BrowserWindow.fromWebContents(event.sender) : null) ?? getActiveCanvasHostWindow()
+    return pickSaveCanvasBoardFile(
+      {
+        id: req.id,
+        title: req.title,
+        subtitle: req.subtitle,
+        payload: req.payload as unknown as CanvasBoardPayload,
+        workspaceRoot: req.workspaceRoot,
+      },
+      win,
+    )
+  })
+
+  registerHandlerWithSchema('ipc:canvas.popout.open', popoutOpenSchema, async (req) => {
+    return openCanvasPopoutWindow(
+      req
+        ? {
+            surfaces: req.surfaces as unknown as CanvasSurface[],
+            activeSurfaceId: req.activeSurfaceId,
+            showAllSessions: req.showAllSessions,
+            workspaceRoot: req.workspaceRoot,
+            sessionFile: req.sessionFile,
+            aiRunState: req.aiRunState,
+          }
+        : undefined,
+    )
+  })
+
+  registerHandlerWithSchema('ipc:canvas.popout.close', adbEmptySchema, async () => {
+    return closeCanvasPopoutWindow()
+  })
+
+  registerHandlerWithSchema('ipc:canvas.popout.setAlwaysOnTop', popoutAlwaysOnTopSchema, async (req) => {
+    return setCanvasPopoutAlwaysOnTop(req.enabled)
+  })
+
+  registerHandlerWithSchema('ipc:canvas.popout.sync', popoutSyncSchema, async (req) => {
+    return syncCanvasPopoutState({
+      type: 'canvas-popout-sync',
+      source: req.source,
+      surfaces: req.surfaces as unknown as CanvasSurface[],
+      activeSurfaceId: req.activeSurfaceId,
+      showAllSessions: req.showAllSessions,
+      workspaceRoot: req.workspaceRoot,
+      sessionFile: req.sessionFile,
+      aiRunState: req.aiRunState,
+    })
+  })
+
+  registerHandlerWithSchema('ipc:canvas.popout.submitPrompt', popoutSubmitPromptSchema, async (req) => {
+    return forwardPopoutPromptToMain(req)
+  })
+
+  registerHandlerWithSchema('ipc:canvas.popout.abortRun', adbEmptySchema, async () => {
+    return forwardPopoutAbortToMain()
+  })
+
+  registerHandlerWithSchema('ipc:canvas.popout.getState', adbEmptySchema, async () => {
+    return getCanvasPopoutState()
   })
 
   registerHandlerWithSchema('ipc:canvas.media.register', mediaRegisterSchema, async (req) => {

@@ -417,6 +417,7 @@
     "commandPalette": "Open command palette",
     "thisSheet": "Show this shortcuts list",
     "completionNotification": "Focus latest completion notification",
+    "promptPolish": "Context-aware prompt polish",
     "sessionTree": "Open session tree overlay",
     "restoreQueue": "Restore queued message into composer",
     "stopOrDismiss": "Stop run / dismiss overlay",

@@ -6,13 +6,20 @@ import {
   useAnchoredMenuPosition,
   useDismissContextMenu,
 } from '@renderer/features/workspace/context-menu-shared'
-import type { AdbDeviceInfo, CanvasSurface, CanvasSurfaceKind } from '@shared/canvas-types'
+import type {
+  AdbDeviceInfo,
+  CanvasBoardDocumentV1,
+  CanvasBoardNode,
+  CanvasBoardPayload,
+  CanvasSurface,
+} from '@shared/canvas-types'
 import { CANVAS_TOOL_DEFS } from '@shared/canvas-tools'
 import {
   Boxes,
-  Columns2,
+  ExternalLink,
   FileCode2,
   FileText,
+  FolderOpen,
   GitFork,
   Image as ImageIcon,
   Layers,
@@ -33,85 +40,86 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { useUIStore } from '@renderer/stores/ui-store'
 import {
+  normalizeIncomingSurfaceToBoard,
   selectHiddenSessionCount,
   selectVisibleSurfaces,
   useCanvasStore,
 } from './canvas-store'
-import { DeviceStreamSurface } from './surfaces/device-stream-surface'
-import { DelegationTreeSurface } from './surfaces/delegation-tree-surface'
-import { SandboxHtmlSurface } from './surfaces/sandbox-html-surface'
-import { DiagramSurface, MarkdownSurface, UiBlockSurface } from './surfaces/ui-block-surface'
-import { ImageSurface } from './surfaces/image-surface'
-import { MediaSurface } from './surfaces/media-surface'
 import { SpatialBoardSurface } from './surfaces/spatial-board-surface'
-import { DEFAULT_NODE_SIZE } from './board-layout'
+import { computeBoardBounds, DEFAULT_NODE_SIZE } from './board-layout'
 import { inferMediaKindFromPath } from './media-playback'
+import {
+  getActiveCanvasSessionFile,
+  getActiveCanvasWorkspaceRoot,
+  isCanvasPopoutWindowMode,
+  openBoardDocumentInCanvas,
+} from './canvas-bridge'
 
-function SurfaceKindIcon({ kind, className }: { kind: CanvasSurfaceKind; className?: string }) {
-  switch (kind) {
-    case 'device-stream':
-      return <Smartphone className={className} />
-    case 'delegation-tree':
-      return <GitFork className={className} />
-    case 'ui-block':
-      return <Sparkles className={className} />
-    case 'html':
-      return <FileCode2 className={className} />
-    case 'diagram':
-      return <Boxes className={className} />
-    case 'image':
-      return <ImageIcon className={className} />
-    case 'media':
-      return <Music className={className} />
-    case 'board':
-      return <Layers className={className} />
-    default:
-      return <FileText className={className} />
+function BoardTabGlyph({ surface, className }: { surface: CanvasSurface; className?: string }) {
+  const bp = surface.kind === 'board' ? (surface.payload as CanvasBoardPayload) : null
+  const nodes = bp?.nodes ?? []
+  if (nodes.length === 1) {
+    switch (nodes[0].type) {
+      case 'device-stream':
+        return <Smartphone className={className} />
+      case 'delegation-tree':
+        return <GitFork className={className} />
+      case 'ui-block':
+        return <Sparkles className={className} />
+      case 'html':
+        return <FileCode2 className={className} />
+      case 'diagram':
+        return <Boxes className={className} />
+      case 'image':
+        return <ImageIcon className={className} />
+      case 'audio':
+      case 'video':
+        return <Music className={className} />
+      case 'note':
+        return <FileText className={className} />
+      default:
+        return <Layers className={className} />
+    }
   }
+  return <Layers className={className} />
 }
 
 function SurfaceBody({ surface }: { surface: CanvasSurface }) {
-  switch (surface.kind) {
-    case 'device-stream':
-      return <DeviceStreamSurface surface={surface} />
-    case 'delegation-tree':
-      return <DelegationTreeSurface surface={surface} />
-    case 'ui-block':
-      return <UiBlockSurface surface={surface} />
-    case 'html':
-      return <SandboxHtmlSurface surface={surface} />
-    case 'diagram':
-      return <DiagramSurface surface={surface} />
-    case 'markdown':
-      return <MarkdownSurface surface={surface} />
-    case 'image':
-      return <ImageSurface surface={surface} />
-    case 'media':
-      return <MediaSurface surface={surface} />
-    case 'board':
-      return <SpatialBoardSurface surface={surface} />
-    default:
-      return null
-  }
+  const unifiedSurface = useMemo<CanvasSurface>(() => {
+    if (surface.kind === 'board') return surface
+    return {
+      ...surface,
+      kind: 'board',
+      payload: normalizeIncomingSurfaceToBoard(
+        surface.kind,
+        surface.title,
+        surface.payload,
+        surface.source === 'user' ? 'user' : 'ai',
+      ),
+    }
+  }, [surface])
+  return <SpatialBoardSurface surface={unifiedSurface} />
 }
 
-export function CanvasPanel() {
+export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean } = {}) {
   const { t } = useTranslation()
   const allSurfaces = useCanvasStore((s) => s.surfaces)
   const activeSurfaceId = useCanvasStore((s) => s.activeSurfaceId)
-  const layoutMode = useCanvasStore((s) => s.layoutMode)
   const showAllSessions = useCanvasStore((s) => s.showAllSessions)
   const protocolDrawerOpen = useCanvasStore((s) => s.protocolDrawerOpen)
+  const popoutOpen = useCanvasStore((s) => s.popoutOpen)
+  const mirroredSessionFile = useCanvasStore((s) => s.mirroredSessionFile)
   const presentSurface = useCanvasStore((s) => s.presentSurface)
+  const updateSurface = useCanvasStore((s) => s.updateSurface)
   const selectSurface = useCanvasStore((s) => s.selectSurface)
   const removeSurface = useCanvasStore((s) => s.removeSurface)
   const togglePinSurface = useCanvasStore((s) => s.togglePinSurface)
-  const setLayoutMode = useCanvasStore((s) => s.setLayoutMode)
   const setShowAllSessions = useCanvasStore((s) => s.setShowAllSessions)
   const setProtocolDrawerOpen = useCanvasStore((s) => s.setProtocolDrawerOpen)
   const clearNonPinned = useCanvasStore((s) => s.clearNonPinned)
 
-  const historySessionFile = useUIStore((s) => s.historySessionFile)
+  const uiSessionFile = useUIStore((s) => s.historySessionFile)
+  const historySessionFile = isPopoutHost || isCanvasPopoutWindowMode() ? mirroredSessionFile : uiSessionFile
   const stageExpand = useUIStore((s) => s.canvasChatExpand)
   const canvasHeaderMode = useUIStore((s) => s.uiCustomization.shellCanvasHeaderMode)
 
@@ -139,9 +147,39 @@ export function CanvasPanel() {
     surfaces.length > 0 &&
     (canvasHeaderMode === 'always' ||
       (canvasHeaderMode === 'multi-only' &&
-        (surfaces.length > 1 || layoutMode === 'grid' || protocolDrawerOpen || hiddenOtherSessionCount > 0 || showAllSessions)))
+        (surfaces.length > 1 || protocolDrawerOpen || hiddenOtherSessionCount > 0 || showAllSessions)))
+
+  const nextNonOverlappingPosition = (targetBoard: CanvasSurface): { x: number; y: number } => {
+    const bp = targetBoard.payload as CanvasBoardPayload
+    const bounds = computeBoardBounds(bp.nodes ?? [])
+    if (!bounds) return { x: 40, y: 40 }
+    return { x: Math.round(bounds.maxX + 36), y: Math.round(bounds.minY) }
+  }
 
   const mountLiveDelegationTree = () => {
+    setMoreMenuOpen(false)
+    if (activeSurface?.kind === 'board') {
+      const bp = activeSurface.payload as CanvasBoardPayload
+      const existingNode = (bp.nodes ?? []).find((n) => n.type === 'delegation-tree')
+      if (existingNode) {
+        updateSurface(activeSurface.id, { focusNodeId: existingNode.id })
+        return
+      }
+      const pos = nextNonOverlappingPosition(activeSurface)
+      const node: CanvasBoardNode = {
+        id: `delegation-${Date.now().toString(36)}`,
+        type: 'delegation-tree',
+        x: pos.x,
+        y: pos.y,
+        w: DEFAULT_NODE_SIZE['delegation-tree'].w,
+        h: DEFAULT_NODE_SIZE['delegation-tree'].h,
+        title: t('canvas:liveDelegationTree'),
+        delegationPayload: { source: 'live', title: t('canvas:liveDelegationTree') },
+        trustScope: 'user',
+      }
+      updateSurface(activeSurface.id, { upsertNodes: [node], focusNodeId: node.id })
+      return
+    }
     presentSurface({
       id: 'live-delegation-tree',
       title: t('canvas:liveDelegationTree'),
@@ -151,7 +189,6 @@ export function CanvasPanel() {
       sessionFile: historySessionFile ?? null,
       focus: true,
     })
-    setMoreMenuOpen(false)
   }
 
   const createSpatialBoard = () => {
@@ -159,12 +196,58 @@ export function CanvasPanel() {
       id: `board-${Date.now().toString(36)}`,
       title: t('canvas:panel.spatialBoardTitle'),
       kind: 'board',
-      payload: { layout: 'free', nodes: [], edges: [] },
+      payload: { layout: 'free', nodes: [], edges: [], strokes: [] },
       source: 'user',
       sessionFile: historySessionFile ?? null,
       focus: true,
     })
     setMoreMenuOpen(false)
+  }
+
+  const pickOpenCanvasBoardFile = async () => {
+    setMoreMenuOpen(false)
+    try {
+      const res = await ipcClient.invoke('canvas.board.pickOpen', {
+        workspaceRoot: getActiveCanvasWorkspaceRoot(),
+      })
+      if (res?.cancelled) return
+      if (!res?.ok || !res.document) {
+        toast.error(t('canvas:fileReadFailed', { error: String(res?.error || 'open_failed') }))
+        return
+      }
+      openBoardDocumentInCanvas(res.document as CanvasBoardDocumentV1, { reveal: false })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const openPopoutWindow = async () => {
+    setMoreMenuOpen(false)
+    const cs = useCanvasStore.getState()
+    const ui = useUIStore.getState()
+    try {
+      await ipcClient.invoke('canvas.popout.open', {
+        surfaces: cs.surfaces,
+        activeSurfaceId: cs.activeSurfaceId,
+        showAllSessions: cs.showAllSessions,
+        workspaceRoot: getActiveCanvasWorkspaceRoot(),
+        sessionFile: getActiveCanvasSessionFile(),
+        aiRunState: {
+          running: Boolean(ui.streamingAssistantId || ui.runState.status === 'running'),
+          updatedAt: Date.now(),
+        },
+      })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const recallFromPopout = async () => {
+    try {
+      await ipcClient.invoke('canvas.popout.close', {})
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
   }
 
   const mountLocalMediaPaths = async (paths: string[]) => {
@@ -186,43 +269,31 @@ export function CanvasPanel() {
       toast.error(t('canvas:panel.unsupportedMediaFiles'))
       return
     }
-    if (registered.length === 1) {
-      const item = registered[0]
-      presentSurface({
-        id: `media-${Date.now().toString(36)}`,
-        title: item.fileName,
-        kind: item.mediaKind === 'image' ? 'image' : 'media',
-        payload:
-          item.mediaKind === 'image'
-            ? { mode: 'single', filePath: item.absPath }
-            : {
-                mode: 'single',
-                mediaKind: item.mediaKind,
-                filePath: item.absPath,
-                title: item.fileName,
-                trustScope: 'user',
-              },
-        source: 'user',
-        sessionFile: historySessionFile ?? null,
-        focus: true,
-      })
+    const newNodes = registered.map((item, idx) => ({
+      id: `${item.mediaKind}-${Date.now().toString(36)}-${idx}`,
+      type: item.mediaKind,
+      w: DEFAULT_NODE_SIZE[item.mediaKind].w,
+      h: DEFAULT_NODE_SIZE[item.mediaKind].h,
+      title: item.fileName,
+      filePath: item.absPath,
+      trustScope: 'user' as const,
+    }))
+    // Unified Board-first model: if the active surface is already a board, append cleanly onto it;
+    // otherwise create a single spatial board (1 file auto-fits cleanly; dropping more adds side-by-side).
+    if (activeSurface?.kind === 'board') {
+      updateSurface(activeSurface.id, { upsertNodes: newNodes })
       return
     }
     presentSurface({
       id: `board-${Date.now().toString(36)}`,
-      title: t('canvas:panel.mediaBoardTitle', { count: registered.length }),
+      title:
+        registered.length === 1
+          ? registered[0].fileName
+          : t('canvas:panel.mediaBoardTitle', { count: registered.length }),
       kind: 'board',
       payload: {
-        layout: 'grid',
-        nodes: registered.map((item, idx) => ({
-          id: `${item.mediaKind}-${idx + 1}`,
-          type: item.mediaKind,
-          w: DEFAULT_NODE_SIZE[item.mediaKind].w,
-          h: DEFAULT_NODE_SIZE[item.mediaKind].h,
-          title: item.fileName,
-          filePath: item.absPath,
-          trustScope: 'user' as const,
-        })),
+        layout: registered.length === 1 ? 'free' : 'grid',
+        nodes: newNodes,
         edges: [],
       },
       source: 'user',
@@ -246,23 +317,52 @@ export function CanvasPanel() {
   }
 
   const mountAdbDevice = (device: AdbDeviceInfo) => {
+    const devPayload = {
+      deviceName: device.model || device.serial,
+      serial: device.serial,
+      platform: 'android' as const,
+      resolution: device.resolution ?? { width: 1080, height: 2400 },
+      streamMode: 'adb-screencap' as const,
+      autoStream: true,
+      controlMode: 'control' as const,
+      battery: device.battery,
+      activeApp: device.activeApp,
+      status: 'connecting' as const,
+    }
+    if (activeSurface?.kind === 'board') {
+      const bp = activeSurface.payload as CanvasBoardPayload
+      const existingNode = (bp.nodes ?? []).find(
+        (n) => n.type === 'device-stream' && n.devicePayload?.serial === device.serial,
+      )
+      if (existingNode) {
+        updateSurface(activeSurface.id, { focusNodeId: existingNode.id })
+        setAdbPickerDevices(null)
+        setAdbScanError(null)
+        return
+      }
+      const pos = nextNonOverlappingPosition(activeSurface)
+      const node: CanvasBoardNode = {
+        id: `adb-${device.serial}`,
+        type: 'device-stream',
+        x: pos.x,
+        y: pos.y,
+        w: DEFAULT_NODE_SIZE['device-stream'].w,
+        h: DEFAULT_NODE_SIZE['device-stream'].h,
+        title: device.model || device.serial,
+        devicePayload: devPayload,
+        trustScope: 'user',
+      }
+      updateSurface(activeSurface.id, { upsertNodes: [node], focusNodeId: node.id })
+      setAdbPickerDevices(null)
+      setAdbScanError(null)
+      return
+    }
     presentSurface({
       id: `adb-${device.serial}`,
       title: device.model || device.serial,
       subtitle: device.serial,
       kind: 'device-stream',
-      payload: {
-        deviceName: device.model || device.serial,
-        serial: device.serial,
-        platform: 'android',
-        resolution: device.resolution ?? { width: 1080, height: 2400 },
-        streamMode: 'adb-screencap',
-        autoStream: true,
-        controlMode: 'control',
-        battery: device.battery,
-        activeApp: device.activeApp,
-        status: 'connecting',
-      },
+      payload: devPayload,
       source: 'user',
       pinned: true,
       sessionFile: historySessionFile ?? null,
@@ -348,12 +448,32 @@ export function CanvasPanel() {
               <button
                 type="button"
                 role="menuitem"
+                onClick={() => void pickOpenCanvasBoardFile()}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-foreground-secondary" />
+                <span>{t('canvas:panel.openCanvasFile', '打开 .canvas.json…')}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
                 onClick={() => void pickLocalMediaForCanvas()}
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
               >
                 <Music className="h-3.5 w-3.5 text-foreground-secondary" />
                 <span>{t('canvas:panel.mountLocalMediaMenu')}</span>
               </button>
+              {!isPopoutHost ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void openPopoutWindow()}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 text-foreground-secondary" />
+                  <span>{t('canvas:panel.popoutWindow', '弹出独立窗口')}</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 role="menuitem"
@@ -366,27 +486,18 @@ export function CanvasPanel() {
               <button
                 type="button"
                 role="menuitem"
+                disabled={adbScanning}
                 onClick={() => void scanAndConnectAdb()}
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-50"
               >
-                <Smartphone className="h-3.5 w-3.5 text-foreground-secondary" />
+                {adbScanning ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-foreground-secondary" />
+                ) : (
+                  <Smartphone className="h-3.5 w-3.5 text-foreground-secondary" />
+                )}
                 <span>{t('canvas:panel.connectAdb')}</span>
               </button>
               <div className="my-1 h-px bg-border/45" />
-              {surfaces.length > 0 ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setLayoutMode(layoutMode === 'grid' ? 'single' : 'grid')
-                    setMoreMenuOpen(false)
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
-                >
-                  <Columns2 className="h-3.5 w-3.5 text-foreground-secondary" />
-                  <span>{layoutMode === 'grid' ? t('canvas:panel.singleView') : t('canvas:panel.gridView')}</span>
-                </button>
-              ) : null}
               {hiddenOtherSessionCount > 0 || showAllSessions ? (
                 <button
                   type="button"
@@ -438,6 +549,48 @@ export function CanvasPanel() {
     </div>
   )
 
+  if (!isPopoutHost && popoutOpen) {
+    return (
+      <div
+        data-pi-slot="ai-canvas-panel"
+        data-canvas-popout-placeholder="true"
+        className="flex h-full min-h-0 flex-col items-center justify-center gap-3 bg-[var(--bg-base)] px-6 text-center"
+      >
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border/55 bg-[var(--bg-1)] text-foreground-secondary">
+          <ExternalLink className="h-4 w-4" />
+        </div>
+        <div>
+          <div className="text-[13px] font-medium text-foreground">
+            {t('canvas:panel.popoutActiveTitle', '画布已在独立窗口打开')}
+          </div>
+          <p className="mt-1 max-w-[280px] text-[12px] leading-relaxed text-foreground-secondary">
+            {t(
+              'canvas:panel.popoutActiveHint',
+              '可拖到副屏或数位屏全屏手写，所有批改与 AI 工具调用已自动路由到独立窗口。',
+            )}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void openPopoutWindow()}
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/65 bg-background px-3 text-[12px] font-medium text-foreground hover:bg-[var(--bg-hover)]"
+          >
+            <ExternalLink className="h-3.5 w-3.5 text-foreground-secondary" />
+            <span>{t('canvas:panel.focusPopout', '聚焦独立窗口')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void recallFromPopout()}
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-foreground px-3 text-[12px] font-medium text-background hover:opacity-90"
+          >
+            <span>{t('canvas:panel.recallPopout', '召回主窗口')}</span>
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div
       data-pi-slot="ai-canvas-panel"
@@ -485,7 +638,7 @@ export function CanvasPanel() {
             aria-label={t('canvas:panel.views')}
           >
             {surfaces.map((item) => {
-              const active = layoutMode === 'single' && activeSurface?.id === item.id
+              const active = activeSurface?.id === item.id
               return (
                 <div
                   key={item.id}
@@ -504,15 +657,12 @@ export function CanvasPanel() {
                       : 'text-foreground-secondary/80 hover:bg-foreground/[0.04] hover:text-foreground',
                   )}
                 >
-                  <SurfaceKindIcon kind={item.kind} className="h-3 w-3 shrink-0 opacity-70" />
+                  <BoardTabGlyph surface={item} className="h-3 w-3 shrink-0 opacity-70" />
                   <button
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    onClick={() => {
-                      selectSurface(item.id)
-                      if (layoutMode === 'grid') setLayoutMode('single')
-                    }}
+                    onClick={() => selectSurface(item.id)}
                     title={item.subtitle ? `${item.title} · ${item.subtitle}` : item.title}
                     className="min-w-0 flex-1 truncate text-left"
                   >
@@ -550,6 +700,15 @@ export function CanvasPanel() {
                 </div>
               )
             })}
+            <button
+              type="button"
+              onClick={createSpatialBoard}
+              title={t('canvas:panel.newSpatialBoard')}
+              aria-label={t('canvas:panel.newSpatialBoard')}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-foreground-secondary/75 transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
           </div>
 
           {/* Quiet right controls: other-sessions toggle + independent expand + overflow menu */}
@@ -569,26 +728,39 @@ export function CanvasPanel() {
                 {showAllSessions ? t('canvas:panel.all') : `+${hiddenOtherSessionCount}`}
               </button>
             ) : null}
-            <button
-              type="button"
-              onClick={() =>
-                useUIStore.setState((s) => ({
-                  canvasChatExpand: !s.canvasChatExpand,
-                  browserChatExpand: false,
-                  filesPreviewChatExpand: false,
-                }))
-              }
-              aria-pressed={stageExpand}
-              title={stageExpand ? t('canvas:panel.exitFullWidth') : t('canvas:panel.fullWidth')}
-              className={cn(
-                'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
-                stageExpand
-                  ? 'bg-foreground/[0.08] text-foreground'
-                  : 'text-foreground-secondary/75 hover:bg-foreground/[0.05] hover:text-foreground',
-              )}
-            >
-              <Maximize2 className="h-3 w-3" />
-            </button>
+            {!isPopoutHost ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void openPopoutWindow()}
+                  title={t('canvas:panel.popoutWindow', '弹出独立窗口（支持副屏与置顶）')}
+                  aria-label={t('canvas:panel.popoutWindow', '弹出独立窗口')}
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-foreground-secondary/75 transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    useUIStore.setState((s) => ({
+                      canvasChatExpand: !s.canvasChatExpand,
+                      browserChatExpand: false,
+                      filesPreviewChatExpand: false,
+                    }))
+                  }
+                  aria-pressed={stageExpand}
+                  title={stageExpand ? t('canvas:panel.exitFullWidth') : t('canvas:panel.fullWidth')}
+                  className={cn(
+                    'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
+                    stageExpand
+                      ? 'bg-foreground/[0.08] text-foreground'
+                      : 'text-foreground-secondary/75 hover:bg-foreground/[0.05] hover:text-foreground',
+                  )}
+                >
+                  <Maximize2 className="h-3 w-3" />
+                </button>
+              </>
+            ) : null}
             {renderOverflowMenu()}
           </div>
         </div>
@@ -670,21 +842,21 @@ export function CanvasPanel() {
       {/* Main Canvas Stage Content */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {surfaces.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+          <div className="flex h-full flex-col items-center justify-center gap-3.5 px-6 text-center">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border/45 bg-[var(--bg-1)] text-foreground-secondary">
               <Layers className="h-4.5 w-4.5" />
             </div>
             <div>
               <div className="text-[13px] font-medium text-foreground">{t('canvas:panel.emptyTitle')}</div>
-              <p className="mt-1 max-w-[280px] text-[12px] leading-relaxed text-foreground-secondary">
+              <p className="mt-1 max-w-[290px] text-[12px] leading-relaxed text-foreground-secondary">
                 {t('canvas:panel.emptyHint')}
               </p>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <div className="flex items-center justify-center gap-1.5">
               <button
                 type="button"
                 onClick={createSpatialBoard}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/55 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/60 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <Plus className="h-3.5 w-3.5 text-foreground-secondary" />
                 <span>{t('canvas:panel.newSpatialBoard')}</span>
@@ -692,40 +864,14 @@ export function CanvasPanel() {
               <button
                 type="button"
                 onClick={() => void pickLocalMediaForCanvas()}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/55 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/60 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <Music className="h-3.5 w-3.5 text-foreground-secondary" />
                 <span>{t('canvas:panel.mountLocalMedia')}</span>
               </button>
-              <button
-                type="button"
-                onClick={mountLiveDelegationTree}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/55 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
-              >
-                <GitFork className="h-3.5 w-3.5 text-foreground-secondary" />
-                <span>{t('canvas:liveDelegationTree')}</span>
-              </button>
-              <button
-                type="button"
-                disabled={adbScanning}
-                onClick={() => void scanAndConnectAdb()}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/55 bg-background px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
-              >
-                {adbScanning ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-foreground-secondary" />
-                ) : (
-                  <Smartphone className="h-3.5 w-3.5 text-foreground-secondary" />
-                )}
-                <span>{t('canvas:panel.connectAdbPhone')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setProtocolDrawerOpen(!protocolDrawerOpen)}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/45 bg-transparent px-2.5 text-[12px] text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground"
-              >
-                <Wrench className="h-3 w-3" />
-                <span>{t('canvas:panel.protocol')}</span>
-              </button>
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-border/45 bg-transparent">
+                {renderOverflowMenu()}
+              </div>
             </div>
             {hiddenOtherSessionCount > 0 ? (
               <button
@@ -739,47 +885,6 @@ export function CanvasPanel() {
             {adbScanError ? (
               <p className="max-w-[300px] text-[11px] leading-relaxed text-destructive/90">{adbScanError}</p>
             ) : null}
-          </div>
-        ) : layoutMode === 'grid' ? (
-          <div className="grid h-full auto-rows-[minmax(220px,1fr)] grid-cols-1 gap-3 overflow-y-auto p-3 xl:grid-cols-2">
-            {surfaces.map((item) => (
-              <div
-                key={item.id}
-                className={cn(
-                  'flex min-h-0 flex-col overflow-hidden rounded-xl border transition-colors',
-                  activeSurface?.id === item.id
-                    ? 'border-foreground/25'
-                    : 'border-border/45 hover:border-border',
-                )}
-              >
-                <div className="flex h-8 shrink-0 items-center justify-between border-b border-border/30 bg-[var(--bg-1)]/45 px-2.5 text-[11.5px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      selectSurface(item.id)
-                      setLayoutMode('single')
-                    }}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-medium text-foreground"
-                  >
-                    <SurfaceKindIcon kind={item.kind} className="h-3 w-3 shrink-0 opacity-70" />
-                    <span className="truncate">{item.title}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      selectSurface(item.id)
-                      setLayoutMode('single')
-                    }}
-                    className="text-[10.5px] text-foreground-secondary hover:text-foreground"
-                  >
-                    {t('canvas:panel.expand')}
-                  </button>
-                </div>
-                <div className="min-h-0 flex-1 overflow-hidden">
-                  <SurfaceBody surface={item} />
-                </div>
-              </div>
-            ))}
           </div>
         ) : activeSurface ? (
           <SurfaceBody surface={activeSurface} />

@@ -1,6 +1,6 @@
 const KEY = 'pi-desktop:shortcut-bindings'
 
-export type ShortcutId = 'commandPalette' | 'shortcuts' | 'completionNotification'
+export type ShortcutId = 'commandPalette' | 'shortcuts' | 'completionNotification' | 'promptPolish'
 
 export type ShortcutBinding = {
   key: string
@@ -14,6 +14,7 @@ const DEFAULTS: Record<ShortcutId, ShortcutBinding> = {
   commandPalette: { key: 'k', ctrl: true, meta: true, shift: false, alt: false },
   shortcuts: { key: '/', ctrl: true, meta: true, shift: false, alt: false },
   completionNotification: { key: 'n', ctrl: true, meta: true, shift: true, alt: false },
+  promptPolish: { key: 'p', ctrl: false, meta: false, shift: false, alt: true },
 }
 
 export function defaultShortcutBindings(): Record<ShortcutId, ShortcutBinding> {
@@ -27,6 +28,7 @@ export function readShortcutBindings(): Record<ShortcutId, ShortcutBinding> {
       commandPalette: raw.commandPalette || DEFAULTS.commandPalette,
       shortcuts: raw.shortcuts || DEFAULTS.shortcuts,
       completionNotification: raw.completionNotification || DEFAULTS.completionNotification,
+      promptPolish: raw.promptPolish || DEFAULTS.promptPolish,
     }
   } catch {
     return defaultShortcutBindings()

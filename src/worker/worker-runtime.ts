@@ -40,7 +40,7 @@ import { loadLlamaBuiltinExtension } from './worker-llama-extension.js'
 
 export type WorkerModelRuntime = Pick<
   ModelRuntime,
-  'getModel' | 'getModels' | 'getAvailable' | 'refresh' | 'getProviderAuthStatus' | 'listCredentials'
+  'getModel' | 'getModels' | 'getAvailable' | 'getAvailableSnapshot' | 'hasConfiguredAuth' | 'refresh' | 'getProviderAuthStatus' | 'listCredentials' | 'streamSimple'
 >
 
 export type WorkerMutableState = {
@@ -289,6 +289,16 @@ function piBuiltinExtensions(sdk: unknown): InlineExtension[] {
   return out
 }
 
+const modelSelectSyncExtension: InlineExtension = {
+  name: 'pi-desktop-model-select-sync',
+  hidden: true,
+  factory: (pi) => {
+    pi.on('model_select', () => {
+      emitSessionModelState()
+    })
+  },
+}
+
 function buildRuntimeFactory(): CreateAgentSessionRuntimeFactory {
   const sdk = st.sdk!
   return async ({ cwd, agentDir, sessionManager, sessionStartEvent }) => {
@@ -301,7 +311,7 @@ function buildRuntimeFactory(): CreateAgentSessionRuntimeFactory {
       agentDir,
       resourceLoaderOptions: {
         eventBus: st.sharedEventBus!,
-        extensionFactories: [...piBuiltinExtensions(sdk), ...llamaExt, codemodeStatsExtension, capabilitiesExtension, browserToolsExtension, canvasToolsExtension, modelRoutersExtension(agentDir), usageMetricsExtension],
+        extensionFactories: [...piBuiltinExtensions(sdk), ...llamaExt, modelSelectSyncExtension, codemodeStatsExtension, capabilitiesExtension, browserToolsExtension, canvasToolsExtension, modelRoutersExtension(agentDir), usageMetricsExtension],
         extensionsOverride: (result) => decorateQuestionnaireTools(result, cwd, () => st.uiBridge),
         skillsOverride: applySkillsOverride as never,
       },

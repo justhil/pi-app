@@ -24,15 +24,15 @@ describe('canvas follows the UI language', () => {
   })
 
   it.each([
-    ['en', 'The canvas is empty', 'Live delegation tree'],
-    ['ru', 'Холст пуст', 'Живое дерево делегирования'],
-    ['zh', '画布为空', '实时委派树'],
-    ['ja', 'キャンバスは空です', 'リアルタイム委任ツリー'],
-  ] as const)('renders the empty canvas in %s', async (lng, emptyTitle, treeButton) => {
+    ['en', 'The canvas is empty', 'New spatial board'],
+    ['ru', 'Холст пуст', 'Новая пространственная доска'],
+    ['zh', '画布为空', '新建空间画板'],
+    ['ja', 'キャンバスは空です', '新しい空間ボード'],
+  ] as const)('renders the streamlined empty canvas in %s', async (lng, emptyTitle, primaryButton) => {
     await i18n.changeLanguage(lng)
     render(<CanvasPanel />)
     expect(screen.getByText(emptyTitle)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: treeButton })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: primaryButton })).toBeInTheDocument()
   })
 
   it('labels the live delegation root and its count in English with plural forms', async () => {

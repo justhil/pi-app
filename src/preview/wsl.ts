@@ -27,6 +27,7 @@ import { queryUsageLogs, refreshUsageAsync, summarizeUsage } from '../main/usage
 import { readUsageRequestDetailFromFile } from '../main/usage-request-detail'
 import type { UsageLogSortField, UsageStopStatus } from '@shared/usage-summary'
 import { runPackageOp, type PackageOpRequest } from './package-ops'
+import { cancelPreviewPolish, startPreviewPolish } from './prompt-polish-ops'
 
 if (process.env[WORKER_STDIO_ENV] !== '1') throw new Error('WSL preview requires stdio mode')
 const distro = process.env[WORKER_WSL_DISTRO_ENV]
@@ -54,6 +55,8 @@ type WslPreviewRequest = WorkerIncomingMessage & {
     | 'usage.summary'
     | 'usage.logs'
     | 'usage.requestDetail'
+    | 'prompt.polish.start'
+    | 'prompt.polish.cancel'
   userDataDir: string
   sdkPath: string
   workspaceId?: string
@@ -249,6 +252,22 @@ async function handleRequest(message: WslPreviewRequest): Promise<void> {
         relativePath: String(message.relativePath || ''),
         newName: String(message.newName || ''),
       })
+    } else if (message.type === 'prompt.polish.start') {
+      const sdk = await import(message.sdkPath)
+      const m = message as unknown as Record<string, unknown>
+      startPreviewPolish(
+        sdk,
+        message.sdkPath,
+        m,
+        (chunk) => {
+          process.stdout.write(encodeWorkerFrame({ type: 'prompt-polish-stream', ...chunk }) + '\n')
+        },
+      )
+      result = { ok: true }
+    } else if (message.type === 'prompt.polish.cancel') {
+      const m = message as unknown as Record<string, unknown>
+      cancelPreviewPolish(String(m.polishId || ''))
+      result = { ok: true }
     } else if (message.type === 'fs.search') {
       result = await workspaceFsSearch({
         workspaceRoot: String(message.workspaceRoot || message.cwd || '/'),

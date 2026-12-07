@@ -51,7 +51,18 @@
     "collapse": "收起",
     "expand": "展开",
     "emptyTitle": "画布为空",
-    "emptyHint": "对话中 Agent 投射的设备画面、任务拓扑、图表、图片和原型会按会话呈现在这里，也可直接零 Token 手动挂载。"
+    "emptyHint": "支持空间画板（自由排布图片、音视频、便签与图表）与交互原型 / 文档舞台，拖入本地文件或由 Agent 投射即可使用。",
+    "openCanvasFile": "打开 .canvas.json…",
+    "popoutWindow": "弹出独立窗口",
+    "popoutWindowTitle": "pi Desktop · 独立画布",
+    "popoutActiveTitle": "画布已在独立窗口打开",
+    "popoutActiveHint": "可拖到副屏或数位屏全屏手写，所有批改与 AI 工具调用已自动路由到独立窗口。",
+    "focusPopout": "聚焦独立窗口",
+    "recallPopout": "召回主窗口",
+    "alwaysOnTop": "置顶",
+    "alwaysOnTopActive": "已置顶",
+    "pinAlwaysOnTop": "窗口置顶（浮在网课/PDF 上方）",
+    "unpinAlwaysOnTop": "取消窗口置顶"
   },
   "viewport": {
     "zoomOut": "缩小",

@@ -1,6 +1,15 @@
+import { BrowserWindow } from 'electron'
 import { registerHandler } from '../registry'
 import { getMainWindow } from '../../window'
 import { handleCloseDecision, handleCloseDecisionShown } from '../../window-close-guard'
+
+function targetWindowFromEvent(sender?: Electron.WebContents): BrowserWindow | null {
+  if (sender) {
+    const win = BrowserWindow.fromWebContents(sender)
+    if (win && !win.isDestroyed()) return win
+  }
+  return getMainWindow()
+}
 
 export function registerWindowControlHandlers(): void {
   registerHandler('ipc:window:close-decision', async (req) => {
@@ -15,13 +24,14 @@ export function registerWindowControlHandlers(): void {
     handleCloseDecisionShown()
     return { ok: true }
   })
-  registerHandler('ipc:window:minimize', async () => {
-    getMainWindow()?.minimize()
+
+  registerHandler('ipc:window:minimize', async (_req, event) => {
+    targetWindowFromEvent(event?.sender)?.minimize()
     return { ok: true }
   })
 
-  registerHandler('ipc:window:maximize', async () => {
-    const win = getMainWindow()
+  registerHandler('ipc:window:maximize', async (_req, event) => {
+    const win = targetWindowFromEvent(event?.sender)
     if (!win) return { maximized: false }
     if (win.isMaximized()) {
       win.unmaximize()
@@ -31,12 +41,12 @@ export function registerWindowControlHandlers(): void {
     return { maximized: true }
   })
 
-  registerHandler('ipc:window:close', async () => {
-    getMainWindow()?.close()
+  registerHandler('ipc:window:close', async (_req, event) => {
+    targetWindowFromEvent(event?.sender)?.close()
     return { ok: true }
   })
 
-  registerHandler('ipc:window:isMaximized', async () => {
-    return { maximized: getMainWindow()?.isMaximized() ?? false }
+  registerHandler('ipc:window:isMaximized', async (_req, event) => {
+    return { maximized: targetWindowFromEvent(event?.sender)?.isMaximized() ?? false }
   })
 }

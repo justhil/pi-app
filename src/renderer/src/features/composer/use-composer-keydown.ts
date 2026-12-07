@@ -5,6 +5,7 @@ import type { WorkspaceFsSearchEntry } from '@shared/ipc-contract'
 import type { SlashCommand } from './composer-constants'
 import { applyThinkingLevel, nextThinkingLevel } from './thinking-level-actions'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { matchShortcut, readShortcutBindings } from '@renderer/lib/shortcut-bindings'
 import type { EditorCursorAdapter, useComposerInputHistory } from './use-composer-input-history'
 
 export function useComposerKeyDown(opts: {
@@ -35,6 +36,16 @@ export function useComposerKeyDown(opts: {
   sendCurrent: (o?: { queue?: 'steer' | 'followUp' }) => Promise<void>
   handleSend: () => Promise<void>
   runComposerAbort: (text: string) => Promise<void>
+  promptPolish?: {
+    isOverlayOpen: boolean
+    isBusy: boolean
+    status: string
+    trigger: () => Promise<void>
+    cancel: () => void
+    dismiss: () => void
+    accept: () => void
+    tryInterceptUndoRedo: (e: React.KeyboardEvent) => boolean
+  }
 }) {
   return useCallback(
     (e: React.KeyboardEvent) => {
@@ -59,9 +70,38 @@ export function useComposerKeyDown(opts: {
         sendCurrent,
         handleSend,
         runComposerAbort,
+        promptPolish,
       } = opts
       // 输入法正在组词时（含按 Enter 选词的瞬间），交给 IME 处理，不触发补全或发送
       if (e.nativeEvent.isComposing || e.keyCode === 229) return
+
+      // Intercept first Ctrl/⌘+Z immediately after accepting polish to restore exact original segments + chips.
+      if (promptPolish?.tryInterceptUndoRedo(e)) {
+        return
+      }
+
+      // Configurable prompt polish shortcut (default Alt+P).
+      if (promptPolish && matchShortcut(e.nativeEvent, readShortcutBindings().promptPolish)) {
+        e.preventDefault()
+        if (promptPolish.isBusy) promptPolish.cancel()
+        else void promptPolish.trigger()
+        return
+      }
+
+      // Prompt polish overlay keys take priority over aborting the running agent so Esc cancels polish first.
+      if (promptPolish?.isOverlayOpen && !fileCompletion.show && !showPopover) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          if (promptPolish.isBusy) promptPolish.cancel()
+          else promptPolish.dismiss()
+          return
+        }
+        if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && promptPolish.status === 'review_ready') {
+          e.preventDefault()
+          promptPolish.accept()
+          return
+        }
+      }
 
       const alt = e.altKey
       // Shift+Tab cycles the thinking level (pi TUI parity) when no completion list is open.

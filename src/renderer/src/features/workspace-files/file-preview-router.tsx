@@ -159,8 +159,27 @@ export function FilePreviewRouter({
   const openExternal = () => void ipcClient.invoke('shell.openPath', { path: absPath }).then((result) => {
     if (!result?.ok) toast.error(t('common:sidebar.revealFailed'))
   }).catch(() => toast.error(t('common:sidebar.revealFailed')))
+  const isCanvasBoardFile = Boolean(relativePath && relativePath.toLowerCase().endsWith('.canvas.json'))
   const wrap = (node: ReactNode) => (
     <div className={cn('flex min-h-0 min-w-0 flex-col', fill && 'flex-1')}>
+      {isCanvasBoardFile ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/45 bg-[var(--bg-1)]/75 px-3 py-1.5 text-[11.5px]">
+          <span className="truncate text-foreground-secondary">空间画板文档 (.canvas.json)</span>
+          <button
+            type="button"
+            onClick={() =>
+              void import('@renderer/features/canvas/canvas-bridge')
+                .then((m) => m.openCanvasBoardFileByPath(absPath, workspaceRoot))
+                .then((res) => {
+                  if (!res.ok) toast.error(res.error || '打开画板失败')
+                })
+            }
+            className="inline-flex h-6 shrink-0 items-center rounded-md bg-foreground px-2.5 text-[11px] font-medium text-background hover:opacity-90"
+          >
+            在画布中打开
+          </button>
+        </div>
+      ) : null}
       {truncated && !loading && (
         <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/40 px-3 py-2 text-[11px] text-foreground-secondary">
           <span>{t(maxBytes < WORKSPACE_TEXT_MAX_BYTES ? 'preview.truncated' : 'preview.previewLimit')}</span>
