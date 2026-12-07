@@ -475,5 +475,47 @@
       "wsl": "WSL 模式下请在 WSL 终端里运行 pi，用 /login 登录"
     },
     "importNotFound": "找不到这个文件"
+  },
+  "polish": {
+    "buttonTitle": "上下文感知提示词润色",
+    "buttonShort": "润色",
+    "panelLabel": "提示词润色预览",
+    "gathering": "正在整理上下文…",
+    "gatheringHint": "提取最近对话与工作区锚点，不改动主会话",
+    "analyzing": "正在推演四问深度分析…",
+    "analysisToggle": "四问深度分析（仅审阅，不写入输入框）",
+    "analysisLabel": "润色前四问深度分析",
+    "streaming": "正在润色提示词…",
+    "waitingFirstToken": "等待模型首字输出…",
+    "streamingHint": "按 Esc 仅取消润色，编辑原文自动中断",
+    "readyTitle": "润色完成（审阅后采纳）",
+    "readyHint": "Tab 采纳到输入框 · Esc 放弃 · 不会自动发送",
+    "errorTitle": "润色失败",
+    "styleGroup": "润色风格",
+    "styles": {
+      "concise": "精简",
+      "structured": "结构化",
+      "clarify": "消歧",
+      "deep": "深入"
+    },
+    "diff": "对比",
+    "retry": "重试",
+    "accept": "采纳",
+    "cancel": "取消",
+    "discard": "放弃",
+    "appliedNotice": "已写入润色内容（未发送）",
+    "restoreOriginal": "还原原文",
+    "anchorsRecovered": "已自动保留 {{count}} 处附件/代码锚点",
+    "skipSlash": "斜杠命令无需润色",
+    "skipShell": "Shell 命令（! / !!）无需润色",
+    "skipTooShort": "极短确认语或无文本草稿无需润色",
+    "errors": {
+      "noModel": "未检测到可用凭据的模型，请先在设置 → 模型中配置供应商。",
+      "modelNotFound": "设置的润色模型当前不可用，请检查模型配置或改回自动。",
+      "emptyOutput": "模型未返回有效润色文本，请重试。",
+      "timeout": "润色请求超时，请稍后重试或切换更快的模型。",
+      "cancelled": "已取消润色。",
+      "failed": "提示词润色失败，请重试。"
+    }
   }
 }

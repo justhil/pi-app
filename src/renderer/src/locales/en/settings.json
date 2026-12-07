@@ -110,6 +110,17 @@
     "langEn": "English",
     "langRu": "Русский",
     "langJa": "日本語",
+    "promptPolish": {
+      "title": "Prompt Polish",
+      "desc": "Rewrites composer drafts via a stateless sidecar stream without mutating session history or prompt cache.",
+      "modelLabel": "Polish model",
+      "modelDesc": "Pick a dedicated fast model, or keep Auto to reuse the current session model (without extended thinking) or a lightweight fallback.",
+      "modelAuto": "Auto (current session / lightweight)",
+      "styleLabel": "Default style",
+      "styleDesc": "Concise keeps everyday rewrites tight; switch to Deep when you want primary-source checks, edge-case rigor, and objective verification without scope creep.",
+      "includeContextLabel": "Include recent conversation & Git context",
+      "includeContextDesc": "Uses compact summaries of recent active-branch turns and changed file paths (400ms cap, no raw diffs)."
+    },
     "recentProjects": "Recent projects",
     "activeSessionsDrawer": "Sidebar active sessions drawer",
     "activeSessionsDrawerDesc": "Show running, unread, and last-hour sessions above Settings in the left sidebar.",
@@ -281,6 +292,7 @@
         "attach": "+ Attach file button",
         "tools": "Tools & cache menu",
         "purge": "Persona (Purge) toggle",
+        "polish": "Prompt polish button",
         "spacer": "Flexible spacer (left / right split)",
         "model": "Model & thinking strip",
         "metrics": "Context usage & tps"
@@ -343,6 +355,7 @@
         "composerAttachBtn": "Attach file button (+)",
         "composerToolsBtn": "Tools & cache button",
         "composerPurgeBtn": "Persona toggle button",
+        "composerPolishBtn": "Prompt polish button",
         "composerModelStrip": "Model & thinking strip",
         "composerModelChip": "Model picker chip",
         "composerThinkingChip": "Thinking level chip",

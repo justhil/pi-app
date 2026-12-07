@@ -53,7 +53,18 @@
     "collapse": "Collapse",
     "expand": "Expand",
     "emptyTitle": "The canvas is empty",
-    "emptyHint": "Device screens, task graphs, charts, images and prototypes the agent projects in a chat appear here per session. You can also mount them by hand at zero token cost."
+    "emptyHint": "Use the spatial board for images, audio, video, notes and diagrams, or focus interactive prototypes and docs here. Drop local files or let the agent project surfaces.",
+    "openCanvasFile": "Open .canvas.json…",
+    "popoutWindow": "Pop out window",
+    "popoutWindowTitle": "pi Desktop · Canvas Window",
+    "popoutActiveTitle": "Canvas is open in a separate window",
+    "popoutActiveHint": "Drag it to a second monitor or pen display; AI tool calls and grading automatically route there.",
+    "focusPopout": "Focus window",
+    "recallPopout": "Dock back",
+    "alwaysOnTop": "Pin on top",
+    "alwaysOnTopActive": "Pinned",
+    "pinAlwaysOnTop": "Keep window above lectures or PDFs",
+    "unpinAlwaysOnTop": "Disable always-on-top"
   },
   "viewport": {
     "zoomOut": "Zoom out",

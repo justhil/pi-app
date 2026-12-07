@@ -51,7 +51,18 @@
     "collapse": "折りたたむ",
     "expand": "展開",
     "emptyTitle": "キャンバスは空です",
-    "emptyHint": "チャットでエージェントが投影した端末画面、タスクグラフ、チャート、画像、プロトタイプがセッションごとに表示されます。トークン消費なしで手動追加もできます。"
+    "emptyHint": "画像・音声・動画・メモ・図表を並べる空間ボードと、プロトタイプやドキュメントのステージです。ローカルファイルをドロップするかエージェントから投影してください。",
+    "openCanvasFile": ".canvas.json を開く…",
+    "popoutWindow": "独立ウィンドウで開く",
+    "popoutWindowTitle": "pi Desktop · キャンバスウィンドウ",
+    "popoutActiveTitle": "キャンバスは独立ウィンドウで開いています",
+    "popoutActiveHint": "サブモニターや液タブへ移動でき、AI の添削やツール呼び出しも自動でルーティングされます。",
+    "focusPopout": "ウィンドウを表示",
+    "recallPopout": "メインに戻す",
+    "alwaysOnTop": "最前面",
+    "alwaysOnTopActive": "固定中",
+    "pinAlwaysOnTop": "講義や PDF の上に常に表示",
+    "unpinAlwaysOnTop": "最前面固定を解除"
   },
   "viewport": {
     "zoomOut": "縮小",

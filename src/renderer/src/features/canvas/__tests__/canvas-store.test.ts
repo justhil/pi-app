@@ -65,12 +65,14 @@ describe('AI Canvas store & tool call protocol', () => {
 
     const state = useCanvasStore.getState()
     expect(state.activeSurfaceId).toBe('live-adb')
-    expect(state.surfaces.find((s) => s.id === 'live-adb')).toMatchObject({
+    const created = state.surfaces.find((s) => s.id === 'live-adb')
+    expect(created).toMatchObject({
       title: 'Mi 15 ADB',
-      kind: 'device-stream',
+      kind: 'board',
       pinned: true,
       source: 'ai',
     })
+    expect((created?.payload as { nodes: Array<{ type: string }> }).nodes[0]?.type).toBe('device-stream')
     expect(useUIStore.getState().rightPanelCollapsed).toBe(false)
     expect(invokeMock).toHaveBeenCalledWith(
       'canvas.toolResponse',
@@ -143,11 +145,11 @@ describe('AI Canvas store & tool call protocol', () => {
       },
     })
 
-    const statsPayload = useCanvasStore.getState().surfaces.find((s) => s.id === 'stats-1')?.payload as {
-      props: { title: string; items: unknown[] }
+    const statsBoard = useCanvasStore.getState().surfaces.find((s) => s.id === 'stats-1')?.payload as {
+      nodes: Array<{ uiBlockPayload?: { props: { title: string; items: unknown[] } } }>
     }
-    expect(statsPayload.props.title).toBe('Updated Metrics')
-    expect(statsPayload.props.items).toHaveLength(1)
+    expect(statsBoard.nodes[0]?.uiBlockPayload?.props.title).toBe('Updated Metrics')
+    expect(statsBoard.nodes[0]?.uiBlockPayload?.props.items).toHaveLength(1)
 
     useCanvasStore.getState().presentSurface({
       id: 'dev-1',
@@ -179,14 +181,19 @@ describe('AI Canvas store & tool call protocol', () => {
       },
     })
 
-    const devAfterMarkers = useCanvasStore.getState().surfaces.find((s) => s.id === 'dev-1')?.payload as {
-      markers?: { id: string; x: number; label?: string }[]
-      frameDataUrl?: string
-      fps?: number
-      status?: string
+    const devBoardAfterMarkers = useCanvasStore.getState().surfaces.find((s) => s.id === 'dev-1')?.payload as {
+      nodes: Array<{
+        devicePayload?: {
+          markers?: { id: string; x: number; label?: string }[]
+          frameDataUrl?: string
+          fps?: number
+          status?: string
+        }
+      }>
     }
-    expect(devAfterMarkers.markers).toHaveLength(2)
-    expect(devAfterMarkers.markers?.find((m) => m.id === 'm1')).toMatchObject({ x: 0.5, label: 'Moved' })
+    const devAfterMarkers = devBoardAfterMarkers.nodes[0]?.devicePayload
+    expect(devAfterMarkers?.markers).toHaveLength(2)
+    expect(devAfterMarkers?.markers?.find((m) => m.id === 'm1')).toMatchObject({ x: 0.5, label: 'Moved' })
 
     useCanvasStore.getState().applyAdbFrame({
       type: 'canvas-adb-frame',
@@ -198,14 +205,19 @@ describe('AI Canvas store & tool call protocol', () => {
       at: Date.now(),
     })
 
-    const devAfterFrame = useCanvasStore.getState().surfaces.find((s) => s.id === 'dev-1')?.payload as {
-      frameDataUrl?: string
-      fps?: number
-      status?: string
+    const devBoardAfterFrame = useCanvasStore.getState().surfaces.find((s) => s.id === 'dev-1')?.payload as {
+      nodes: Array<{
+        devicePayload?: {
+          frameDataUrl?: string
+          fps?: number
+          status?: string
+        }
+      }>
     }
-    expect(devAfterFrame.frameDataUrl).toBe('data:image/png;base64,AAAA')
-    expect(devAfterFrame.fps).toBe(3.2)
-    expect(devAfterFrame.status).toBe('connected')
+    const devAfterFrame = devBoardAfterFrame.nodes[0]?.devicePayload
+    expect(devAfterFrame?.frameDataUrl).toBe('data:image/png;base64,AAAA')
+    expect(devAfterFrame?.fps).toBe(3.2)
+    expect(devAfterFrame?.status).toBe('connected')
   })
 
   it('captures a compressed screenshot when canvas_read specifies includeScreenshot:true', async () => {

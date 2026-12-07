@@ -2,6 +2,7 @@ import Store from 'electron-store'
 import type { BackgroundSettings } from '@shared/background'
 import type { CustomCssOverride, CustomTheme } from '@shared/custom-theme'
 import { defaultAgentPurgeConfig } from '@shared/agent-purge'
+import { DEFAULT_PROMPT_POLISH_CONFIG, type PromptPolishConfig } from '@shared/prompt-polish-types'
 import { DEFAULT_ICON_THEME, type IconTheme } from '@shared/icon-theme'
 import {
   DEFAULT_TIMELINE_MAX_AUTO_EXPANDED_TOOLS,
@@ -119,6 +120,8 @@ export interface StoreSchema {
   agentPurgeConfig: import('@shared/agent-purge').AgentPurgeConfig
   /** Sessions locked with Agent Purge on their first message (sessionFileKey → snapshot). */
   purgedSessions: Record<string, import('@shared/agent-purge').PurgedSessionRecord>
+  /** Context-aware prompt polish preferences (stateless rewrite model, style, context toggle). */
+  promptPolish: PromptPolishConfig
   /** Mobile remote gateway (off unless the user enables it in Settings → 手机连接). */
   remote?: import('./remote/auth-store').RemoteStoredConfig
   /** 每个 WSL 发行版解析出的用户环境（home / PATH / node …），见 wsl/wsl-env.ts */
@@ -196,6 +199,7 @@ const store = new Store<StoreSchema>({
     sessionCapabilities: {},
     agentPurgeConfig: defaultAgentPurgeConfig(),
     purgedSessions: {},
+    promptPolish: { ...DEFAULT_PROMPT_POLISH_CONFIG },
   },
 })
 

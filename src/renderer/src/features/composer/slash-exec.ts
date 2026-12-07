@@ -12,6 +12,7 @@ import { showRightPanelTab } from '@renderer/stores/right-dock-store'
 import { useExtensionUIStore } from '@renderer/stores/extension-ui-store'
 import { ensureAvailableModels } from '@renderer/lib/available-models-cache'
 import { commitSessionDisplayMeta } from '@renderer/lib/session-display-meta'
+import { trackPendingSessionConfig } from '@renderer/lib/session-config-barrier'
 import { sessionFilesEqual } from '@renderer/lib/session-file-key'
 import { enterBlankSession } from '@renderer/lib/blank-session-transition'
 import {
@@ -100,12 +101,15 @@ export async function executeSlashCommand(
           toast.success(i18n.t('composer:toast.modelSet', { model: requestedModel }))
           return true
         }
-        const response = await ipcClient.invoke('model.set', {
-          sessionId: '',
+        const response = await trackPendingSessionConfig(
           sessionFile,
-          provider,
-          modelId,
-        })
+          ipcClient.invoke('model.set', {
+            sessionId: '',
+            sessionFile,
+            provider,
+            modelId,
+          }),
+        )
         // Lands on the session the command ran in, even if the view switched while it awaited.
         useUIStore.getState().setSessionRunState(sessionFile, { model: response.modelId })
         commitSessionDisplayMeta(sessionFile, { model: response.modelId })
@@ -131,11 +135,14 @@ export async function executeSlashCommand(
         const sessionFile = store.historySessionFile
         const sessionKey = store.viewSessionKey ?? ''
         if (sessionFile) {
-          await ipcClient.invoke('thinkingLevel.set', {
-            sessionId: '',
+          await trackPendingSessionConfig(
             sessionFile,
-            level: arg,
-          })
+            ipcClient.invoke('thinkingLevel.set', {
+              sessionId: '',
+              sessionFile,
+              level: arg,
+            }),
+          )
         }
         commitSessionDisplayMeta(sessionFile, { thinkingLevel: arg })
         useUIStore.getState().setSessionRunState(sessionFile ?? sessionKey, { thinkingLevel: arg })

@@ -475,5 +475,47 @@
       "wsl": "WSL モードでは、WSL のターミナルで pi を開き、/login を実行してください"
     },
     "importNotFound": "指定されたファイルが見つかりません"
+  },
+  "polish": {
+    "buttonTitle": "コンテキスト対応プロンプト推敲",
+    "buttonShort": "推敲",
+    "panelLabel": "プロンプト推敲プレビュー",
+    "gathering": "コンテキストを収集中…",
+    "gatheringHint": "直近の会話とワークスペース情報を参照しています（セッション履歴は変更しません）",
+    "analyzing": "4つの深掘り観点を分析中…",
+    "analysisToggle": "推敲前の4問分析（確認用・入力欄には挿入されません）",
+    "analysisLabel": "推敲前の4問深掘り分析",
+    "streaming": "プロンプトを推敲中…",
+    "waitingFirstToken": "最初のトークンを待機中…",
+    "streamingHint": "Esc で推敲のみ中止します。入力欄を編集すると自動中止されます",
+    "readyTitle": "推敲が完了しました",
+    "readyHint": "Tab で入力欄に反映 · Esc で破棄 · 自動送信しません",
+    "errorTitle": "推敲に失敗しました",
+    "styleGroup": "推敲スタイル",
+    "styles": {
+      "concise": "簡潔",
+      "structured": "構造化",
+      "clarify": "明確化",
+      "deep": "深掘り"
+    },
+    "diff": "差分",
+    "retry": "再試行",
+    "accept": "反映",
+    "cancel": "中止",
+    "discard": "破棄",
+    "appliedNotice": "推敲結果を反映しました（未送信）",
+    "restoreOriginal": "元の文に戻す",
+    "anchorsRecovered": "添付・コードアンカーを {{count}} 件自動保護しました",
+    "skipSlash": "スラッシュコマンドは推敲の対象外です",
+    "skipShell": "シェルコマンド（! / !!）は推敲の対象外です",
+    "skipTooShort": "短い相づちや本文のない下書きは推敲の対象外です",
+    "errors": {
+      "noModel": "利用可能な認証済みモデルが見つかりません。「設定 → モデル」でプロバイダーを設定してください。",
+      "modelNotFound": "指定された推敲モデルが利用できません。別のモデルを選ぶか「自動」に戻してください。",
+      "emptyOutput": "モデルから有効な推敲結果が返りませんでした。再試行してください。",
+      "timeout": "推敲リクエストがタイムアウトしました。再試行するか高速なモデルを選択してください。",
+      "cancelled": "推敲を中止しました。",
+      "failed": "プロンプトの推敲に失敗しました。再試行してください。"
+    }
   }
 }

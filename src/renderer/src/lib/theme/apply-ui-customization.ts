@@ -30,6 +30,7 @@ export function applyUiCustomizationToDocument(raw: UiCustomization | unknown): 
   setOrRemoveDataAttr(root, 'data-composer-attach', cfg.composerAttachVisible ? 'visible' : 'hidden', 'visible')
   setOrRemoveDataAttr(root, 'data-composer-tools', cfg.composerToolsMode, d.composerToolsMode)
   setOrRemoveDataAttr(root, 'data-composer-purge', cfg.composerPurgeMode, d.composerPurgeMode)
+  setOrRemoveDataAttr(root, 'data-composer-polish', cfg.composerPolishMode, d.composerPolishMode)
   setOrRemoveDataAttr(root, 'data-composer-model-strip', cfg.composerModelStripMode, d.composerModelStripMode)
   setOrRemoveDataAttr(root, 'data-composer-metrics', cfg.composerMetricsMode, d.composerMetricsMode)
   setOrRemoveDataAttr(root, 'data-composer-tps', cfg.composerShowTps ? 'visible' : 'hidden', 'visible')

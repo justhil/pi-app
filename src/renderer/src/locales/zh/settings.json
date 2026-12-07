@@ -110,6 +110,17 @@
     "langEn": "English",
     "langRu": "Русский",
     "langJa": "日本語",
+    "promptPolish": {
+      "title": "提示词润色",
+      "desc": "走旁路无状态流式补全润色输入框草稿，绝不写入会话历史或破坏主会话 Prompt Cache。",
+      "modelLabel": "润色模型",
+      "modelDesc": "可指定独立快速模型；选「自动」时复用当前会话模型（关思考链）或回落轻量可用模型。",
+      "modelAuto": "自动（当前会话 / 轻量模型）",
+      "styleLabel": "默认风格",
+      "styleDesc": "推荐「精简」用于日常快速去歧义；需要严格一手核实、边界剖析与客观验收时可切至「深入」。",
+      "includeContextLabel": "附带最近对话与 Git 上下文",
+      "includeContextDesc": "读取当前分支最近数轮去噪摘要及变更文件名（超时自动跳过，不传完整 diff）。"
+    },
     "recentProjects": "最近项目",
     "activeSessionsDrawer": "侧边栏活跃会话抽屉",
     "activeSessionsDrawerDesc": "在左侧栏底部展示运行中、未读及近 1 小时内运行过的会话。",
@@ -281,6 +292,7 @@
         "attach": "+ 添加附件按钮",
         "tools": "工具与缓存菜单",
         "purge": "人设（Purge）开关",
+        "polish": "提示词润色按钮",
         "spacer": "弹性空白分隔（左 / 右分界）",
         "model": "模型与思考档位",
         "metrics": "上下文用量与速率"
@@ -343,6 +355,7 @@
         "composerAttachBtn": "添加附件按钮 (+)",
         "composerToolsBtn": "工具与缓存按钮",
         "composerPurgeBtn": "人设切换按钮",
+        "composerPolishBtn": "提示词润色按钮",
         "composerModelStrip": "模型与思考条容器",
         "composerModelChip": "模型选择按钮",
         "composerThinkingChip": "思考档位按钮",

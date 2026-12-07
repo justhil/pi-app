@@ -21,6 +21,7 @@ import {
   isSessionBusy,
   baseEvent,
   emit,
+  emitSessionModelState,
   currentSessionModelKey,
   listSessions,
   availableThinkingLevels,
@@ -71,8 +72,12 @@ export async function handleSetmodel(msg: WorkerIncomingMessage, reply: WorkerRe
     // Model bound to a thinking level (Settings → Models / picker "remember for this model").
     const bound = boundThinkingLevel(provider, modelId)
     if (bound && bound !== st.session.thinkingLevel) setSessionThinkingPreservingDefault(bound)
+    const leafId =
+      typeof st.session.sessionManager?.getLeafId === 'function'
+        ? (st.session.sessionManager.getLeafId() ?? null)
+        : undefined
     emit({ ...baseEvent(), type: 'run', phase: 'state', model: actualModel, thinkingLevel: st.session.thinkingLevel, availableThinkingLevels: availableThinkingLevels() })
-    reply({ type: 'setModel-done', modelId: actualModel })
+    reply({ type: 'setModel-done', modelId: actualModel, ...(leafId !== undefined ? { leafId } : {}) })
   } catch (e: unknown) {
     // setModel 在写默认之后才可能抛错（如 setThinkingLevel 重钳制）：同样还原默认。
     restoreGlobalDefault()
@@ -105,11 +110,15 @@ function setSessionThinkingPreservingDefault(level: string): void {
 
 export async function handleSetthinkinglevel(msg: WorkerIncomingMessage, reply: WorkerReply): Promise<void> {
         setSessionThinkingPreservingDefault(String(msg.level ?? ''))
+        const leafId =
+          typeof st.session?.sessionManager?.getLeafId === 'function'
+            ? (st.session.sessionManager.getLeafId() ?? null)
+            : undefined
         if (st.session) {
           const modelStr = currentSessionModelKey()
           emit({ ...baseEvent(), type: 'run', phase: 'state', model: modelStr, thinkingLevel: st.session.thinkingLevel, availableThinkingLevels: availableThinkingLevels() })
         }
-        reply({ type: 'setThinkingLevel-done' })
+        reply({ type: 'setThinkingLevel-done', ...(leafId !== undefined ? { leafId } : {}) })
         return
 }
 
@@ -150,11 +159,38 @@ export async function handleListsessions(msg: WorkerIncomingMessage, reply: Work
 }
 
 
+const METADATA_ONLY_ENTRY_TYPES = new Set([
+  'model_change',
+  'thinking_level_change',
+  'session_info',
+  'label',
+])
+
+function isOnlyMetadataAheadOfLeaf(
+  sm: NonNullable<typeof st.session>['sessionManager'],
+  targetLeafId: string | null,
+): boolean {
+  const currentLeafId = sm.getLeafId?.() ?? null
+  if (currentLeafId === targetLeafId) return true
+  const branch = typeof sm.getBranch === 'function' ? (sm.getBranch() as Array<{ id?: string; type?: string }>) : null
+  if (!Array.isArray(branch) || branch.length === 0) return false
+  if (targetLeafId === null) {
+    return branch.every((entry) => typeof entry?.type === 'string' && METADATA_ONLY_ENTRY_TYPES.has(entry.type))
+  }
+  const idx = branch.findIndex((entry) => entry?.id === targetLeafId)
+  if (idx < 0) return false
+  const tail = branch.slice(idx + 1)
+  return tail.length > 0 && tail.every((entry) => typeof entry?.type === 'string' && METADATA_ONLY_ENTRY_TYPES.has(entry.type))
+}
+
 function applyLeafOverrideToLiveSession(leafId: string | null | undefined): void {
   // Rebinding a running session must not discard its newly appended prompt or tool results.
   if (leafId === undefined || !st.session || isSessionBusy()) return
   try {
     const sm = st.session.sessionManager
+    // Do not roll back over freshly appended model_change / thinking_level_change metadata
+    // when a stale pre-setModel leaf override arrives (e.g. rewind -> change model -> send).
+    if (isOnlyMetadataAheadOfLeaf(sm, leafId)) return
     if (leafId === null) {
       sm.resetLeaf?.()
     } else if (typeof leafId === 'string' && leafId.length > 0) {
@@ -484,6 +520,11 @@ export async function handleNavigatetree(msg: WorkerIncomingMessage, reply: Work
             targetId.length > 0 &&
             beforeLeafId === targetId &&
             leafId === beforeLeafId
+          if (!result.cancelled) {
+            // Rewind preserves the live session's active model (pi CLI semantics); push it
+            // authoritatively so the composer cannot flash back to an older branch's disk model.
+            emitSessionModelState()
+          }
           reply({
             type: 'navigateTree-done',
             cancelled: result.cancelled,

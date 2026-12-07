@@ -110,6 +110,17 @@
     "langEn": "English",
     "langRu": "Русский",
     "langJa": "日本語",
+    "promptPolish": {
+      "title": "プロンプト推敲",
+      "desc": "メインセッションの履歴やプロンプトキャッシュを汚さず、独立したストリーミング補完で下書きを推敲します。",
+      "modelLabel": "推敲モデル",
+      "modelDesc": "高速モデルを個別に指定できます。「自動」では現在のセッションモデル（思考オフ）または軽量モデルを使用します。",
+      "modelAuto": "自動（現在のセッション／軽量モデル）",
+      "styleLabel": "既定のスタイル",
+      "styleDesc": "日常の推敲には「簡潔」、一次資料の確認・境界条件の検証・客観的な合格基準まで求めたいときは「深掘り」を選べます。",
+      "includeContextLabel": "直近の会話と Git コンテキストを含める",
+      "includeContextDesc": "アクティブ分岐の直近数ターンの要約と変更ファイル名を参照します（上限 400ms、diff 本文は送信しません）。"
+    },
     "recentProjects": "最近使ったプロジェクト",
     "activeSessionsDrawer": "サイドバーに最近のセッションを表示",
     "activeSessionsDrawerDesc": "実行中、未読、または直近 1 時間に使ったセッションを左サイドバーの「設定」の上に表示します。",
@@ -281,6 +292,7 @@
         "attach": "ファイル添付ボタン（+）",
         "tools": "ツールとキャッシュのメニュー",
         "purge": "ペルソナ挿入の切り替え（Purge）",
+        "polish": "プロンプト推敲ボタン",
         "spacer": "可変スペーサー（左右の区切り）",
         "model": "モデルと思考レベル",
         "metrics": "コンテキスト使用量と tps"
@@ -343,6 +355,7 @@
         "composerAttachBtn": "ファイル添付ボタン（+）",
         "composerToolsBtn": "ツールとキャッシュのボタン",
         "composerPurgeBtn": "ペルソナ挿入の切り替えボタン",
+        "composerPolishBtn": "プロンプト推敲ボタン",
         "composerModelStrip": "モデルと思考レベルの選択欄",
         "composerModelChip": "モデル選択ボタン",
         "composerThinkingChip": "思考レベル選択ボタン",

@@ -3,6 +3,7 @@ import type { AppUpdateAvailableInfo, AppUpdateDownloadProgress } from '@shared/
 import type { WorkerExitInfo } from '@renderer/lib/worker-exit-runtime'
 import type { BrowserEvent } from '@shared/browser-types'
 import type { CanvasEvent } from '@shared/canvas-types'
+import type { PromptPolishStreamEvent } from '@shared/prompt-polish-types'
 
 declare global {
   interface Window {
@@ -22,6 +23,7 @@ declare global {
       onGitWorkspaceChanged: (callback: (payload: { cwd: string }) => void) => () => void
       onBrowserEvent?: (callback: (event: BrowserEvent) => void) => () => void
       onCanvasEvent?: (callback: (event: CanvasEvent) => void) => () => void
+      onPromptPolishEvent?: (callback: (event: PromptPolishStreamEvent) => void) => () => void
       onCloseRequested?: (callback: (info: { isStreaming: boolean; terminals?: number }) => void) => () => void
       onNotificationOpenSession?: (
         callback: (payload: {
@@ -69,6 +71,11 @@ export function onBrowserEvent(callback: (event: BrowserEvent) => void): () => v
 export function onCanvasEvent(callback: (event: CanvasEvent) => void): () => void {
   if (!window.piDesktop?.onCanvasEvent) return () => {}
   return window.piDesktop.onCanvasEvent(callback)
+}
+
+export function onPromptPolishEvent(callback: (event: PromptPolishStreamEvent) => void): () => void {
+  if (!window.piDesktop?.onPromptPolishEvent) return () => {}
+  return window.piDesktop.onPromptPolishEvent(callback)
 }
 
 export function onWorkerExit(callback: (info: WorkerExitInfo) => void): () => void {

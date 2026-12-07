@@ -1,4 +1,5 @@
 import type {
+  CanvasBoardBackground,
   CanvasBoardEdge,
   CanvasBoardEdgeSide,
   CanvasBoardLayout,
@@ -9,8 +10,10 @@ import type {
   CanvasBoardPlace,
   CanvasBoardSpatialReport,
   CanvasBoardViewportState,
+  CanvasInkStroke,
   CanvasNodeRuntimeMeta,
 } from '@shared/canvas-types'
+import { normalizeInkStroke, summarizeInkRegions } from './ink-engine'
 
 export interface Rect {
   x: number
@@ -20,11 +23,16 @@ export interface Rect {
 }
 
 export const DEFAULT_NODE_SIZE: Record<CanvasBoardNodeType, { w: number; h: number }> = {
-  audio: { w: 340, h: 152 },
-  video: { w: 420, h: 296 },
-  image: { w: 340, h: 256 },
-  note: { w: 300, h: 184 },
-  group: { w: 740, h: 420 },
+  audio: { w: 360, h: 164 },
+  video: { w: 460, h: 316 },
+  image: { w: 420, h: 320 },
+  note: { w: 320, h: 200 },
+  diagram: { w: 560, h: 380 },
+  html: { w: 880, h: 600 },
+  'ui-block': { w: 540, h: 380 },
+  'device-stream': { w: 400, h: 680 },
+  'delegation-tree': { w: 620, h: 420 },
+  group: { w: 760, h: 440 },
 }
 
 const DEFAULT_GAP = 32
@@ -306,11 +314,25 @@ export function normalizeBoardPayload(raw: CanvasBoardPayload): CanvasBoardPaylo
   const edges = Array.isArray(raw.edges)
     ? raw.edges.filter((e) => e && e.id && nodeIdSet.has(e.from) && nodeIdSet.has(e.to))
     : []
+  const strokes = Array.isArray(raw.strokes)
+    ? raw.strokes.filter((s) => s && Array.isArray(s.points) && s.points.length > 0).map(normalizeInkStroke)
+    : []
+  const normalizedNodes = nodes.map((n) =>
+    Array.isArray(n.strokes) && n.strokes.length > 0
+      ? { ...n, strokes: n.strokes.filter((s) => s && Array.isArray(s.points) && s.points.length > 0).map(normalizeInkStroke) }
+      : n,
+  )
+  const expandedNodeId =
+    typeof raw.expandedNodeId === 'string' && nodeIdSet.has(raw.expandedNodeId)
+      ? raw.expandedNodeId
+      : null
   return {
     ...raw,
     layout,
-    nodes,
+    nodes: normalizedNodes,
     edges,
+    strokes,
+    expandedNodeId,
   }
 }
 
@@ -319,6 +341,13 @@ export interface BoardPatchInput {
   removeNodeIds?: string[]
   upsertEdges?: CanvasBoardEdge[]
   removeEdgeIds?: string[]
+  upsertStrokes?: CanvasInkStroke[]
+  removeStrokeIds?: string[]
+  clearAuthorStrokes?: 'ai' | 'user' | 'all'
+  replaceStrokes?: CanvasInkStroke[]
+  background?: CanvasBoardBackground
+  filePath?: string
+  expandedNodeId?: string | null
   autoLayout?: Exclude<CanvasBoardLayout, 'free'>
   focusNodeId?: string
 }
@@ -329,6 +358,7 @@ export function applyBoardPatch(
 ): CanvasBoardPayload {
   let nodes = [...(existing.nodes ?? [])]
   let edges = [...(existing.edges ?? [])]
+  let strokes = [...(existing.strokes ?? [])]
 
   if (Array.isArray(patch.removeNodeIds) && patch.removeNodeIds.length > 0) {
     const rm = new Set(patch.removeNodeIds)
@@ -372,6 +402,31 @@ export function applyBoardPatch(
     edges = [...byId.values()]
   }
 
+  if (Array.isArray(patch.replaceStrokes)) {
+    strokes = patch.replaceStrokes.filter((s) => s && Array.isArray(s.points) && s.points.length > 0).map(normalizeInkStroke)
+  } else {
+    if (patch.clearAuthorStrokes === 'all') {
+      strokes = []
+    } else if (patch.clearAuthorStrokes === 'ai') {
+      strokes = strokes.filter((s) => s.author !== 'ai')
+    } else if (patch.clearAuthorStrokes === 'user') {
+      strokes = strokes.filter((s) => s.author === 'ai')
+    }
+    if (Array.isArray(patch.removeStrokeIds) && patch.removeStrokeIds.length > 0) {
+      const rm = new Set(patch.removeStrokeIds)
+      strokes = strokes.filter((s) => !rm.has(s.id))
+    }
+    if (Array.isArray(patch.upsertStrokes) && patch.upsertStrokes.length > 0) {
+      const byId = new Map(strokes.map((s) => [s.id, s]))
+      for (const incoming of patch.upsertStrokes) {
+        if (!incoming || !Array.isArray(incoming.points) || incoming.points.length === 0) continue
+        const normalized = normalizeInkStroke(incoming)
+        byId.set(normalized.id, normalized)
+      }
+      strokes = [...byId.values()]
+    }
+  }
+
   const nextLayout = patch.autoLayout ?? existing.layout ?? 'free'
   nodes = layoutBoardNodes(nodes, nextLayout, {
     columns: existing.columns,
@@ -381,12 +436,24 @@ export function applyBoardPatch(
 
   const validIds = new Set(nodes.map((n) => n.id))
   edges = edges.filter((e) => validIds.has(e.from) && validIds.has(e.to))
+  const nextExpanded =
+    patch.expandedNodeId !== undefined
+      ? patch.expandedNodeId && validIds.has(patch.expandedNodeId)
+        ? patch.expandedNodeId
+        : null
+      : existing.expandedNodeId && validIds.has(existing.expandedNodeId)
+        ? existing.expandedNodeId
+        : null
 
   return {
     ...existing,
     layout: nextLayout,
     nodes,
     edges,
+    strokes,
+    expandedNodeId: nextExpanded,
+    ...(patch.background ? { background: { ...existing.background, ...patch.background } } : {}),
+    ...(patch.filePath !== undefined ? { filePath: patch.filePath } : {}),
     ...(patch.focusNodeId
       ? { focusNodeId: patch.focusNodeId, focusNonce: Date.now() }
       : {}),
@@ -601,10 +668,19 @@ export function computeBoardSpatialReport(
     })
     .map((n) => n.id)
 
+  const strokes = Array.isArray(payload.strokes) ? payload.strokes : []
+  const userStrokeCount = strokes.filter((s) => s.author !== 'ai').length
+  const aiStrokeCount = strokes.length - userStrokeCount
+  const inkRegions = strokes.length > 0 ? summarizeInkRegions(strokes, nodes, nodeRect) : []
+
   return {
     layout: payload.layout ?? 'free',
     nodeCount: nodes.length,
     edgeCount: edges.length,
+    strokeCount: strokes.length,
+    userStrokeCount,
+    aiStrokeCount,
+    ...(payload.filePath ? { canvasFilePath: payload.filePath } : {}),
     bounds,
     viewport,
     overlaps,
@@ -613,6 +689,7 @@ export function computeBoardSpatialReport(
     brokenMediaNodeIds,
     selectedNodeIds: [...selectedNodeIds],
     activePlayingNodeId,
+    ...(inkRegions.length > 0 ? { inkRegions } : {}),
     nodes: nodes.map((n) => {
       const r = nodeRect(n)
       return {

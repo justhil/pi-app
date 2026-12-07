@@ -6,6 +6,8 @@ import {
   rollbackDraftPurgeAfterSendFailure,
 } from '@renderer/lib/agent-purge-store'
 import { currentSessionCapabilities } from '@renderer/lib/session-capabilities'
+import { waitForPendingSessionConfig } from '@renderer/lib/session-config-barrier'
+import { getDisplayMetaGeneration } from '@renderer/lib/session-display-meta'
 
 export async function sendComposerPrompt(text: string): Promise<boolean> {
   const trimmed = text.trim()
@@ -19,11 +21,13 @@ export async function sendComposerPrompt(text: string): Promise<boolean> {
   let sessionFile = store.historySessionFile ?? undefined
   let sessionId = store.currentSessionId || ''
   try {
-    if (store.pendingNewSessionPlaceholder && store.currentWorkspace) {
+    if (isFirstTurnOfNewChat && store.currentWorkspace) {
       const { materializePendingNewSession } = await import('@renderer/lib/new-session')
       sessionFile = await materializePendingNewSession(store.currentWorkspace, trimmed)
       sessionId = ''
     }
+    await waitForPendingSessionConfig(sessionFile)
+    const expectedGeneration = getDisplayMetaGeneration()
     const bind = await ipcClient.invoke('prompt.send', {
       sessionId,
       sessionFile,
@@ -35,7 +39,7 @@ export async function sendComposerPrompt(text: string): Promise<boolean> {
       commitPurgedSessionAfterSend(sessionFile, bind?.purgedSession)
     }
     const { afterPromptSent } = await import('@renderer/lib/after-prompt-sent')
-    await afterPromptSent(bind)
+    await afterPromptSent(bind, { sessionFile, expectedGeneration })
     return true
   } catch (err) {
     rollbackDraftPurgeAfterSendFailure(agentPurge)

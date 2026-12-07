@@ -283,7 +283,231 @@ describe('AI Canvas spatial board & zero-copy media playback', () => {
     })
     fireEvent.click(screen.getByLabelText('放大查看图片'))
     expect(screen.getByRole('dialog', { name: '测试图' })).toBeInTheDocument()
-    fireEvent.keyDown(window, { key: 'Escape' })
+    // Clicking the dark backdrop around the image closes cleanly
+    const backdrop = document.querySelector('[data-board-lightbox-backdrop]') as HTMLElement
+    expect(backdrop).not.toBeNull()
+    fireEvent.click(backdrop)
     expect(screen.queryByRole('dialog')).toBeNull()
+
+    // Re-open and close via the explicit visible 关闭 button
+    fireEvent.click(screen.getByLabelText('放大查看图片'))
+    expect(screen.getByRole('dialog', { name: '测试图' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '关闭放大预览' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('supports double-clicking a note card to edit its markdown inline and double-clicking title to rename', () => {
+    const boardPayload = normalizeBoardPayload({
+      layout: 'free',
+      nodes: [
+        {
+          id: 'note-edit',
+          type: 'note',
+          x: 40,
+          y: 40,
+          w: 280,
+          h: 160,
+          title: '便签',
+          markdown: '双击或交给 AI 更新此卡片说明。',
+        },
+      ],
+    })
+    const surface: CanvasSurface = {
+      id: 'board-note-edit',
+      title: '便签编辑板',
+      kind: 'board',
+      payload: boardPayload,
+      source: 'user',
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    useCanvasStore.setState({ surfaces: [surface], activeSurfaceId: surface.id })
+    const { container } = render(<SpatialBoardSurface surface={surface} />)
+
+    // Double-click note body -> textarea appears, Ctrl+Enter saves updated markdown
+    const body = container.querySelector('[data-board-note-body="note-edit"]') as HTMLElement
+    expect(body).not.toBeNull()
+    fireEvent.doubleClick(body)
+    const textarea = container.querySelector('[data-board-note-editor="note-edit"]') as HTMLTextAreaElement
+    expect(textarea).not.toBeNull()
+    fireEvent.change(textarea, { target: { value: '已更新的**便签正文**' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true })
+
+    const updated = (useCanvasStore.getState().surfaces[0].payload as CanvasBoardPayload).nodes[0]
+    expect(updated.markdown).toBe('已更新的**便签正文**')
+
+    // Double-click title -> input appears, Enter renames node
+    fireEvent.doubleClick(screen.getByTitle('双击重命名'))
+    const titleInput = container.querySelector('[data-board-title-input="note-edit"]') as HTMLInputElement
+    expect(titleInput).not.toBeNull()
+    fireEvent.change(titleInput, { target: { value: '需求备忘' } })
+    fireEvent.keyDown(titleInput, { key: 'Enter' })
+
+    const renamed = (useCanvasStore.getState().surfaces[0].payload as CanvasBoardPayload).nodes[0]
+    expect(renamed.title).toBe('需求备忘')
+  })
+
+  it('pans the board via Ctrl+Left, middle-click, and Space+Left even when starting directly over a card element, while enforcing a 4px drag deadzone', () => {
+    const dispatchPointer = (
+      target: Element,
+      type: 'pointerdown' | 'pointermove' | 'pointerup',
+      init: { button?: number; ctrlKey?: boolean; shiftKey?: boolean; clientX?: number; clientY?: number },
+    ) => {
+      const ev = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: init.button ?? 0,
+        ctrlKey: init.ctrlKey ?? false,
+        shiftKey: init.shiftKey ?? false,
+        clientX: init.clientX ?? 0,
+        clientY: init.clientY ?? 0,
+      })
+      Object.defineProperty(ev, 'pointerId', { value: 1 })
+      fireEvent(target, ev)
+    }
+
+    const boardPayload = normalizeBoardPayload({
+      layout: 'free',
+      nodes: [
+        { id: 'n1', type: 'note', x: 60, y: 60, w: 280, h: 160, title: '说明卡', markdown: 'Hello canvas' },
+        { id: 'd1', type: 'diagram', x: 380, y: 60, w: 320, h: 200, title: '架构图', diagramFormat: 'svg', code: '<svg><rect width="20" height="20"/></svg>' },
+      ],
+    })
+    const surface: CanvasSurface = {
+      id: 'pan-over-elements',
+      title: '手势测试板',
+      kind: 'board',
+      payload: boardPayload,
+      source: 'user',
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    useCanvasStore.setState({ surfaces: [surface], activeSurfaceId: surface.id })
+    const { container } = render(<SpatialBoardSurface surface={surface} />)
+    const stage = container.querySelector('[data-board-stage]') as HTMLElement
+    const world = container.querySelector('[data-board-world]') as HTMLElement
+    const noteCard = container.querySelector('[data-board-node-id="n1"]') as HTMLElement
+    const diagramCard = container.querySelector('[data-board-node-id="d1"]') as HTMLElement
+    expect(stage).not.toBeNull()
+    expect(noteCard).not.toBeNull()
+    expect(diagramCard.querySelector('svg rect')).not.toBeNull()
+
+    const readPan = () => {
+      const m = /translate3d\((-?\d+)px,\s*(-?\d+)px/.exec(world.style.transform)
+      return m ? { x: Number(m[1]), y: Number(m[2]) } : null
+    }
+    const initial = readPan()!
+    expect(initial).not.toBeNull()
+
+    // 1. Ctrl + Left-click drag directly on top of the note card MUST pan the board, NOT move the card
+    dispatchPointer(noteCard, 'pointerdown', { button: 0, ctrlKey: true, clientX: 100, clientY: 100 })
+    dispatchPointer(stage, 'pointermove', { clientX: 180, clientY: 150 })
+    dispatchPointer(stage, 'pointerup', {})
+    const afterCtrlPan = readPan()!
+    expect(afterCtrlPan.x).toBe(initial.x + 80)
+    expect(afterCtrlPan.y).toBe(initial.y + 50)
+    expect((useCanvasStore.getState().surfaces[0].payload as CanvasBoardPayload).nodes[0].x).toBe(60)
+
+    // 2. Middle-click drag directly on top of the note body MUST also pan the board
+    const noteBody = noteCard.querySelector('[data-canvas-scrollable="true"]') as HTMLElement
+    dispatchPointer(noteBody, 'pointerdown', { button: 1, clientX: 200, clientY: 200 })
+    dispatchPointer(stage, 'pointermove', { clientX: 160, clientY: 240 })
+    dispatchPointer(stage, 'pointerup', {})
+    const afterMidPan = readPan()!
+    expect(afterMidPan.x).toBe(afterCtrlPan.x - 40)
+    expect(afterMidPan.y).toBe(afterCtrlPan.y + 40)
+
+    // 3. Space + Left-click drag over card pans the board
+    fireEvent.keyDown(window, { code: 'Space' })
+    dispatchPointer(noteCard, 'pointerdown', { button: 0, clientX: 150, clientY: 150 })
+    dispatchPointer(stage, 'pointermove', { clientX: 190, clientY: 120 })
+    dispatchPointer(stage, 'pointerup', {})
+    fireEvent.keyUp(window, { code: 'Space' })
+    const afterSpacePan = readPan()!
+    expect(afterSpacePan.x).toBe(afterMidPan.x + 40)
+    expect(afterSpacePan.y).toBe(afterMidPan.y - 30)
+
+    // 4. Micro-jitter click (< 4px) on title bar does NOT move the node
+    const titleBar = noteCard.querySelector('[data-board-node-titlebar="n1"]') as HTMLElement
+    dispatchPointer(titleBar, 'pointerdown', { button: 0, clientX: 100, clientY: 100 })
+    dispatchPointer(stage, 'pointermove', { clientX: 102, clientY: 101 })
+    dispatchPointer(stage, 'pointerup', {})
+    expect((useCanvasStore.getState().surfaces[0].payload as CanvasBoardPayload).nodes[0].x).toBe(60)
+
+    // 5. Real drag (>= 4px) on title bar DOES move the node cleanly
+    dispatchPointer(titleBar, 'pointerdown', { button: 0, clientX: 100, clientY: 100 })
+    dispatchPointer(stage, 'pointermove', { clientX: 160, clientY: 140 })
+    dispatchPointer(stage, 'pointerup', {})
+    const movedNode = (useCanvasStore.getState().surfaces[0].payload as CanvasBoardPayload).nodes.find((n) => n.id === 'n1')!
+    expect(movedNode.x).toBeGreaterThan(60)
+    expect(movedNode.y).toBeGreaterThan(60)
+  })
+
+  it('consolidates multi-item media boards and image galleries into unified spatial board surfaces automatically', () => {
+    const mediaBoard = useCanvasStore.getState().presentSurface({
+      id: 'legacy-media-board',
+      title: '多音频素材',
+      kind: 'media',
+      payload: {
+        mode: 'board',
+        items: [
+          { id: 'a1', mediaKind: 'audio', filePath: 'D:/a.mp3', title: 'A' },
+          { id: 'a2', mediaKind: 'video', filePath: 'D:/b.mp4', title: 'B' },
+        ],
+      },
+    })
+    expect(mediaBoard.kind).toBe('board')
+    expect((mediaBoard.payload as CanvasBoardPayload).nodes).toHaveLength(2)
+
+    const gallery = useCanvasStore.getState().presentSurface({
+      id: 'legacy-gallery',
+      title: '设计稿对比',
+      kind: 'image',
+      payload: {
+        mode: 'gallery',
+        images: [
+          { id: 'i1', filePath: 'D:/1.png', label: 'V1' },
+          { id: 'i2', filePath: 'D:/2.png', label: 'V2' },
+        ],
+      },
+    })
+    expect(gallery.kind).toBe('board')
+    expect((gallery.payload as CanvasBoardPayload).nodes).toHaveLength(2)
+  })
+
+  it('presents html & device-stream as spacious centered cards on the free board first, and expands/collapses cleanly while preserving card-attached strokes', () => {
+    const htmlBoard = useCanvasStore.getState().presentSurface({
+      id: 'proto-card',
+      title: '登录原型',
+      kind: 'html',
+      payload: {
+        mode: 'html',
+        html: '<div id="hello">Hello Prototype</div>',
+      },
+    })
+    expect(htmlBoard.kind).toBe('board')
+    const bp = htmlBoard.payload as CanvasBoardPayload
+    expect(bp.expandedNodeId).toBeNull()
+    expect(bp.nodes).toHaveLength(1)
+    expect(bp.nodes[0].type).toBe('html')
+    expect(bp.nodes[0].w).toBeGreaterThanOrEqual(800)
+
+    const { container, rerender } = render(<SpatialBoardSurface surface={htmlBoard} />)
+    // Starts on free board with interactive shield protecting drag/pan
+    expect(container.querySelector('[data-card-interactive-shield="primary"]')).not.toBeNull()
+    expect(container.querySelector('[data-expanded-card-stage]')).toBeNull()
+
+    // Click Expand `[⤢]` -> fills stage
+    fireEvent.click(screen.getByRole('button', { name: '展开 登录原型' }))
+    const afterExpand = useCanvasStore.getState().surfaces.find((s) => s.id === 'proto-card')!
+    expect((afterExpand.payload as CanvasBoardPayload).expandedNodeId).toBe('primary')
+
+    rerender(<SpatialBoardSurface surface={afterExpand} />)
+    expect(container.querySelector('[data-expanded-card-stage="primary"]')).not.toBeNull()
+
+    // Click `缩回画板` -> collapses back to free board
+    fireEvent.click(screen.getByRole('button', { name: '缩回空间画板' }))
+    const afterCollapse = useCanvasStore.getState().surfaces.find((s) => s.id === 'proto-card')!
+    expect((afterCollapse.payload as CanvasBoardPayload).expandedNodeId).toBeNull()
   })
 })

@@ -7,6 +7,14 @@ import { wslPathToWindows } from '@shared/wsl-path'
 import { resolvePathUnderWorkspace } from '../workspace-fs'
 import { getAgentRuntimeConfig } from '../wsl/runtime-config'
 import { getMainWindow } from '../window'
+import { wasJustWrittenByCanvas } from './canvas-board-files'
+
+type ExtraCanvasWindowGetter = () => Electron.BrowserWindow | null
+let extraCanvasWindowGetter: ExtraCanvasWindowGetter | null = null
+
+export function registerExtraCanvasWindowGetter(fn: ExtraCanvasWindowGetter): void {
+  extraCanvasWindowGetter = fn
+}
 
 const MAX_TEXT_BYTES = 2 * 1024 * 1024
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024
@@ -207,16 +215,25 @@ export async function watchCanvasFile(req: {
           workspaceRoot: entry.workspaceRoot,
           mode: entry.mode,
         }).then((res) => {
-          const win = getMainWindow()
-          if (!win || win.isDestroyed()) return
-          win.webContents.send(CANVAS_EVENT_CHANNEL, {
-            type: 'canvas-file-changed',
+          if (res.ok && res.content && wasJustWrittenByCanvas(entry.absPath, res.content)) {
+            return
+          }
+          const payload = {
+            type: 'canvas-file-changed' as const,
             watchId: entry.watchId,
             filePath: entry.filePath,
             ...(res.ok
               ? { content: res.content, dataUrl: res.dataUrl, mtimeMs: res.mtimeMs }
               : { error: res.error }),
-          })
+          }
+          for (const targetWin of [getMainWindow(), extraCanvasWindowGetter?.() ?? null]) {
+            if (!targetWin || targetWin.isDestroyed()) continue
+            try {
+              targetWin.webContents.send(CANVAS_EVENT_CHANNEL, payload)
+            } catch {
+              /* ignore disposed webContents */
+            }
+          }
         })
       }, WATCH_DEBOUNCE_MS)
     })

@@ -53,13 +53,12 @@ const BROWSER_DEFERRED_NOTE = [
 const PROMPTS: Partial<Record<CapabilityId, string>> = {
   'pi-ui': piUiPrompt.replace(/^<!--[\s\S]*?-->\s*/, '').trim(),
   canvas: [
-    '# AI Canvas',
-    'The canvas_* tools project persistent visual surfaces onto pi Desktop\'s right-side AI Canvas stage (scoped per session unless pinned).',
-    '- canvas_present({ id, title, kind, payload, focus?, pin? }) creates/replaces a surface. Kinds: "board" (spatial 2D multimodal canvas with path-referenced audio/video/image/note/group nodes + directed edges, auto-layout presets "row"|"column"|"grid"|"storyboard", and relative placement `place: { relativeTo, side, gap? }`), "media" (focused native zero-copy audio waveform / video player by local filePath), "ui-block", "delegation-tree", "device-stream", "image", "diagram", "html" (offline HTML or React JSX/TSX + Tailwind + lucide-react sandbox), "markdown".',
-    '- Always reference local audio/video/image assets via `filePath` (zero-copy HTTP 206 streaming, never inline base64). For multi-asset deliverables (storyboards, voiceovers + scripts + visuals, comparisons), prefer `kind: "board"` with `group` frames and `edges` to make structure explicit.',
-    '- canvas_update({ id, payloadPatch?, upsertNodes?, removeNodeIds?, upsertEdges?, removeEdgeIds?, autoLayout?, focusNodeId?, appendMarkers?, clearMarkers? }) patches incrementally without recreating the board.',
-    '- canvas_read({ id?, includeScreenshot? }) returns exact node geometry `(x,y,w,h)`, pairwise overlap alerts, relative spatial relations, live media duration/resolution/playback state, user cue markers & selection, plus an optional screenshot for visual self-check.',
-    '- canvas_close({ id? | all? }) closes surfaces.',
+    '# AI Canvas (Unified Spatial Boards)',
+    'The canvas_* tools manage persistent visual Canvas tabs in pi Desktop (scoped per session unless pinned; each tab is a unified 2D spatial board saved as a visible `.canvas.json` file).',
+    '- Unified Containment Model: every Canvas tab is a free 2D spatial board (`kind: "board"`) holding any mix of expandable cards (`nodes[]`): `note` (Markdown / exam problems / specs), `image` (single or `imageMode: "compare"` before/after slider), `audio` / `video` (zero-copy `filePath` streaming, never base64), `diagram` (`diagramFormat: "mermaid"|"svg"`), `html` (spacious centered HTML or React JSX/TSX + Tailwind + lucide-react interactive prototype card), `ui-block` (declarative widgets), `device-stream` (live Android ADB screen card), `delegation-tree` (live subagent topology card), and `group` frames, plus directed `edges[]` and layered vector `strokes[]`.',
+    '- Creating Tabs vs Updating Cards: call `canvas_present` with a new `id` to open a new Canvas board tab (shorthand `kind` values like `"html"`, `"diagram"`, `"markdown"`, `"image"`, `"device-stream"` automatically create a new board tab with a spacious centered card on the free board; users can expand any card `[⤢]` full-stage or write/lasso directly over it). Call `canvas_update` on an existing `id` to add/update cards (`upsertNodes` with `place: { relativeTo, side, gap? }`), connectors (`upsertEdges`), or AI grading annotations (`upsertStrokes` with `author: "ai", layer: "grading"`).',
+    '- Exam Grading & Sketch Review Loop: users write answers or sketches directly on the board (or inside an expanded card) and send a snapshot to you without leaving Canvas. Use `canvas_read({ id, includeScreenshot: true })` to inspect exact card coordinates and `inkRegions` occupied by user handwriting, then write feedback back onto the SAME board via `canvas_update` (place `rose`/`emerald` feedback notes beside questions avoiding `inkRegions`, and/or draw red checkmarks, circles, and arrows via `upsertStrokes`).',
+    '- canvas_close({ id? | all? }) closes Canvas tabs.',
   ].join('\n'),
   browser: [
     '# Built-in browser',

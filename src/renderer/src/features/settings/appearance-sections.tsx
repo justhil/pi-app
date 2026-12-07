@@ -301,7 +301,7 @@ function ToolbarOrder({ ui, onUiChange }: UiProps) {
           ) : isToolbarItemHidden(id, ui) ? null : (
             <span key={id} className="inline-flex items-center gap-1 rounded-md border border-border/65 bg-background px-1.5 py-0.5 text-foreground-secondary">
               <ToolbarItemIcon id={id} />
-              {!(id === 'purge' && ui.composerPurgeMode === 'icon') ? <span className="max-w-[90px] truncate">{shortName(id)}</span> : null}
+              {!(id === 'purge' && ui.composerPurgeMode === 'icon') && !(id === 'polish' && ui.composerPolishMode === 'icon') ? <span className="max-w-[90px] truncate">{shortName(id)}</span> : null}
             </span>
           ),
         )}

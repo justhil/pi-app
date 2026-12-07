@@ -1,0 +1,301 @@
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import type { BrowserWindow, OpenDialogOptions, SaveDialogOptions } from 'electron'
+import type { CanvasBoardDocumentV1, CanvasBoardPayload } from '@shared/canvas-types'
+import { resolveCanvasFilePath } from './canvas-file-service'
+import { resolvePathUnderWorkspace } from '../workspace-fs'
+import { getMainWindow } from '../window'
+
+const MAX_BOARD_DOC_BYTES = 16 * 1024 * 1024
+const FALLBACK_DIR = join(homedir(), '.pi', 'desktop', 'canvases')
+
+/** Track recent write hashes per absolute file path to avoid self-triggered file watcher echo loops. */
+const lastWrittenHashByPath = new Map<string, string>()
+
+function sha256(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex')
+}
+
+export function wasJustWrittenByCanvas(absPath: string, content: string): boolean {
+  const prev = lastWrittenHashByPath.get(resolve(absPath))
+  if (!prev) return false
+  return prev === sha256(content)
+}
+
+function sanitizeSlug(title: string): string {
+  const cleaned = title
+    .trim()
+    .toLowerCase()
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 42)
+  return cleaned || 'board'
+}
+
+function shortStableId(id: string): string {
+  const cleaned = id.replace(/[^a-zA-Z0-9_-]/g, '').slice(-10)
+  return cleaned || createHash('sha1').update(id).digest('hex').slice(0, 8)
+}
+
+function ensureCanvasExtension(filePath: string): string {
+  const lower = filePath.toLowerCase()
+  if (lower.endsWith('.canvas.json')) return filePath
+  if (lower.endsWith('.json')) return `${filePath.slice(0, -5)}.canvas.json`
+  return `${filePath}.canvas.json`
+}
+
+export function defaultCanvasBoardFilePath(input: {
+  id: string
+  title: string
+  workspaceRoot?: string | null
+}): string {
+  const fileName = `${sanitizeSlug(input.title)}-${shortStableId(input.id)}.canvas.json`
+  const ws = String(input.workspaceRoot ?? '').trim()
+  if (ws) {
+    return join(resolve(ws), '.pi-canvas', fileName)
+  }
+  return join(FALLBACK_DIR, fileName)
+}
+
+async function resolveSavePath(input: {
+  filePath?: string | null
+  id: string
+  title: string
+  workspaceRoot?: string | null
+}): Promise<{ ok: true; abs: string } | { ok: false; error: string }> {
+  const raw = String(input.filePath ?? '').trim()
+  if (!raw) {
+    return {
+      ok: true,
+      abs: defaultCanvasBoardFilePath({
+        id: input.id,
+        title: input.title,
+        workspaceRoot: input.workspaceRoot,
+      }),
+    }
+  }
+  const normalized = ensureCanvasExtension(raw)
+  const ws = String(input.workspaceRoot ?? '').trim()
+  if (!isAbsolute(normalized)) {
+    if (!ws) return { ok: false, error: 'missing_workspace_root' }
+    const resolved = await resolvePathUnderWorkspace(ws, normalized)
+    return resolved.ok ? { ok: true, abs: resolved.abs } : { ok: false, error: resolved.error }
+  }
+  // Allow saving inside workspace, ~/.pi, or an explicit user-chosen absolute path ending with .canvas.json
+  return { ok: true, abs: resolve(normalized) }
+}
+
+/**
+ * Atomically write a human-readable, Git-friendly `.canvas.json` board file
+ * (write to sibling `.tmp` then rename) so crashes never corrupt user handwriting.
+ */
+export async function saveCanvasBoardDocument(req: {
+  id: string
+  title: string
+  subtitle?: string
+  payload: CanvasBoardPayload
+  filePath?: string | null
+  workspaceRoot?: string | null
+}): Promise<{ ok: boolean; filePath?: string; bytes?: number; error?: string }> {
+  const target = await resolveSavePath({
+    filePath: req.filePath ?? req.payload.filePath,
+    id: req.id,
+    title: req.title,
+    workspaceRoot: req.workspaceRoot,
+  })
+  if (!target.ok) return { ok: false, error: target.error }
+
+  const abs = target.abs
+  const doc: CanvasBoardDocumentV1 = {
+    version: 1,
+    id: req.id,
+    title: req.title,
+    ...(req.subtitle ? { subtitle: req.subtitle } : {}),
+    updatedAt: Date.now(),
+    payload: {
+      ...req.payload,
+      filePath: abs,
+    },
+  }
+  const json = `${JSON.stringify(doc, null, 2)}\n`
+  const byteLen = Buffer.byteLength(json, 'utf8')
+  if (byteLen > MAX_BOARD_DOC_BYTES) {
+    return { ok: false, error: 'board_document_too_large' }
+  }
+
+  try {
+    await mkdir(dirname(abs), { recursive: true })
+    const tmpPath = `${abs}.${process.pid}.${Date.now()}.tmp`
+    await writeFile(tmpPath, json, 'utf8')
+    await rename(tmpPath, abs)
+    lastWrittenHashByPath.set(abs, sha256(json))
+    return { ok: true, filePath: abs, bytes: byteLen }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+function parseBoardDocumentJson(
+  raw: string,
+  absPath: string,
+): { ok: true; doc: CanvasBoardDocumentV1 } | { ok: false; error: string } {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { ok: false, error: 'invalid_json' }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'invalid_board_document' }
+  }
+  const obj = parsed as Record<string, unknown>
+
+  // Support v1 envelope ({ version: 1, id, title, payload: { nodes, edges, strokes } })
+  // and raw CanvasBoardPayload ({ nodes, edges, strokes }) for maximum interoperability.
+  if (obj.payload && typeof obj.payload === 'object' && !Array.isArray(obj.payload)) {
+    const p = obj.payload as CanvasBoardPayload
+    const fallbackTitle = basename(absPath).replace(/\.canvas\.json$/i, '') || 'Canvas Board'
+    return {
+      ok: true,
+      doc: {
+        version: 1,
+        id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `board-${shortStableId(absPath)}`,
+        title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : fallbackTitle,
+        ...(typeof obj.subtitle === 'string' ? { subtitle: obj.subtitle } : {}),
+        updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : Date.now(),
+        payload: {
+          ...p,
+          nodes: Array.isArray(p.nodes) ? p.nodes : [],
+          filePath: absPath,
+        },
+      },
+    }
+  }
+
+  if (Array.isArray(obj.nodes)) {
+    const fallbackTitle = basename(absPath).replace(/\.canvas\.json$/i, '') || 'Canvas Board'
+    return {
+      ok: true,
+      doc: {
+        version: 1,
+        id: `board-${shortStableId(absPath)}`,
+        title: fallbackTitle,
+        updatedAt: Date.now(),
+        payload: {
+          ...(obj as unknown as CanvasBoardPayload),
+          filePath: absPath,
+        },
+      },
+    }
+  }
+
+  return { ok: false, error: 'invalid_board_document' }
+}
+
+export async function openCanvasBoardDocument(req: {
+  filePath: string
+  workspaceRoot?: string | null
+  allowAnyPath?: boolean
+}): Promise<{ ok: boolean; filePath?: string; document?: CanvasBoardDocumentV1; error?: string }> {
+  const raw = String(req.filePath ?? '').trim()
+  if (!raw) return { ok: false, error: 'empty_path' }
+
+  let abs: string
+  if (req.allowAnyPath && isAbsolute(raw)) {
+    abs = resolve(raw)
+  } else {
+    const resolved = await resolveCanvasFilePath(raw, req.workspaceRoot)
+    if (!resolved.ok) {
+      if (isAbsolute(raw) && raw.toLowerCase().endsWith('.canvas.json')) {
+        abs = resolve(raw)
+      } else {
+        return { ok: false, error: resolved.error }
+      }
+    } else {
+      abs = resolved.abs
+    }
+  }
+
+  try {
+    const text = await readFile(abs, 'utf8')
+    if (Buffer.byteLength(text, 'utf8') > MAX_BOARD_DOC_BYTES) {
+      return { ok: false, error: 'board_document_too_large' }
+    }
+    const parsed = parseBoardDocumentJson(text, abs)
+    if (!parsed.ok) return { ok: false, error: parsed.error }
+    return { ok: true, filePath: abs, document: parsed.doc }
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+export async function pickOpenCanvasBoardFile(
+  ownerWindow?: BrowserWindow | null,
+  workspaceRoot?: string | null,
+): Promise<{ ok: boolean; cancelled?: boolean; filePath?: string; document?: CanvasBoardDocumentV1; error?: string }> {
+  const { dialog } = await import('electron')
+  const win = ownerWindow && !ownerWindow.isDestroyed() ? ownerWindow : getMainWindow()
+  const defaultPath = workspaceRoot ? join(resolve(workspaceRoot), '.pi-canvas') : FALLBACK_DIR
+  const opts: OpenDialogOptions = {
+    title: '打开空间画板 (.canvas.json)',
+    defaultPath,
+    properties: ['openFile'],
+    filters: [
+      { name: 'Pi Canvas Board', extensions: ['json'] },
+      { name: 'All Files', extensions: ['*'] },
+    ],
+  }
+  const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+  if (picked.canceled || picked.filePaths.length === 0) {
+    return { ok: true, cancelled: true }
+  }
+  const chosen = picked.filePaths[0]
+  if (extname(chosen).toLowerCase() !== '.json') {
+    return { ok: false, error: 'unsupported_extension' }
+  }
+  return openCanvasBoardDocument({ filePath: chosen, workspaceRoot, allowAnyPath: true })
+}
+
+export async function pickSaveCanvasBoardFile(
+  req: {
+    id: string
+    title: string
+    subtitle?: string
+    payload: CanvasBoardPayload
+    workspaceRoot?: string | null
+  },
+  ownerWindow?: BrowserWindow | null,
+): Promise<{ ok: boolean; cancelled?: boolean; filePath?: string; bytes?: number; error?: string }> {
+  const { dialog } = await import('electron')
+  const win = ownerWindow && !ownerWindow.isDestroyed() ? ownerWindow : getMainWindow()
+  const defaultPath =
+    req.payload.filePath ||
+    defaultCanvasBoardFilePath({
+      id: req.id,
+      title: req.title,
+      workspaceRoot: req.workspaceRoot,
+    })
+  const opts: SaveDialogOptions = {
+    title: '另存为空间画板 (.canvas.json)',
+    defaultPath,
+    filters: [{ name: 'Pi Canvas Board (.canvas.json)', extensions: ['json'] }],
+  }
+  const picked = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
+  if (picked.canceled || !picked.filePath) {
+    return { ok: true, cancelled: true }
+  }
+  return saveCanvasBoardDocument({
+    ...req,
+    filePath: ensureCanvasExtension(picked.filePath),
+  })
+}
