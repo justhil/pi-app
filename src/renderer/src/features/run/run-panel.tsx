@@ -5,6 +5,7 @@ import { formatThinkingChip } from '@renderer/lib/format-run-display'
 import {
   Wrench,
   AlertTriangle,
+  Clock,
 } from '@renderer/components/icons'
 import { useComposerMetrics } from '@renderer/features/composer/use-composer-metrics'
 import {
@@ -174,51 +175,66 @@ export function RunPanel() {
         {isRunning && effectiveActiveTool && (
           <div
             data-testid="run-panel-active-tool"
-            className="mt-2 flex items-start gap-1.5 rounded-md px-2 py-1.5"
-            style={{ background: 'color-mix(in srgb, var(--bg-2) 55%, transparent)' }}
+            className="mt-2.5 overflow-hidden rounded-lg border border-border/55 bg-[var(--bg-1)]/85"
           >
-            <Wrench className="mt-0.5 h-3 w-3 shrink-0 text-foreground-secondary/70" />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="min-w-0 truncate font-mono text-[11px] text-foreground/90">{effectiveActiveTool}</span>
-                {activeTimelineTools.length > 1 ? (
-                  <span className="shrink-0 rounded bg-foreground/[0.08] px-1 text-[10px] tabular-nums text-foreground-secondary">
-                    +{activeTimelineTools.length - 1}
-                  </span>
-                ) : null}
-                {activeToolElapsedLabel ? (
-                  <span
-                    data-testid="run-panel-active-tool-elapsed"
-                    className="ml-auto shrink-0 text-[10.5px] tabular-nums text-foreground-secondary"
-                  >
-                    {activeToolElapsedLabel}
-                  </span>
-                ) : null}
-              </div>
+            <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+              <Wrench className="h-3 w-3 shrink-0 text-foreground-secondary/75" strokeWidth={1.8} />
+              <span className="min-w-0 truncate font-mono text-[11.5px] font-medium text-foreground">
+                {effectiveActiveTool}
+              </span>
+              {activeTimelineTools.length > 1 ? (
+                <span className="shrink-0 rounded bg-foreground/[0.07] px-1 py-px text-[10px] tabular-nums text-foreground-secondary">
+                  +{activeTimelineTools.length - 1}
+                </span>
+              ) : null}
+              {activeToolElapsedLabel ? (
+                <span
+                  data-testid="run-panel-active-tool-elapsed"
+                  className="ml-auto shrink-0 rounded bg-foreground/[0.05] px-1.5 py-px font-mono text-[10.5px] tabular-nums text-foreground-secondary"
+                >
+                  {activeToolElapsedLabel}
+                </span>
+              ) : null}
+            </div>
+            <div className="border-t border-border/35 px-2.5 py-1.5">
               {effectiveActiveToolStatus ? (
-                <p className="mt-0.5 truncate text-[11px] text-foreground-secondary">{effectiveActiveToolStatus}</p>
+                <p
+                  className="truncate font-mono text-[11px] leading-[1.45] text-foreground-secondary"
+                  title={effectiveActiveToolStatus}
+                >
+                  {effectiveActiveToolStatus}
+                </p>
               ) : activeToolMeta.command ? (
-                <p className="mt-0.5 truncate font-mono text-[10.5px] text-foreground-secondary" title={activeToolMeta.command}>
+                <p
+                  className="truncate font-mono text-[11px] leading-[1.45] text-foreground-secondary"
+                  title={activeToolMeta.command}
+                >
                   {activeToolMeta.command}
                 </p>
               ) : (
-                <p className="mt-0.5 text-[11px] text-foreground-secondary/80">{t('run:status.waitingForToolResult')}</p>
+                <p className="text-[11px] leading-[1.45] text-foreground-secondary/75">
+                  {t('run:status.waitingForToolResult')}
+                </p>
               )}
-              {activeToolLongRunning ? (
-                <p
-                  data-testid="run-panel-long-tool-hint"
-                  className="mt-1 text-[10.5px] leading-snug text-amber-800/90 dark:text-amber-200/85"
-                >
+            </div>
+            {activeToolLongRunning ? (
+              <div
+                data-testid="run-panel-long-tool-hint"
+                className="flex items-center gap-1.5 border-t border-amber-500/20 bg-amber-500/[0.06] px-2.5 py-1.5 text-[10.5px] leading-snug text-amber-800/90 dark:text-amber-200/85"
+              >
+                <Clock className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.8} aria-hidden />
+                <span className="min-w-0 truncate">
                   {activeToolMeta.timeoutSec != null
                     ? t('run:status.longRunningToolWithTimeoutHint', { seconds: activeToolMeta.timeoutSec })
                     : t('run:status.longRunningToolHint')}
-                </p>
-              ) : activeToolMeta.timeoutSec != null ? (
-                <p className="mt-0.5 text-[10.5px] text-foreground-secondary/70">
-                  {t('run:status.toolTimeoutLabel', { seconds: activeToolMeta.timeoutSec })}
-                </p>
-              ) : null}
-            </div>
+                </span>
+              </div>
+            ) : activeToolMeta.timeoutSec != null ? (
+              <div className="flex items-center gap-1.5 border-t border-border/30 px-2.5 py-1 text-[10.5px] text-foreground-secondary/70">
+                <Clock className="h-2.5 w-2.5 shrink-0 opacity-65" strokeWidth={1.8} aria-hidden />
+                <span>{t('run:status.toolTimeoutLabel', { seconds: activeToolMeta.timeoutSec })}</span>
+              </div>
+            ) : null}
           </div>
         )}
         {/* Soft tool-error chip — muted amber, not destructive red banner */}

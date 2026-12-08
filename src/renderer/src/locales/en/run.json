@@ -9,8 +9,8 @@
     "runningToolNamed": "Running {{tool}}",
     "waitingForToolResult": "Waiting for tool result…",
     "toolTimeoutLabel": "Timeout {{seconds}}s",
-    "longRunningToolHint": "No timeout set · Click Stop or press Esc to cancel",
-    "longRunningToolWithTimeoutHint": "Timeout {{seconds}}s · Click Stop or press Esc to cancel",
+    "longRunningToolHint": "No timeout set · Esc to cancel",
+    "longRunningToolWithTimeoutHint": "Timeout {{seconds}}s · Esc to cancel",
     "waitingUi": "Waiting for input",
     "retrying": "Retrying",
     "stopping": "Stopping…"

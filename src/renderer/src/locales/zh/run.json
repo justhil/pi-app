@@ -9,8 +9,8 @@
     "runningToolNamed": "正在运行 {{tool}}",
     "waitingForToolResult": "等待工具返回结果…",
     "toolTimeoutLabel": "超时上限 {{seconds}} 秒",
-    "longRunningToolHint": "未设超时 · 点击停止或按 Esc 可中止当前命令",
-    "longRunningToolWithTimeoutHint": "超时上限 {{seconds}} 秒 · 点击停止或按 Esc 可提前中止",
+    "longRunningToolHint": "未设超时 · Esc 可中止",
+    "longRunningToolWithTimeoutHint": "超时上限 {{seconds}} 秒 · Esc 可中止",
     "waitingUi": "等待输入",
     "retrying": "重试中",
     "stopping": "停止中…"

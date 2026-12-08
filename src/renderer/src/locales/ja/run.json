@@ -9,8 +9,8 @@
     "runningToolNamed": "{{tool}} を実行中",
     "waitingForToolResult": "ツールの結果を待機中…",
     "toolTimeoutLabel": "タイムアウト {{seconds}} 秒",
-    "longRunningToolHint": "タイムアウト未設定 · 停止ボタンまたは Esc で中止できます",
-    "longRunningToolWithTimeoutHint": "タイムアウト {{seconds}} 秒 · 停止ボタンまたは Esc で中止できます",
+    "longRunningToolHint": "タイムアウト未設定 · Esc で中止",
+    "longRunningToolWithTimeoutHint": "タイムアウト {{seconds}} 秒 · Esc で中止",
     "waitingUi": "入力待ち",
     "retrying": "再試行中",
     "stopping": "停止中…"

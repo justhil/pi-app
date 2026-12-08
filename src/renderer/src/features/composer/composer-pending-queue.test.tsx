@@ -47,4 +47,14 @@ describe('ComposerPendingQueue steering controls & hints (#161)', () => {
     expect(screen.getByTestId('composer-queue-retrieve-btn')).toBeInTheDocument()
     expect(screen.queryByTestId('composer-queue-stop-btn')).toBeNull()
   })
+
+  it('compacts long clipboard image paths in queued previews while keeping surrounding text readable', () => {
+    useUIStore.setState({
+      pendingSteering: ['C:\\Users\\Administrator\\AppData\\Roaming\\pi-desktop\\clipboard-images\\shot.png check this UI'],
+    })
+
+    render(<ComposerPendingQueue canStop onRetrieve={vi.fn()} onStopAndEdit={vi.fn()} />)
+
+    expect(screen.getByText('[shot.png] check this UI')).toBeInTheDocument()
+  })
 })

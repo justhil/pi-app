@@ -2,8 +2,15 @@ import { useTranslation } from 'react-i18next'
 import { ListOrdered, Square, Undo2 } from '@renderer/components/icons'
 import { useUIStore } from '@renderer/stores/ui-store'
 
-function truncateLine(text: string, max = 120): string {
-  const normalized = text.replace(/\s+/g, ' ').trim()
+const IMAGE_PATH_RE = /(?:[a-zA-Z]:[\\/]|\/)[^\s"'<>|]+\.(?:png|jpe?g|gif|webp|bmp|svg)/gi
+
+/** Compact queued line for display: collapse noisy temp/clipboard image paths into `[filename]` while keeping prose crisp. */
+function formatQueuePreview(text: string, max = 140): string {
+  const shortened = text.replace(IMAGE_PATH_RE, (full) => {
+    const file = full.split(/[/\\]/).pop() || full
+    return `[${file}]`
+  })
+  const normalized = shortened.replace(/\s+/g, ' ').trim()
   if (normalized.length <= max) return normalized
   return `${normalized.slice(0, max)}…`
 }
@@ -37,26 +44,45 @@ export function ComposerPendingQueue({ onRetrieve, onStopAndEdit, canStop = fals
 
   const total = steering.length + followUp.length
   const hasSteering = steering.length > 0
+  const boundaryHint = activeTool
+    ? t('composer:steeringWaitingToolHint', { tool: activeTool })
+    : t('composer:steeringBoundaryHint')
 
   return (
     <div
-      className="composer-pending-queue mb-1.5 rounded-md border border-border/35 bg-[var(--bg-2)]/40 px-2.5 py-1.5 text-[12px] leading-snug text-foreground-secondary/75"
+      className="composer-pending-queue mb-2 overflow-hidden rounded-xl border border-border/55 bg-[var(--bg-1)]/90 text-[12px] leading-snug text-foreground-secondary shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
       aria-live="polite"
       aria-label={t('composer:queueAria', { count: total })}
     >
-      <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-foreground-secondary/70">
-        <ListOrdered className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-        <span>{t('composer:queueTitle', { count: total })}</span>
-        <div className="ml-auto flex items-center gap-1">
+      {/* Header: count + subtle status note + quiet action controls */}
+      <div className="flex items-center gap-2 border-b border-border/35 bg-[var(--bg-2)]/45 px-3 py-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <ListOrdered className="h-3 w-3 shrink-0 text-foreground-secondary/70" strokeWidth={1.8} aria-hidden />
+          <span className="shrink-0 text-[11px] font-medium text-foreground/85">
+            {t('composer:queueTitle', { count: total })}
+          </span>
+          {hasSteering ? (
+            <>
+              <span className="text-foreground-secondary/35" aria-hidden>·</span>
+              <span
+                className="min-w-0 truncate text-[11px] text-foreground-secondary/80"
+                title={boundaryHint}
+              >
+                {boundaryHint}
+              </span>
+            </>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
           {onRetrieve ? (
             <button
               type="button"
               data-testid="composer-queue-retrieve-btn"
-              className="inline-flex items-center gap-1 rounded border border-border/55 bg-background/70 px-1.5 py-0.5 text-[10.5px] font-medium text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground"
+              className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground"
               title={t('composer:queueRetrieveTooltip')}
               onClick={onRetrieve}
             >
-              <Undo2 className="h-2.5 w-2.5 shrink-0" aria-hidden />
+              <Undo2 className="h-3 w-3 shrink-0 opacity-75" strokeWidth={1.8} aria-hidden />
               <span>{t('composer:queueRetrieveBtn')}</span>
             </button>
           ) : null}
@@ -64,47 +90,45 @@ export function ComposerPendingQueue({ onRetrieve, onStopAndEdit, canStop = fals
             <button
               type="button"
               data-testid="composer-queue-stop-btn"
-              className="inline-flex items-center gap-1 rounded border border-destructive/30 bg-destructive/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium text-destructive transition-colors hover:bg-destructive/15"
+              className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-foreground-secondary transition-colors hover:bg-destructive/10 hover:text-destructive"
               title={t('composer:queueStopAndEditTooltip')}
               onClick={onStopAndEdit}
             >
-              <Square className="h-2.5 w-2.5 shrink-0 fill-current" aria-hidden />
+              <Square className="h-2.5 w-2.5 shrink-0 fill-current opacity-80" aria-hidden />
               <span>{t('composer:queueStopAndEditBtn')}</span>
             </button>
           ) : null}
         </div>
       </div>
-      <ul className="space-y-0.5">
+
+      {/* Queued items */}
+      <ul className="divide-y divide-border/25 px-3 py-1">
         {steering.map((msg, index) => (
-          <li key={`steer-${index}`} className="flex items-center gap-1.5 truncate font-mono text-[11px]">
+          <li key={`steer-${index}`} className="flex items-center gap-2 py-1 text-[12px]">
             <span
-              className="shrink-0 rounded bg-[color:var(--status-live)]/12 px-1 py-px text-[10px] font-medium text-[color:var(--status-live)]"
-              title={t('composer:steeringBoundaryHint')}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-foreground-secondary"
+              title={boundaryHint}
             >
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-live)]" aria-hidden />
               {t('composer:steeringBadge')}
             </span>
-            <span className="min-w-0 truncate text-foreground/85">{truncateLine(msg)}</span>
+            <span className="min-w-0 flex-1 truncate text-foreground/90" title={msg}>
+              {formatQueuePreview(msg)}
+            </span>
           </li>
         ))}
         {followUp.map((msg, index) => (
-          <li key={`fu-${index}`} className="flex items-center gap-1.5 truncate font-mono text-[11px]">
-            <span className="shrink-0 rounded bg-foreground/[0.07] px-1 py-px text-[10px] font-medium text-foreground-secondary/75">
+          <li key={`fu-${index}`} className="flex items-center gap-2 py-1 text-[12px]">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-foreground-secondary/80">
+              <span className="h-1.5 w-1.5 rounded-full bg-foreground-secondary/45" aria-hidden />
               {t('composer:queuedBadge')}
             </span>
-            <span className="min-w-0 truncate text-foreground-secondary/80">{truncateLine(msg)}</span>
+            <span className="min-w-0 flex-1 truncate text-foreground-secondary" title={msg}>
+              {formatQueuePreview(msg)}
+            </span>
           </li>
         ))}
       </ul>
-      <div className="mt-1.5 border-t border-border/25 pt-1 text-[10.5px] text-foreground-secondary/65">
-        {hasSteering ? (
-          <div className="mb-0.5 text-foreground-secondary/80">
-            {activeTool
-              ? t('composer:steeringWaitingToolHint', { tool: activeTool })
-              : t('composer:steeringBoundaryHint')}
-          </div>
-        ) : null}
-        <div className="text-[10px] text-foreground-secondary/50">{t('composer:queueHint')}</div>
-      </div>
     </div>
   )
 }

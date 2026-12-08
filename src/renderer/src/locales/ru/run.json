@@ -9,8 +9,8 @@
     "runningToolNamed": "Выполняется {{tool}}",
     "waitingForToolResult": "Ожидание ответа инструмента…",
     "toolTimeoutLabel": "Тайм-аут {{seconds}} с",
-    "longRunningToolHint": "Тайм-аут не задан · Нажмите «Стоп» или Esc для отмены",
-    "longRunningToolWithTimeoutHint": "Тайм-аут {{seconds}} с · Нажмите «Стоп» или Esc для отмены",
+    "longRunningToolHint": "Без тайм-аута · Esc для отмены",
+    "longRunningToolWithTimeoutHint": "Тайм-аут {{seconds}} с · Esc для отмены",
     "waitingUi": "Ждёт ввода",
     "retrying": "Повтор",
     "stopping": "Останавливаю…"
