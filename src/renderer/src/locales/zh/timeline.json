@@ -141,7 +141,14 @@
     "verbSearch": "搜索了 {{detail}}",
     "verbUsed": "使用了 {{name}} · {{detail}}",
     "workingTool": "正在运行 {{name}}…",
-    "workingCodemode": "正在运行脚本 · {{detail}}"
+    "workingCodemode": "正在运行脚本 · {{detail}}",
+    "verbRunning": "正在运行 {{detail}}",
+    "verbReading": "正在读取 {{detail}}",
+    "verbEditing": "正在编辑 {{detail}}",
+    "verbSearching": "正在搜索 {{detail}}",
+    "verbUsing": "正在使用 {{name}} · {{detail}}",
+    "runningFor": "{{seconds}} 秒",
+    "listSeparator": "，"
   },
   "uiBlock": {
     "fallback": {

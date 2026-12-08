@@ -1619,6 +1619,10 @@
     line-height: 1.35;
     letter-spacing: 0.005em;
   }
+  /* Hugs its text so a trailing live preview / timer follows the label instead of the far edge. */
+  .timeline-activity-label.timeline-activity-label--hug {
+    flex: 0 1 auto;
+  }
   /* Flat thinking/tool stack: no message chrome gap */
   .timeline-activity-item {
     margin: 0;
@@ -2041,6 +2045,10 @@
     background: color-mix(in srgb, var(--bg-1) 75%, transparent);
     font-weight: 600;
     text-align: left;
+    vertical-align: bottom;
+    min-width: 72px;
+    /* Short CJK headers (中间结果) stay whole; long ones still wrap at punctuation and spaces. */
+    word-break: keep-all;
   }
   .prose-chat td {
     padding: 7px 12px;
@@ -2082,7 +2090,6 @@
     border: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
     background: color-mix(in srgb, var(--bg-2) 42%, transparent);
     text-align: center;
-    scrollbar-width: thin;
   }
   .prose-chat .katex-display > .katex {
     max-width: 100%;
@@ -2112,6 +2119,12 @@
   .prose-chat .katex-error {
     color: var(--destructive, #b91c1c);
     font-size: 0.9em;
+  }
+  /* While the reply streams, a formula that fails to parse is almost always one that is not
+     finished yet: show its source muted instead of as a red error (KaTeX sets the red inline). */
+  .prose-chat-streaming .katex-error {
+    color: var(--text-secondary) !important;
+    opacity: 0.7;
   }
   .prose-chat .math-render-error {
     border-color: color-mix(in srgb, var(--destructive, #b91c1c) 28%, var(--border));

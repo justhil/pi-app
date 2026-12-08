@@ -147,7 +147,14 @@
     "verbSearch": "Searched {{detail}}",
     "verbUsed": "Used {{name}} · {{detail}}",
     "workingTool": "Running {{name}}…",
-    "workingCodemode": "Running script · {{detail}}"
+    "workingCodemode": "Running script · {{detail}}",
+    "verbRunning": "Running {{detail}}",
+    "verbReading": "Reading {{detail}}",
+    "verbEditing": "Editing {{detail}}",
+    "verbSearching": "Searching {{detail}}",
+    "verbUsing": "Using {{name}} · {{detail}}",
+    "runningFor": "{{seconds}}s",
+    "listSeparator": ", "
   },
   "uiBlock": {
     "fallback": {

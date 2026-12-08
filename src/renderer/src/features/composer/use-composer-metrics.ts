@@ -1,9 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
 import { lookupContextWindow } from '@renderer/lib/model-context-window'
 import { useUIStore } from '@renderer/stores/ui-store'
-import { formatTokens, estTokensFromChars } from '@renderer/lib/format-tokens'
+import { formatTokens, estTokensFromChars, estTokensFromText } from '@renderer/lib/format-tokens'
 import type { ContextRoleSlice } from '@renderer/features/run/context-donut'
 import { useSessionContextPreview } from '@renderer/features/context/use-session-context-preview'
+
+/**
+ * Running token estimate of the streaming reply. The selector runs on every store update while
+ * streaming, so only the newly appended text is counted each time.
+ */
+const streamTokenCache = { id: null as string | null, len: 0, tokens: 0 }
+function streamTokenEstimate(id: string, text: string): number {
+  if (streamTokenCache.id !== id || text.length < streamTokenCache.len) {
+    streamTokenCache.id = id
+    streamTokenCache.len = 0
+    streamTokenCache.tokens = 0
+  }
+  if (text.length > streamTokenCache.len) {
+    streamTokenCache.tokens += estTokensFromText(text.slice(streamTokenCache.len))
+    streamTokenCache.len = text.length
+  }
+  return streamTokenCache.tokens
+}
 
 export function useComposerMetrics(options?: { enabled?: boolean }) {
   const metricsEnabled = options?.enabled !== false
@@ -12,12 +30,13 @@ export function useComposerMetrics(options?: { enabled?: boolean }) {
   const usage = useUIStore((s) => s.runState.usage)
   const isRunning = useUIStore((s) => s.runState.status === 'running')
   const streamingId = useUIStore((s) => s.streamingAssistantId)
-  const streamLen = useUIStore((s) => {
+  // Estimated tokens streamed so far (CJK-aware), so tps is tokens per second, not characters.
+  const streamTokens = useUIStore((s) => {
     if (!s.streamingAssistantId) return 0
     // Runs on every store update while streaming; the streaming row sits at the tail.
     for (let index = s.timelineItems.length - 1; index >= 0; index--) {
       const item = s.timelineItems[index]
-      if (item.id === s.streamingAssistantId) return item.text?.length ?? 0
+      if (item.id === s.streamingAssistantId) return streamTokenEstimate(item.id, item.text ?? '')
     }
     return 0
   })
@@ -63,27 +82,28 @@ export function useComposerMetrics(options?: { enabled?: boolean }) {
     const now = performance.now()
     if (!streamingId) {
       streamRef.current = { id: null, start: 0, lastLen: 0, lastAt: 0 }
-      if (!isRunning) setTps(null)
+      // No text streaming (a tool is running, or the turn ended): a stale rate would mislead.
+      setTps(null)
       return
     }
     const streamState = streamRef.current
     if (streamState.id !== streamingId) {
       streamState.id = streamingId
       streamState.start = now
-      streamState.lastLen = streamLen
+      streamState.lastLen = streamTokens
       streamState.lastAt = now
       setTps(null)
       return
     }
     const elapsedSeconds = (now - streamState.lastAt) / 1000
-    const deltaChars = streamLen - streamState.lastLen
-    if (elapsedSeconds >= 0.25 && deltaChars > 0) {
-      const instantRate = deltaChars / elapsedSeconds
+    const deltaTokens = streamTokens - streamState.lastLen
+    if (elapsedSeconds >= 0.25 && deltaTokens > 0) {
+      const instantRate = deltaTokens / elapsedSeconds
       setTps((previous) => (previous == null ? instantRate : previous * 0.65 + instantRate * 0.35))
-      streamState.lastLen = streamLen
+      streamState.lastLen = streamTokens
       streamState.lastAt = now
     }
-  }, [metricsEnabled, streamingId, streamLen, isRunning])
+  }, [metricsEnabled, streamingId, streamTokens, isRunning])
 
   const contextUsage = contextPreview?.contextUsage
   const contextWindow = contextUsage?.contextWindow ?? catalogContextWindow

@@ -4,6 +4,7 @@ import {
   buildToolListActivitySummary,
   buildTurnActivitySummary,
   collectRunIdsFromBlocks,
+  formatCollapsedToolActivityLine,
 } from './timeline-turn-activity'
 import type { FileChange } from '@renderer/stores/ui-store-types'
 
@@ -79,5 +80,28 @@ describe('buildTurnActivitySummary', () => {
     expect(summary.files.map((f) => f.path)).toEqual(['src/cm-mod.ts'])
     expect(summary.additions).toBe(3)
     expect(summary.deletions).toBe(1)
+  })
+})
+
+describe('formatCollapsedToolActivityLine', () => {
+  const summary = {
+    files: [],
+    exploreCount: 1,
+    searchCount: 0,
+    commandCount: 2,
+    toolCount: 3,
+    toolNames: ['read', 'bash'],
+  } as unknown as Parameters<typeof formatCollapsedToolActivityLine>[0]
+
+  it('joins parts with the separator of the UI language', async () => {
+    const { default: i18n, ensureLanguageLoaded } = await import('@renderer/lib/i18n')
+    await ensureLanguageLoaded('zh')
+    await i18n.changeLanguage('zh')
+    try {
+      expect(formatCollapsedToolActivityLine(summary, i18n.t.bind(i18n) as never)).toBe('浏览了 1 个文件，运行了 2 条命令')
+    } finally {
+      await i18n.changeLanguage('en')
+    }
+    expect(formatCollapsedToolActivityLine(summary, i18n.t.bind(i18n) as never)).toMatch(/, /)
   })
 })

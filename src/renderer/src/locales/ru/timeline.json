@@ -141,7 +141,14 @@
     "verbSearch": "Поиск {{detail}}",
     "verbUsed": "{{name}} · {{detail}}",
     "workingTool": "Выполняется {{name}}…",
-    "workingCodemode": "Выполняется скрипт · {{detail}}"
+    "workingCodemode": "Выполняется скрипт · {{detail}}",
+    "verbRunning": "Выполняется {{detail}}",
+    "verbReading": "Чтение {{detail}}",
+    "verbEditing": "Правка {{detail}}",
+    "verbSearching": "Поиск {{detail}}",
+    "verbUsing": "{{name}} · {{detail}}",
+    "runningFor": "{{seconds}} с",
+    "listSeparator": ", "
   },
   "uiBlock": {
     "fallback": {

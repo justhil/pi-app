@@ -137,7 +137,14 @@
     "commands_other": "コマンドを {{count}} 回実行",
     "usedTools_other": "ツール {{count}} 個 · {{names}}",
     "filesChanged_other": "{{count}} ファイル",
-    "filesChangedTitle_other": "変更されたファイル（{{count}} 件）"
+    "filesChangedTitle_other": "変更されたファイル（{{count}} 件）",
+    "verbRunning": "{{detail}} を実行中",
+    "verbReading": "{{detail}} を読み込み中",
+    "verbEditing": "{{detail}} を編集中",
+    "verbSearching": "{{detail}} を検索中",
+    "verbUsing": "{{name}} を使用中 · {{detail}}",
+    "runningFor": "{{seconds}} 秒",
+    "listSeparator": "、"
   },
   "uiBlock": {
     "fallback": {

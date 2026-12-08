@@ -18,7 +18,7 @@ function ComposerMetricsFooterImpl({
 }) {
   const { t } = useTranslation()
   const tokPerSec =
-    metrics.tps != null && metrics.tps > 0 ? Math.round(metrics.tps / 4) : null
+    metrics.tps != null && metrics.tps > 0 ? Math.round(metrics.tps) : null
 
   const hasContext =
     metrics.estContextTokens != null ||
