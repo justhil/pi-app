@@ -296,6 +296,16 @@ describe('Markdown file links', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
+  it('does not hand focus back to a link whose menu was opened with the mouse', async () => {
+    render(<MarkdownView>{'[file](/home/user/other/report.md)'}</MarkdownView>)
+    const link = screen.getByRole('link')
+    expect(link).toHaveAttribute('data-file-link')
+    fireEvent.contextMenu(link)
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Copy path' })) })
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(link).not.toHaveFocus()
+  })
+
   it('shows nothing on hover or focus; the actions live in the right-click menu', async () => {
     vi.useFakeTimers()
     render(<MarkdownView>{'[source](src/main.ts:12)'}</MarkdownView>)

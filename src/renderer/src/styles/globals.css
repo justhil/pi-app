@@ -1983,6 +1983,9 @@
   .prose-chat > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
   .prose-chat a { color: var(--primary-semantic); text-decoration: none; }
   .prose-chat a:hover { text-decoration: underline; text-underline-offset: 2px; }
+  /* File links: a dashed hover underline set a little lower, and a thin focus ring that clears it. */
+  .prose-chat a[data-file-link]:hover { text-decoration-style: dashed; text-underline-offset: 3px; }
+  .prose-chat a[data-file-link]:focus-visible { outline-width: 1.5px; outline-offset: 3px; }
   .prose-chat code:not(pre code) {
     background: color-mix(in srgb, var(--bg-3) 38%, transparent);
     border: 1px solid color-mix(in srgb, var(--border-base) 58%, transparent);

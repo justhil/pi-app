@@ -58,6 +58,12 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
   const panel = useRef<HTMLDivElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout>>()
   const dismissed = useRef(false)
+  // A menu opened with the mouse hands focus back to nobody: returning it to the link would draw
+  // the keyboard focus ring over a link the user only clicked. Keyboard-opened menus restore it.
+  const menuFromKeyboard = useRef(false)
+  const restoreFocus = () => {
+    if (menuFromKeyboard.current) anchor.current?.focus()
+  }
   const [open, setOpen] = useState<'preview' | 'menu' | null>(null)
   const [point, setPoint] = useState({ x: 0, y: 0 })
   const [position, setPosition] = useState({ left: 0, top: 0 })
@@ -126,7 +132,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
   }
   const openExternal = async () => {
     close()
-    anchor.current?.focus()
+    restoreFocus()
     try {
       const result = await ipcClient.invoke('shell.openExternal', { url: href })
       if (!result?.ok) toast.error(t('timeline:link.openFailed'))
@@ -134,7 +140,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
   }
   const openFile = async () => {
     close()
-    anchor.current?.focus()
+    restoreFocus()
     if (!filePath) return
     // Word, PDF, slides, images… open in their own app; the Files panel only shows text.
     if (!opensWithDefaultApp(filePath) && openWorkspaceRelativePath(filePath, localFileLineFromHref(href!))) return
@@ -142,7 +148,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
   }
   const openWithDefaultApp = async () => {
     close()
-    anchor.current?.focus()
+    restoreFocus()
     if (!filePath) return
     if (!ABSOLUTE_FILE_RE.test(filePath)) {
       toast.error(t('common:sidebar.revealFailed'))
@@ -155,7 +161,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
   }
   const revealFile = async () => {
     close()
-    anchor.current?.focus()
+    restoreFocus()
     if (!filePath || !ABSOLUTE_FILE_RE.test(filePath)) {
       toast.error(t('common:sidebar.revealFailed'))
       return
@@ -167,7 +173,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
   }
   const copyLink = async () => {
     close()
-    anchor.current?.focus()
+    restoreFocus()
     try {
       await navigator.clipboard.writeText(filePath || href!)
       toast.success(t('timeline:copied'))
@@ -184,6 +190,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
         onClick={filePath ? (event) => { event.preventDefault(); void openFile() } : props.onClick}
         onAuxClick={filePath ? (event) => { if (event.button === 1) { event.preventDefault(); void openFile() } } : props.onAuxClick}
         aria-describedby={open === 'preview' ? previewId : undefined}
+        data-file-link={filePath ? '' : undefined}
         // FileLinkLabel splits a plain-text name around the icon; keep the spoken name whole.
         aria-label={props['aria-label'] ?? (filePath && typeof children === 'string' ? children : undefined)}
         className={cn(props.className, 'rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring')}
@@ -196,6 +203,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
           hidePreview()
         }}
         onContextMenu={(event) => {
+          menuFromKeyboard.current = false
           if (!href) return
           event.preventDefault()
           event.stopPropagation()
@@ -206,6 +214,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
         onKeyDown={(event) => {
           if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); close() }
           if (href && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+            menuFromKeyboard.current = true
             event.preventDefault()
             clearTimer()
             const rect = event.currentTarget.getBoundingClientRect()
@@ -235,11 +244,11 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
               event.preventDefault()
               event.stopPropagation()
               close()
-              anchor.current?.focus()
+              restoreFocus()
               return
             }
             if (open !== 'menu') return
-            if (event.key === 'Tab') { close(); anchor.current?.focus(); return }
+            if (event.key === 'Tab') { close(); restoreFocus(); return }
             const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button'))
             const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
             if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
