@@ -20,6 +20,8 @@ import {
 } from '@renderer/features/timeline/markdown-blocks'
 import { MarkdownPathText } from '@renderer/features/timeline/markdown-inline-paths'
 import { MarkdownLink } from '@renderer/features/timeline/markdown-link'
+import { FilePathLink } from '@renderer/features/timeline/markdown-file-path'
+import { detectLocalFilePath } from '@renderer/features/timeline/file-kind'
 import { mayContainMath, useKatexRuntime } from '@renderer/features/timeline/markdown-katex-runtime'
 import { MermaidBlock } from '@renderer/features/timeline/mermaid-block'
 import { Check, ChevronDown, Copy } from '@renderer/components/icons'
@@ -245,7 +247,7 @@ type MarkdownRenderEnv = {
 const MarkdownRenderContext = createContext<MarkdownRenderEnv>({ streaming: false })
 
 function MarkdownCode({ className: cn2, children: ch, ...rest }: ComponentPropsWithoutRef<'code'>) {
-  const { streaming } = useContext(MarkdownRenderContext)
+  const { streaming, baseDirectory } = useContext(MarkdownRenderContext)
   const lang = /language-([\w-]+)/.exec(cn2 || '')?.[1]?.toLowerCase() || ''
   const rawText = String(ch ?? '')
   const raw = rawText.replace(/\n$/, '')
@@ -263,6 +265,9 @@ function MarkdownCode({ className: cn2, children: ch, ...rest }: ComponentPropsW
     return <MermaidBlock code={raw} streaming={streaming} />
   }
   if (isInline) {
+    // `D:\作业\报告.docx` in backticks is a file reference: show it as a file link, not code.
+    const localPath = detectLocalFilePath(raw)
+    if (localPath) return <FilePathLink path={localPath} baseDirectory={baseDirectory} />
     return <code {...rest}>{ch}</code>
   }
   return (

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -8,11 +8,39 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import { localFileLineFromHref, localFilePathFromHref, openWorkspaceRelativePath } from '@renderer/lib/open-workspace-path'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { cn } from '@renderer/lib/utils'
+import { isMac, isWindows } from '@renderer/lib/platform'
+import { FileLinkIcon, opensWithDefaultApp } from './file-kind'
 import {
   contextMenuItemClass,
   contextMenuPanelClass,
   useDismissContextMenu,
 } from '@renderer/features/workspace/context-menu-shared'
+
+const ABSOLUTE_FILE_RE = /^[/\\]|^[a-zA-Z]:[/\\]/
+
+/** "Show in Explorer" / "Reveal in Finder" / "Show in folder", by platform. */
+function revealLabelKey(): string {
+  if (isWindows) return 'timeline:link.revealExplorer'
+  if (isMac) return 'timeline:link.revealFinder'
+  return 'files:menu.reveal'
+}
+
+/**
+ * File icon + link text. Chromium may wrap right after an inline icon, so the icon is glued to the
+ * first character of a plain-text name; the rest of a long name still wraps normally.
+ */
+function FileLinkLabel({ path, children }: { path: string; children: ReactNode }) {
+  if (typeof children !== 'string' || !children) {
+    return <><FileLinkIcon path={path} />{children}</>
+  }
+  const [head = '', ...rest] = Array.from(children)
+  return (
+    <>
+      <span className="whitespace-nowrap"><FileLinkIcon path={path} />{head}</span>
+      {rest.join('')}
+    </>
+  )
+}
 
 function previewText(value?: string): string | undefined {
   if (!value) return undefined
@@ -106,8 +134,16 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
   const openFile = async () => {
     close()
     anchor.current?.focus()
-    if (!filePath || openWorkspaceRelativePath(filePath, localFileLineFromHref(href!))) return
-    if (!/^[/\\]|^[a-zA-Z]:[/\\]/.test(filePath)) {
+    if (!filePath) return
+    // Word, PDF, slides, images… open in their own app; the Files panel only shows text.
+    if (!opensWithDefaultApp(filePath) && openWorkspaceRelativePath(filePath, localFileLineFromHref(href!))) return
+    await openWithDefaultApp()
+  }
+  const openWithDefaultApp = async () => {
+    close()
+    anchor.current?.focus()
+    if (!filePath) return
+    if (!ABSOLUTE_FILE_RE.test(filePath)) {
       toast.error(t('common:sidebar.revealFailed'))
       return
     }
@@ -119,7 +155,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
   const revealFile = async () => {
     close()
     anchor.current?.focus()
-    if (!filePath || !/^[/\\]|^[a-zA-Z]:[/\\]/.test(filePath)) {
+    if (!filePath || !ABSOLUTE_FILE_RE.test(filePath)) {
       toast.error(t('common:sidebar.revealFailed'))
       return
     }
@@ -147,7 +183,9 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
         onClick={filePath ? (event) => { event.preventDefault(); void openFile() } : props.onClick}
         onAuxClick={filePath ? (event) => { if (event.button === 1) { event.preventDefault(); void openFile() } } : props.onAuxClick}
         aria-describedby={open === 'preview' ? previewId : undefined}
-        className={cn(props.className, 'rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring')}
+        // FileLinkLabel splits a plain-text name around the icon; keep the spoken name whole.
+        aria-label={props['aria-label'] ?? (filePath && typeof children === 'string' ? children : undefined)}
+        className={cn(props.className,'rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring')}
         title={webUrl ? undefined : filePath || props.title}
         onMouseEnter={() => { dismissed.current = false; showPreview() }}
         onMouseLeave={hidePreview}
@@ -175,7 +213,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
           }
         }}
       >
-        {children}
+        {filePath ? <FileLinkLabel path={filePath}>{children}</FileLinkLabel> : children}
       </a>
       {open && createPortal(
         <div
@@ -220,8 +258,12 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
                 <button type="button" role="menuitem" className={cn(contextMenuItemClass, 'focus-visible:ring-2 focus-visible:ring-ring')} onClick={() => void openFile()}>
                   <File className="h-4 w-4" />{t('timeline:link.openFile')}
                 </button>
-                <button type="button" role="menuitem" className={cn(contextMenuItemClass, 'focus-visible:ring-2 focus-visible:ring-ring')} onClick={() => void revealFile()}>
-                  <FolderOpen className="h-4 w-4" />{t('files:menu.reveal')}
+                {/* "Open file" already uses the default app for documents; text files get it as an extra. */}
+                {!opensWithDefaultApp(filePath) && ABSOLUTE_FILE_RE.test(filePath) && <button type="button" role="menuitem" className={cn(contextMenuItemClass, 'focus-visible:ring-2 focus-visible:ring-ring')} onClick={() => void openWithDefaultApp()}>
+                  <ExternalLink className="h-4 w-4" />{t('timeline:link.openDefault')}
+                </button>}
+                <button type="button" role="menuitem" data-pi-slot="file-link-reveal" className={cn(contextMenuItemClass, 'focus-visible:ring-2 focus-visible:ring-ring')} onClick={() => void revealFile()}>
+                  <FolderOpen className="h-4 w-4" />{t(revealLabelKey())}
                 </button>
               </>}
               <button type="button" role="menuitem" className={cn(contextMenuItemClass, 'focus-visible:ring-2 focus-visible:ring-ring')} onClick={() => void copyLink()}>

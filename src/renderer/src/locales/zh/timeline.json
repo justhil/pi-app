@@ -26,7 +26,11 @@
     "copy": "复制链接",
     "openFailed": "无法打开链接，请重试",
     "copyFailed": "复制失败，请重试",
-    "copyPathFailed": "无法复制路径，请重试"
+    "copyPathFailed": "无法复制路径，请重试",
+    "openDefault": "用默认应用打开",
+    "revealExplorer": "在资源管理器中显示",
+    "revealFinder": "在访达中显示",
+    "fileLabel": "文件：{{name}}"
   },
   "collapse": "收起",
   "expand": "展开 {{count}} 行",

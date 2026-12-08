@@ -22,7 +22,11 @@
     "copy": "リンクをコピー",
     "openFailed": "リンクを開けませんでした。もう一度お試しください。",
     "copyFailed": "リンクをコピーできませんでした。もう一度お試しください。",
-    "copyPathFailed": "パスをコピーできませんでした。もう一度お試しください。"
+    "copyPathFailed": "パスをコピーできませんでした。もう一度お試しください。",
+    "openDefault": "既定のアプリで開く",
+    "revealExplorer": "エクスプローラーで表示",
+    "revealFinder": "Finder で表示",
+    "fileLabel": "ファイル：{{name}}"
   },
   "collapse": "折りたたむ",
   "expand": "{{count}} 行を展開",
