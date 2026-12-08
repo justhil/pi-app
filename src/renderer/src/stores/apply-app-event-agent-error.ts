@@ -39,7 +39,7 @@ export function handleAgentError(event: AgentErrorEvent, api: StoreApi): void {
     .slice(-6)
     .filter((i: UIState['timelineItems'][number]) => i.type === 'error' && i.errorKind === 'aborted' && i.text === formatted)
   if (kind === 'aborted' && recentAbort.length >= 1) {
-    state.setRunState({ status: 'idle', activeRunId: undefined, activeTool: undefined, activeToolStatus: undefined })
+    state.setRunState({ status: 'idle', activeRunId: undefined, activeTool: undefined, activeToolStatus: undefined, activeToolStartedAt: undefined })
     return
   }
   const last = items[items.length - 1]

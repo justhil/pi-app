@@ -25,6 +25,7 @@ import { usePromptPolish } from './use-prompt-polish'
 import { ComposerToolsMenu } from './composer-tools-menu'
 import { ComposerMetricsInline } from './composer-metrics-inline'
 import { ComposerPendingQueue } from './composer-pending-queue'
+import { restoreQueuedToComposer } from '@renderer/lib/composer-queue-restore'
 import { ComposerAdapterWidgetHost } from './composer-adapter-widget-host'
 import { SuspendedExtensionDialogPill } from '@renderer/features/extension-ui/suspended-dialog-pill'
 import { ComposerInlineQuestionnaire } from '@renderer/features/extension-ui/composer-inline-questionnaire'
@@ -476,7 +477,16 @@ export function Composer() {
       />
       <ComposerCompactionBanner />
       <ComposerRetryBanner />
-      <ComposerPendingQueue />
+      <ComposerPendingQueue
+        canStop={showComposerStop}
+        onRetrieve={() => {
+          const el = editorRef.current
+          const currentText = el ? serializeRichInput(el).displayText : text
+          void restoreQueuedToComposer({ currentText, setText: setContent })
+          el?.focus()
+        }}
+        onStopAndEdit={handleAbort}
+      />
       {sessionPreview && (
         <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/8 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200/90">
           <span className="min-w-0 flex-1">{t('composer:subagentPreviewBanner')}</span>

@@ -156,6 +156,7 @@ export function handleRun(event: RunEvent, api: StoreApi): boolean {
       activeRunId: undefined,
       activeTool: undefined,
       activeToolStatus: undefined,
+      activeToolStartedAt: undefined,
     })
     settleDanglingToolRows(api)
     markViewIdle(state)
@@ -186,6 +187,7 @@ export function handleRun(event: RunEvent, api: StoreApi): boolean {
       activeRunId: undefined,
       activeTool: undefined,
       activeToolStatus: undefined,
+      activeToolStartedAt: undefined,
     })
     const viewFile = state.historySessionFile
     const liveSnap = state.workerLiveSnapshot

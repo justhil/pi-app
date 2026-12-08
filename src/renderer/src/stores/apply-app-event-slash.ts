@@ -23,7 +23,7 @@ export function handleSlash(event: SlashEvent, api: StoreApi): void {
           (i: UIState['timelineItems'][number]) => i.type === 'tool-call' && (i.toolPhase === 'start' || i.toolPhase === 'update'),
         )
         if (!hasOpenTool) {
-          state.setRunState({ status: 'idle', activeTool: undefined, activeToolStatus: undefined })
+          state.setRunState({ status: 'idle', activeTool: undefined, activeToolStatus: undefined, activeToolStartedAt: undefined })
         }
       }
     }

@@ -27,6 +27,7 @@ export function applyComposerAbortUi(sessionFile: string): void {
     activeRunId: undefined,
     activeTool: undefined,
     activeToolStatus: undefined,
+    activeToolStartedAt: undefined,
   })
   useUIStore.setState({
     streamingAssistantId: null,

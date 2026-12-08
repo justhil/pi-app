@@ -5,10 +5,9 @@ import type { StoreApi, ToolEvent } from '@renderer/stores/apply-app-event-types
 import { flushStreamPendingSync } from '@renderer/stores/ui-store-stream'
 
 /** Live tool update/end: match by toolCallId only (no name fallback — parallel same-name tools). */
-export function findLiveToolRowByCallId(
-  items: Array<{ type?: string; toolCallId?: string; id?: string; toolArgs?: unknown }>,
-  toolCallId: string | undefined,
-): { type?: string; toolCallId?: string; id?: string; toolArgs?: unknown } | undefined {
+export function findLiveToolRowByCallId<
+  T extends { type?: string; toolCallId?: string; id?: string; toolArgs?: unknown; timestamp?: number },
+>(items: T[], toolCallId: string | undefined): T | undefined {
   if (!toolCallId) return undefined
   return [...items].reverse().find((i) => i.type === 'tool-call' && i.toolCallId === toolCallId)
 }
@@ -52,7 +51,11 @@ export function handleTool(event: ToolEvent, api: StoreApi): void {
     } else {
       state.appendTimeline(toolItem)
     }
-    state.setRunState({ activeTool: event.toolName })
+    state.setRunState({
+      activeTool: event.toolName,
+      activeToolStatus: undefined,
+      activeToolStartedAt: event.timestamp || Date.now(),
+    })
     return
   }
   const state = api.get()
@@ -81,7 +84,13 @@ export function handleTool(event: ToolEvent, api: StoreApi): void {
         turnId: event.turnId,
       })
     }
-    if (line) state.setRunState({ activeTool: event.toolName, activeToolStatus: line })
+    if (line) {
+      state.setRunState({
+        activeTool: event.toolName,
+        activeToolStatus: line,
+        ...(state.runState.activeToolStartedAt ? {} : { activeToolStartedAt: lastTool?.timestamp || event.timestamp || Date.now() }),
+      })
+    }
     return
   }
   if (event.phase === 'end') {
@@ -104,11 +113,18 @@ export function handleTool(event: ToolEvent, api: StoreApi): void {
         isError: event.isError,
       })
     }
-    const rs = api.get().runState
+    const afterEnd = api.get()
+    const rs = afterEnd.runState
+    // If another parallel tool is still in flight, keep it as the active tool instead of
+    // clearing activeTool and making RunPanel fall back to "Thinking".
+    const remainingActiveTool = [...afterEnd.timelineItems]
+      .reverse()
+      .find((i) => i.type === 'tool-call' && (i.toolPhase === 'start' || i.toolPhase === 'update'))
     state.setRunState({
       toolCount: rs.toolCount + 1,
-      activeTool: undefined,
-      activeToolStatus: undefined,
+      activeTool: remainingActiveTool?.toolName,
+      activeToolStatus: remainingActiveTool?.toolStatusLine,
+      activeToolStartedAt: remainingActiveTool ? remainingActiveTool.timestamp : undefined,
       errorCount: rs.errorCount + (event.isError ? 1 : 0),
     })
   }

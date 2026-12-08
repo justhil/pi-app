@@ -69,7 +69,7 @@ export function markSessionTurnEnded(sessionFile: string, status: 'idle' | 'fail
     streamingAssistantId: null,
     agentTurnBootstrapping: false,
     optimisticPendingUserText: null,
-    runState: { ...e.runState, status, activeRunId: undefined, activeTool: undefined, activeToolStatus: undefined },
+    runState: { ...e.runState, status, activeRunId: undefined, activeTool: undefined, activeToolStatus: undefined, activeToolStartedAt: undefined },
   }))
 }
 

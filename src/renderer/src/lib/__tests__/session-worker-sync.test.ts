@@ -125,14 +125,14 @@ describe('session-worker-sync', () => {
     ).toBe('running')
   })
 
-  it('syncs runState to running only when view matches worker file', () => {
-    const patches: Array<{ status: string }> = []
+  it('syncs runState to running only when view matches worker file and preserves activeTool (#161)', () => {
+    const patches: Array<Record<string, unknown>> = []
     syncViewRunStateFromWorkerSnapshot(
       '/a.jsonl',
       { sessionId: 's1', sessionFile: '/a.jsonl', status: 'running' },
       (p) => patches.push(p),
     )
-    expect(patches).toEqual([{ status: 'running', activeTool: undefined, activeToolStatus: undefined }])
+    expect(patches).toEqual([{ status: 'running' }])
 
     patches.length = 0
     syncViewRunStateFromWorkerSnapshot(

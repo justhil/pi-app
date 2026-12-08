@@ -34,20 +34,27 @@ describe('live tool match by toolCallId only', () => {
         timestamp: 2,
       },
     ]
-    let toolCount = 0
+    let runState: {
+      status: 'running'
+      toolCount: number
+      errorCount: number
+      activeTool?: string
+      activeToolStatus?: string
+      activeToolStartedAt?: number
+    } = { status: 'running', toolCount: 0, errorCount: 0 }
     const api = {
       get: () => ({
         timelineItems,
         streamingAssistantId: null,
-        runState: { status: 'running' as const, toolCount, errorCount: 0 },
+        runState,
         appendTimeline: () => {},
         insertTimelineBefore: () => {},
         updateTimelineItem: (id: string, patch: Partial<TimelineItem>) => {
           const idx = timelineItems.findIndex((i) => i.id === id)
           if (idx >= 0) timelineItems[idx] = { ...timelineItems[idx], ...patch }
         },
-        setRunState: (p: { toolCount?: number }) => {
-          if (p.toolCount != null) toolCount = p.toolCount
+        setRunState: (p: Partial<typeof runState>) => {
+          runState = { ...runState, ...p }
         },
       }),
       set: () => {},
@@ -99,6 +106,9 @@ describe('live tool match by toolCallId only', () => {
     expect(timelineItems[0].toolPhase).toBe('end')
     expect(timelineItems[0].toolOutput).toBe('out-1')
     expect(timelineItems[1].toolPhase).toBe('start')
+    // Parallel tool tc2 is still running, so activeTool must remain set (#161)
+    expect(runState.activeTool).toBe('bash')
+    expect(runState.activeToolStartedAt).toBe(2)
 
     handleTool(
       {
@@ -118,6 +128,8 @@ describe('live tool match by toolCallId only', () => {
     )
     expect(timelineItems[1].toolPhase).toBe('end')
     expect(timelineItems[1].toolOutput).toBe('out-2')
+    expect(runState.activeTool).toBeUndefined()
+    expect(runState.activeToolStartedAt).toBeUndefined()
   })
 
   it('does not name-fallback when toolCallId missing/unknown', () => {

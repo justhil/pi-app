@@ -42,6 +42,7 @@ export async function abortAgentTurn(opts?: {
           activeRunId: undefined,
           activeTool: undefined,
           activeToolStatus: undefined,
+          activeToolStartedAt: undefined,
         },
       })
       store.pruneEmptyAssistantBubbles()

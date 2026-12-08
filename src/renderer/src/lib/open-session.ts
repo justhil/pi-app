@@ -105,6 +105,7 @@ export async function openSessionIntoWorker(
         status: 'idle',
         activeTool: undefined,
         activeToolStatus: undefined,
+        activeToolStartedAt: undefined,
         activeRunId: undefined,
       },
     })

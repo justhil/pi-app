@@ -146,6 +146,7 @@ export interface RunState {
   errorCount: number
   activeTool?: string
   activeToolStatus?: string
+  activeToolStartedAt?: number
 }
 
 /** Slice of UIState used by AppEvent application */

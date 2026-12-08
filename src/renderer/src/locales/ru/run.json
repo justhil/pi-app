@@ -6,6 +6,11 @@
     "failed": "С ошибками",
     "thinking": "Размышления",
     "toolRunning": "Инструмент",
+    "runningToolNamed": "Выполняется {{tool}}",
+    "waitingForToolResult": "Ожидание ответа инструмента…",
+    "toolTimeoutLabel": "Тайм-аут {{seconds}} с",
+    "longRunningToolHint": "Тайм-аут не задан · Нажмите «Стоп» или Esc для отмены",
+    "longRunningToolWithTimeoutHint": "Тайм-аут {{seconds}} с · Нажмите «Стоп» или Esc для отмены",
     "waitingUi": "Ждёт ввода",
     "retrying": "Повтор",
     "stopping": "Останавливаю…"

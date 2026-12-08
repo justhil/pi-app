@@ -40,21 +40,35 @@ function resolveVisualStatus(params: {
 export function RunPanel() {
   const { t } = useTranslation()
   const runState = useUIStore((s) => s.runState)
+  const timelineItems = useUIStore((s) => s.timelineItems)
   const model = runState.model
   const thinkingLevel = runState.thinkingLevel
   const [tick, setTick] = useState(0)
   const metrics = useComposerMetrics()
 
+  const activeTimelineTools = useMemo(() => {
+    if (runState.status !== 'running') return []
+    return timelineItems.filter(
+      (item) => item.type === 'tool-call' && (item.toolPhase === 'start' || item.toolPhase === 'update'),
+    )
+  }, [runState.status, timelineItems])
+
+  const latestActiveTimelineTool = activeTimelineTools[activeTimelineTools.length - 1]
+  const effectiveActiveTool = runState.activeTool || latestActiveTimelineTool?.toolName || undefined
+  const effectiveActiveToolStatus = runState.activeToolStatus || latestActiveTimelineTool?.toolStatusLine || undefined
+  const effectiveActiveToolStartedAt = runState.activeToolStartedAt || latestActiveTimelineTool?.timestamp
+
   useEffect(() => {
-    if (runState.status !== 'running' || !runState.startTime) return
+    if (runState.status !== 'running' || (!runState.startTime && !effectiveActiveToolStartedAt)) return
     const timer = setInterval(() => setTick((n) => n + 1), 1000)
     return () => clearInterval(timer)
-  }, [runState.status, runState.startTime])
+  }, [runState.status, runState.startTime, effectiveActiveToolStartedAt])
 
   void tick
+  const now = Date.now()
   const elapsedLabel = (() => {
     if (runState.status === 'running' && runState.startTime) {
-      return formatDuration(Date.now() - runState.startTime)
+      return formatDuration(Math.max(0, now - runState.startTime))
     }
     if (runState.lastRunDurationMs != null && runState.lastRunDurationMs > 0) {
       return `${formatDuration(runState.lastRunDurationMs)} · ${t('run:metrics.turn')}`
@@ -62,10 +76,34 @@ export function RunPanel() {
     return '—'
   })()
 
+  const activeToolElapsedMs =
+    runState.status === 'running' && effectiveActiveTool && effectiveActiveToolStartedAt
+      ? Math.max(0, now - effectiveActiveToolStartedAt)
+      : null
+  const activeToolElapsedLabel = activeToolElapsedMs != null ? formatDuration(activeToolElapsedMs) : null
+  const activeToolLongRunning = activeToolElapsedMs != null && activeToolElapsedMs >= 30_000
+  const activeToolMeta = useMemo(() => {
+    const args = latestActiveTimelineTool?.toolArgs
+    if (!args || typeof args !== 'object') {
+      return { command: undefined as string | undefined, timeoutSec: undefined as number | undefined }
+    }
+    const rec = args as Record<string, unknown>
+    const command =
+      typeof rec.command === 'string' && rec.command.trim()
+        ? rec.command.trim().replace(/\s+/g, ' ')
+        : undefined
+    const rawTimeout = rec.timeout
+    const timeoutSec =
+      typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0
+        ? Math.round(rawTimeout)
+        : undefined
+    return { command, timeoutSec }
+  }, [latestActiveTimelineTool])
+
   const isRunning = runState.status === 'running'
   const visualStatus = resolveVisualStatus({
     status: runState.status,
-    activeTool: runState.activeTool,
+    activeTool: effectiveActiveTool,
     thinkingLevel,
   })
   const tokPerSec =
@@ -98,7 +136,9 @@ export function RunPanel() {
   const statusTitle: Record<RunVisualStatus, string> = {
     idle: t('run:status.idle'),
     running: t('run:status.running'),
-    tool: t('run:status.toolRunning'),
+    tool: effectiveActiveTool
+      ? t('run:status.runningToolNamed', { tool: effectiveActiveTool })
+      : t('run:status.toolRunning'),
     thinking: t('run:status.thinking'),
     failed: t('run:status.failed'),
   }
@@ -131,14 +171,53 @@ export function RunPanel() {
             <span className="panel-tag">{t('run:thinking', { level: formatThinkingChip(thinkingLevel) })}</span>
           ) : null}
         </div>
-        {isRunning && runState.activeTool && (
-          <div className="mt-2 flex items-start gap-1.5 rounded-md px-2 py-1.5" style={{ background: 'color-mix(in srgb, var(--bg-2) 55%, transparent)' }}>
+        {isRunning && effectiveActiveTool && (
+          <div
+            data-testid="run-panel-active-tool"
+            className="mt-2 flex items-start gap-1.5 rounded-md px-2 py-1.5"
+            style={{ background: 'color-mix(in srgb, var(--bg-2) 55%, transparent)' }}
+          >
             <Wrench className="mt-0.5 h-3 w-3 shrink-0 text-foreground-secondary/70" />
-            <div className="min-w-0">
-              <div className="truncate font-mono text-[11px] text-foreground/90">{runState.activeTool}</div>
-              {runState.activeToolStatus && (
-                <p className="mt-0.5 truncate text-[11px] text-foreground-secondary">{runState.activeToolStatus}</p>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="min-w-0 truncate font-mono text-[11px] text-foreground/90">{effectiveActiveTool}</span>
+                {activeTimelineTools.length > 1 ? (
+                  <span className="shrink-0 rounded bg-foreground/[0.08] px-1 text-[10px] tabular-nums text-foreground-secondary">
+                    +{activeTimelineTools.length - 1}
+                  </span>
+                ) : null}
+                {activeToolElapsedLabel ? (
+                  <span
+                    data-testid="run-panel-active-tool-elapsed"
+                    className="ml-auto shrink-0 text-[10.5px] tabular-nums text-foreground-secondary"
+                  >
+                    {activeToolElapsedLabel}
+                  </span>
+                ) : null}
+              </div>
+              {effectiveActiveToolStatus ? (
+                <p className="mt-0.5 truncate text-[11px] text-foreground-secondary">{effectiveActiveToolStatus}</p>
+              ) : activeToolMeta.command ? (
+                <p className="mt-0.5 truncate font-mono text-[10.5px] text-foreground-secondary" title={activeToolMeta.command}>
+                  {activeToolMeta.command}
+                </p>
+              ) : (
+                <p className="mt-0.5 text-[11px] text-foreground-secondary/80">{t('run:status.waitingForToolResult')}</p>
               )}
+              {activeToolLongRunning ? (
+                <p
+                  data-testid="run-panel-long-tool-hint"
+                  className="mt-1 text-[10.5px] leading-snug text-amber-800/90 dark:text-amber-200/85"
+                >
+                  {activeToolMeta.timeoutSec != null
+                    ? t('run:status.longRunningToolWithTimeoutHint', { seconds: activeToolMeta.timeoutSec })
+                    : t('run:status.longRunningToolHint')}
+                </p>
+              ) : activeToolMeta.timeoutSec != null ? (
+                <p className="mt-0.5 text-[10.5px] text-foreground-secondary/70">
+                  {t('run:status.toolTimeoutLabel', { seconds: activeToolMeta.timeoutSec })}
+                </p>
+              ) : null}
             </div>
           </div>
         )}

@@ -150,6 +150,7 @@ export function syncViewRunStateFromWorkerSnapshot(
     status: 'idle' | 'running' | 'failed'
     activeTool?: undefined
     activeToolStatus?: undefined
+    activeToolStartedAt?: undefined
     activeRunId?: undefined
   }) => void,
 ): void {
@@ -159,12 +160,15 @@ export function syncViewRunStateFromWorkerSnapshot(
       status: 'idle',
       activeTool: undefined,
       activeToolStatus: undefined,
+      activeToolStartedAt: undefined,
       activeRunId: undefined,
     })
     return
   }
   if (snap.status === 'running') {
-    setRunState({ status: 'running', activeTool: undefined, activeToolStatus: undefined })
+    // Periodic live-state snapshots only report `isStreaming`; do not wipe activeTool / activeToolStatus
+    // while a tool call is still executing, or long-running Bash commands regress to "Thinking".
+    setRunState({ status: 'running' })
   } else if (snap.status === 'unknown') {
     // 查询失败：保留当前 runState，不降级为 idle
   } else {
@@ -172,6 +176,7 @@ export function syncViewRunStateFromWorkerSnapshot(
       status: snap.status === 'failed' ? 'failed' : 'idle',
       activeTool: undefined,
       activeToolStatus: undefined,
+      activeToolStartedAt: undefined,
       activeRunId: undefined,
     })
   }
@@ -254,6 +259,7 @@ export function resetVisibleComposerTurnState(set: {
     status: 'idle',
     activeTool: undefined,
     activeToolStatus: undefined,
+    activeToolStartedAt: undefined,
     activeRunId: undefined,
   })
 }

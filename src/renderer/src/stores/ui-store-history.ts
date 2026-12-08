@@ -54,7 +54,14 @@ export function buildLoadedHistoryPatch(
   )
   const idleReset = keepRunning
     ? {}
-    : { activeTool: undefined, activeToolStatus: undefined, activeRunId: undefined, toolCount: 0, errorCount: 0 }
+    : {
+        activeTool: undefined,
+        activeToolStatus: undefined,
+        activeToolStartedAt: undefined,
+        activeRunId: undefined,
+        toolCount: 0,
+        errorCount: 0,
+      }
   return {
     timelineItems: cleaned,
     streamingAssistantId: keepRunning
