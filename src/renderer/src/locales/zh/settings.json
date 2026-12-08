@@ -950,7 +950,7 @@
     "deleteFailed": "删除失败：{{error}}",
     "deleteNotAllowed": "只有扩展文件夹里的单个文件或文件夹能在这里删除。",
     "packageRemoveHint": "随 pi 包安装，在上方 pi 包列表里卸载。",
-    "title": "插件",
+    "title": "扩展",
     "description": "启停 pi 扩展，与终端 pi 共用；切换后当前会话会重新加载。",
     "missingRuntime": "未进 Worker 的扩展",
     "missingRuntimeDesc": "本机有 git 克隆，但没列在 settings.packages 里，桌面不会加载。",
@@ -1003,7 +1003,9 @@
     "adapterLinked": "桌面适配器：",
     "workerLoadHint": "本机有 git 克隆，但没列在 settings.packages 里，桌面不会加载。",
     "empty": "没有检测到扩展",
-    "emptyHint": "把扩展放进 .pi/extensions/ 即可。"
+    "emptyHint": "把扩展放进 .pi/extensions/ 即可。",
+    "installedTitle": "已安装的扩展（{{count}}）",
+    "installedHint": "没有桌面适配的扩展不显示专属界面，但它的工具和命令仍可在会话里使用。"
   },
   "adapters": {
     "title": "桌面适配器",

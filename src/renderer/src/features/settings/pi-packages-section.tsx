@@ -5,7 +5,7 @@ import { CloudDownload, Loader2, Plus, RefreshCw, Trash2 } from '@renderer/compo
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { Seg } from './settings-page-shared'
-import { btnCompact, btnDanger, btnOutline, btnPrimary, inputCls } from './settings-controls'
+import { btnCompact, btnPrimary, inputCls } from './settings-controls'
 import { npmPackageName, PiPackageSearchPanel } from './pi-package-search-panel'
 import { packageErrorText } from './package-errors'
 
@@ -227,7 +227,7 @@ export function PiPackagesSection({ workspaceId, onChanged }: { workspaceId: str
           {busy === 'install' && !installingName ? t('settings:packages.installing') : t('settings:packages.install')}
         </button>
       </form>
-      <p className="mt-1 text-2xs text-muted-foreground">{t('settings:packages.sourceHint')}</p>
+      <p className="mt-1 text-[12px] leading-[1.55] text-muted-foreground">{t('settings:packages.sourceHint')}</p>
 
       <PiPackageSearchPanel installedNames={installedNames} disabled={anyBusy} installingName={installingName} onInstall={(name) => install(name)} />
 
@@ -235,7 +235,7 @@ export function PiPackagesSection({ workspaceId, onChanged }: { workspaceId: str
 
       <div className="mt-3 space-y-1.5" data-pi-slot="pi-packages-list">
         {packages.length > 0 ? (
-          <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground/75">{t('settings:packages.installedHeading', { count: packages.length })}</div>
+          <div className="text-[12px] font-medium text-foreground-secondary">{t('settings:packages.installedHeading', { count: packages.length })}</div>
         ) : null}
         {loaded && packages.length === 0 && !loadError ? (
           <div className="rounded-md border border-dashed border-border/60 px-3 py-2 text-xs text-muted-foreground">{t('settings:packages.empty')}</div>
@@ -249,23 +249,24 @@ export function PiPackagesSection({ workspaceId, onChanged }: { workspaceId: str
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="break-all font-mono text-[12.5px]">{pkg.source}</span>
-                  <span className={cn('rounded px-1.5 py-0.5 text-2xs font-medium', pkg.scope === 'project' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}>
+                  <span className={cn('rounded-md px-1.5 py-px text-[11px] font-medium leading-4', pkg.scope === 'project' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}>
                     {pkg.scope === 'project' ? t('settings:packages.scopeProject') : t('settings:packages.scopeGlobal')}
                   </span>
-                  {pkg.filtered ? <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">{t('settings:packages.filtered')}</span> : null}
-                  {available ? <span className="rounded bg-amber-500/12 px-1.5 py-0.5 text-2xs font-medium text-amber-700 dark:text-amber-300">{t('settings:packages.updateAvailable')}</span> : null}
-                  {!pkg.installedPath ? <span className="rounded bg-destructive/10 px-1.5 py-0.5 text-2xs text-destructive">{t('settings:packages.notInstalled')}</span> : null}
+                  {pkg.filtered ? <span className="rounded-md bg-muted px-1.5 py-px text-[11px] leading-4 text-muted-foreground">{t('settings:packages.filtered')}</span> : null}
+                  {available ? <span className="rounded-md bg-amber-500/12 px-1.5 py-px text-[11px] font-medium leading-4 text-amber-700 dark:text-amber-300">{t('settings:packages.updateAvailable')}</span> : null}
+                  {!pkg.installedPath ? <span className="rounded-md bg-destructive/10 px-1.5 py-px text-[11px] leading-4 text-destructive">{t('settings:packages.notInstalled')}</span> : null}
                 </div>
-                {pkg.installedPath ? <div className="mt-0.5 truncate font-mono text-2xs text-muted-foreground/75" title={pkg.installedPath}>{pkg.installedPath}</div> : null}
+                {pkg.installedPath ? <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/75" title={pkg.installedPath}>{pkg.installedPath}</div> : null}
               </div>
               <div className="flex shrink-0 items-center gap-1">
-                <button type="button" className={btnOutline} disabled={anyBusy} onClick={() => update(pkg)}>
+                <button type="button" className={btnCompact} disabled={anyBusy} onClick={() => update(pkg)}>
                   {busy === `update:${key}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudDownload className="h-3.5 w-3.5" />}
                   {t('settings:packages.update')}
                 </button>
                 <button
                   type="button"
-                  className={btnDanger}
+                  // Quiet until hovered; red once it is asking to confirm.
+                  className={cn(btnCompact, confirming ? 'bg-destructive/10 text-destructive ring-1 ring-destructive/40' : 'hover:bg-destructive/10 hover:text-destructive')}
                   disabled={anyBusy}
                   onClick={() => remove(pkg)}
                   onBlur={() => setConfirmRemove((cur) => (cur === key ? null : cur))}

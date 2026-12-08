@@ -1003,7 +1003,9 @@
     "adapterLinked": "Desktop adapter: ",
     "workerLoadHint": "Cloned locally via git but not listed in settings.packages (terminal may load them another way; desktop will not).",
     "empty": "No extensions detected",
-    "emptyHint": "Place .ts extension files or directories under .pi/extensions/ to be detected."
+    "emptyHint": "Place .ts extension files or directories under .pi/extensions/ to be detected.",
+    "installedTitle": "Installed extensions ({{count}})",
+    "installedHint": "Extensions without a desktop adapter have no panel of their own; their tools and commands still work in sessions."
   },
   "adapters": {
     "title": "Desktop Adapters",
