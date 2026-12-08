@@ -60,6 +60,7 @@ import { hydrateSnippetsFromDisk } from '@renderer/lib/theme/render-fx-engine'
 import { CommandPalette, ShortcutsHelpSheet } from '@renderer/features/shell/command-palette'
 import { EmptyState } from '@renderer/components/ui/empty-state'
 import { GlobalTooltipHost } from '@renderer/components/ui/global-tooltip-host'
+import { UiZoomHud } from '@renderer/components/app/ui-zoom-hud'
 import { AppUpdateHost } from '@renderer/lib/app-update-notify'
 import { CloseDecisionDialog } from '@renderer/components/ui/close-decision-dialog'
 import { StatusBar } from '@renderer/features/shell/status-bar'
@@ -261,9 +262,9 @@ export default function App() {
       if (dir === null) return
       if (isInsideOwnZoomScope(event.target) || isInsideOwnZoomScope(document.activeElement)) return
       event.preventDefault()
-      stepUiZoom(dir)
+      stepUiZoom(dir, 'shortcut')
     }
-    const onZoomWheel = createUiZoomWheelHandler()
+    const onZoomWheel = createUiZoomWheelHandler((dir) => stepUiZoom(dir, 'wheel'))
     window.addEventListener('keydown', onZoomKey)
     window.addEventListener('wheel', onZoomWheel, { passive: false })
     return () => {
@@ -281,7 +282,7 @@ export default function App() {
     void hydrateCustomCssOverrideFromSettings().catch(logFailure('custom CSS hydration'))
     void hydrateSnippetsFromDisk().catch(logFailure('CSS snippets hydration'))
     void hydrateBackgroundFromSettings().catch(logFailure('background hydration'))
-    applyUiZoom(readUiZoom())
+    applyUiZoom(readUiZoom(), 'init')
   }, [])
 
   useEffect(() => watchSystemTheme(), [])
@@ -553,6 +554,7 @@ export default function App() {
           </div>
         </div>
         {paletteAndShortcuts}
+        <UiZoomHud />
         <AppToaster />
         <GlobalTooltipHost />
         <AppUpdateHost />
@@ -661,6 +663,7 @@ export default function App() {
         <StatusBar />
       </div>
       <AppToaster />
+      <UiZoomHud />
       <GlobalTooltipHost />
       <ExtensionUIHost />
       <AppUpdateHost />

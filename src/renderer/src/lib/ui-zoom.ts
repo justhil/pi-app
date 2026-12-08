@@ -21,31 +21,40 @@ export function readUiZoom(): number {
   return normalizeUiZoom(Number(raw))
 }
 
-export function applyUiZoom(n: number): number {
+export type UiZoomChangeSource = 'init' | 'shortcut' | 'wheel' | 'hud' | 'settings'
+
+export interface UiZoomChangeDetail {
+  zoom: number
+  source: UiZoomChangeSource
+}
+
+export function applyUiZoom(n: number, source: UiZoomChangeSource = 'settings'): number {
   const zoom = normalizeUiZoom(n)
   localStorage.setItem(KEY, String(zoom))
   document.documentElement.style.zoom = String(zoom)
   document.documentElement.style.setProperty('--ui-zoom', String(zoom))
-  window.dispatchEvent(new CustomEvent(UI_ZOOM_CHANGED_EVENT, { detail: { zoom } }))
+  window.dispatchEvent(new CustomEvent<UiZoomChangeDetail>(UI_ZOOM_CHANGED_EVENT, { detail: { zoom, source } }))
   window.dispatchEvent(new Event('resize'))
   return zoom
 }
 
 /** Step UI zoom up (+1), down (-1), or reset to 100% (0). Returns the resulting zoom factor. */
-export function stepUiZoom(direction: -1 | 0 | 1): number {
-  if (direction === 0) return applyUiZoom(UI_ZOOM_DEFAULT)
+export function stepUiZoom(direction: -1 | 0 | 1, source: UiZoomChangeSource = 'settings'): number {
+  if (direction === 0) return applyUiZoom(UI_ZOOM_DEFAULT, source)
   const current = readUiZoom()
   const idx = UI_ZOOM_STEPS.indexOf(current as (typeof UI_ZOOM_STEPS)[number])
   const baseIdx = idx >= 0 ? idx : UI_ZOOM_STEPS.indexOf(UI_ZOOM_DEFAULT)
   const nextIdx = Math.min(UI_ZOOM_STEPS.length - 1, Math.max(0, baseIdx + direction))
-  return applyUiZoom(UI_ZOOM_STEPS[nextIdx])
+  return applyUiZoom(UI_ZOOM_STEPS[nextIdx], source)
 }
 
 /** Subscribe to UI zoom changes across keyboard shortcuts, wheel, and Settings UI. */
-export function onUiZoomChange(listener: (zoom: number) => void): () => void {
+export function onUiZoomChange(listener: (zoom: number, source: UiZoomChangeSource) => void): () => void {
   const handler = (event: Event) => {
-    const zoom = (event as CustomEvent<{ zoom?: number }>).detail?.zoom ?? readUiZoom()
-    listener(zoom)
+    const detail = (event as CustomEvent<Partial<UiZoomChangeDetail>>).detail
+    const zoom = detail?.zoom ?? readUiZoom()
+    const source: UiZoomChangeSource = detail?.source ?? 'settings'
+    listener(zoom, source)
   }
   window.addEventListener(UI_ZOOM_CHANGED_EVENT, handler)
   return () => window.removeEventListener(UI_ZOOM_CHANGED_EVENT, handler)
@@ -70,7 +79,7 @@ export function matchUiZoomShortcut(
  * notches step cleanly while continuous touchpad pinch streams never overshoot to max zoom.
  */
 export function createUiZoomWheelHandler(
-  onStep: (direction: -1 | 1) => void = stepUiZoom,
+  onStep: (direction: -1 | 1) => void = (dir) => stepUiZoom(dir, 'wheel'),
   opts?: { thresholdPx?: number; cooldownMs?: number; resetGapMs?: number; now?: () => number },
 ): (event: WheelEvent) => void {
   const thresholdPx = opts?.thresholdPx ?? 40
@@ -116,6 +125,7 @@ const OWN_ZOOM_SELECTOR = [
   '[data-board-lightbox]',
   '[data-testid="image-lightbox"]',
   '[data-canvas-viewport]',
+  '[data-ui-zoom-hud]',
   '.uib-fplot-stage',
 ].join(', ')
 
