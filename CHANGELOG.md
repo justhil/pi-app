@@ -4,6 +4,50 @@
 
 ## [Unreleased]
 
+## [0.8.3] — 2026-12-07
+
+### 新增
+
+- **回答里的文件路径变成文件链接**：回答中反引号里的路径（如 `D:\作业\报告.docx`、`src/main.ts`）和正文里的 Windows 绝对路径，显示为「文件类型图标 + 文件名」的链接；右键可「打开文件」「在资源管理器中显示」「复制路径」，文本类文件另有「用默认应用打开」。Word、PDF、PPT、Excel、音视频与压缩包点击即用系统默认应用打开；悬停不再弹出预览卡片
+- **画布 v3：压感墨迹、`.canvas.json` 文件与独立窗口（#158）**：统一空间画板的容器与命中逻辑，新增压感书写、套索选择与移动笔迹、把画板保存为可见的 `.canvas.json` 文件，以及可置顶、支持副屏的画布独立窗口；画布界面补齐中/英/日/俄四语
+- **上下文感知的提示词润色（#158）**：输入框可按当前会话上下文润色提示词，支持两段式深度润色、差异对比与一键应用、`Ctrl+Z` 撤销，并保留 `@文件` 引用；可单独指定润色用的快速模型
+- **模型编排页重做（#158）**：「设置 → 模型编排」改用通俗说明、预设方案与统一卡片布局
+
+### 优化与修复
+
+- **打包后数学公式显示错乱**：修复安装版中 `\int`、`\frac`、`\sum` 等命令显示成红色乱码、矩阵与方程组整段显示源码的问题（打包工具把 KaTeX 词法规则中的代理字符转义写坏）；新增构建产物检查防止复发。流式输出中尚未写完的公式改为淡灰色显示，不再闪红
+- **运行中信息更清楚**：思考中固定显示「思考中 · N 秒」并紧跟最新思考内容；运行中的工具显示转圈图标、「正在运行 某命令」、已运行秒数与最新一行输出；输出速度改为按 token 估算（中文按字计），输入框与右侧面板显示一致，工具运行期间不再显示过期速度；工具汇总行按界面语言使用「，」「、」等分隔符
+- **回答排版**：超宽公式、代码行与表格使用无箭头的细滚动条；中文表头不再从词中间断开
+- **画布性能（#158）**：拖动画布与书写不再整板重绘，长笔迹每帧只重建一次；移动过的笔迹不再跑位，拖动画布不再反复写入存储；拖动停回起点时画面不再停在中间帧
+- **模型与思考等级同步（#158）**：回退、切换模型与首字很慢的轮次之后，输入框显示的模型和思考等级保持准确
+- **启动与性能（#158）**：语言包按需加载、KaTeX 去重、精简图标字重；主进程移除无用的 SQLite 索引、限制异步 git 快照，并支持 WSL 下的 GitHub 状态；按窗口预加载对应界面
+- **侧栏**：项目名称保持宽度，分支标签过长时省略或隐藏；点击项目行空白处可重新打开项目
+- **`@` 文件补全**：本机没有 `fd` 时改用 `git ls-files`，再退回到有上限的目录遍历，`@` 搜索文件照常可用
+- **扩展设置页**：已安装扩展改为与其他设置页一致的分组卡片，去掉每张卡片重复的说明和状态标签，删除按钮改为确认时才变红；页面标题与导航统一为「扩展」；pi 包列表同样收敛
+
+---
+
+### English
+
+#### New
+
+- **File paths in answers become file links**: Paths in backticks (`D:\homework\report.docx`, `src/main.ts`) and absolute Windows paths in the prose render as a file-type icon plus the file name. Right-click to open the file, show it in Explorer, or copy its path; text files also offer "Open with default app". Office files, PDFs, media and archives open with the default app in one click. Hovering no longer pops up a preview card
+- **Canvas v3: pressure ink, `.canvas.json` files and a pop-out window (#158)**: Unified spatial-board containment and hit testing, added pressure-sensitive ink, lasso select and move for strokes, saving a board as a visible `.canvas.json` file, and a pop-out canvas window that can stay on top or move to a second screen; the canvas UI is translated into all four languages
+- **Context-aware prompt polish (#158)**: The composer can polish a prompt using the current session's context, with a two-stage deep mode, diff and one-click apply, `Ctrl+Z` undo, preserved `@file` chips, and an optional dedicated fast model
+- **Redesigned Model routing (#158)**: Settings → Model routing now uses plain-language copy, presets and uniform cards
+
+#### Improvements & Fixes
+
+- **Formulas broken in the packaged app**: Fixed `\int`, `\frac`, `\sum` and other commands rendering as red fragments, and matrices or equation systems showing as raw source, in installed builds (the bundler mangled lone-surrogate escapes in KaTeX's lexer); a build-output check now guards it. A formula still being streamed shows muted instead of flashing red
+- **Clearer live progress**: Live thinking reads "Thinking · Ns" with the latest line beside it; a running tool shows a spinner, "Running <command>", elapsed seconds and its latest output line; streaming speed is estimated in tokens (CJK-aware), matches between the composer and the run panel, and is hidden while tools run; the collapsed tool summary uses the UI language's separators
+- **Answer layout**: Wide formulas, code lines and tables use the slim arrow-less scrollbar; short CJK table headers no longer split mid-word
+- **Canvas performance (#158)**: Panning and inking no longer re-render the whole board and a long wet stroke is rebuilt at most once per frame; moved strokes stay put, panning no longer rewrites storage, and a pan that ends where it began no longer leaves an intermediate frame
+- **Model and thinking sync (#158)**: The composer keeps showing the right model and thinking level after rewinds, model switches and slow first-token turns
+- **Startup and performance (#158)**: Lazy-loaded locales, deduplicated KaTeX and trimmed icon weights; the main process drops the unused SQLite index, bounds async git snapshots and supports GitHub status under WSL; each window preloads only its own renderer
+- **Sidebar**: Project names keep their width while the branch chip ellipsizes or hides; clicking the empty part of a project row opens it again
+- **`@` file completion**: Without `fd` it falls back to `git ls-files`, then to a bounded directory walk, so `@` search keeps working
+- **Extensions settings**: Installed extensions sit in one titled card like the other settings pages, without the repeated notes and status badges; delete turns red only to confirm; the page title matches its nav entry; the pi packages list is tidied the same way
+
 ## [0.8.2] — 2026-12-01
 
 ### 新增
