@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { ipcClient, onAppEvent } from '@renderer/lib/ipc-client'
+import { PROVIDER_AUTH_CHANGED_EVENT } from '@renderer/features/cli/cli-actions'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { refreshComposerRunDisplay } from '@renderer/lib/composer-run-display'
 import { useSettingsDirtySlice } from '@renderer/features/settings/use-settings-dirty-slice'
@@ -102,6 +103,17 @@ export function PiSettingsPanel() {
   useEffect(() => {
     void loadModelsForDropdown()
   }, [currentWorkspace, loadModelsForDropdown])
+
+  useEffect(() => {
+    const onAuthChanged = () => {
+      void ipcClient
+        .invoke('pi.getInfo')
+        .then((res) => setInfo(res as PiInfo))
+        .catch(() => {})
+    }
+    window.addEventListener(PROVIDER_AUTH_CHANGED_EVENT, onAuthChanged)
+    return () => window.removeEventListener(PROVIDER_AUTH_CHANGED_EVENT, onAuthChanged)
+  }, [])
 
   useEffect(() => {
     const onVis = () => {

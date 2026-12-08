@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
+import { notifyProviderAuthChanged } from './cli-actions'
 import { CliDialogShell } from './cli-dialog-shell'
 
 type ProviderRow = { id: string; name: string; apiKey: string | null; oauth: string | null; configured: boolean; source: string | null }
@@ -161,8 +162,12 @@ export function ProviderAuthDialog({ providerId, onClose }: { providerId?: strin
         } else {
           liveRef.current = null
           setFlow(null)
-          if (step.ok) toast.success(t('composer:cli.auth.loggedIn', { provider }))
-          else if (step.error !== 'cancelled') toast.error(t('composer:cli.auth.loginFailed'), { description: step.error })
+          if (step.ok) {
+            toast.success(t('composer:cli.auth.loggedIn', { provider }))
+            notifyProviderAuthChanged()
+          } else if (step.error !== 'cancelled') {
+            toast.error(t('composer:cli.auth.loginFailed'), { description: step.error })
+          }
           void load()
           return
         }
@@ -194,8 +199,12 @@ export function ProviderAuthDialog({ providerId, onClose }: { providerId?: strin
 
   const logout = async (row: ProviderRow) => {
     const res = await ipcClient.invoke('auth.logout', { providerId: row.id }).catch((e: unknown) => ({ ok: false, error: String(e) }))
-    if (!res?.ok) toast.error(t('composer:cli.auth.logoutFailed'), { description: res?.error })
-    else toast.success(t('composer:cli.auth.loggedOut', { provider: row.name }))
+    if (!res?.ok) {
+      toast.error(t('composer:cli.auth.logoutFailed'), { description: res?.error })
+    } else {
+      toast.success(t('composer:cli.auth.loggedOut', { provider: row.name }))
+      notifyProviderAuthChanged()
+    }
     void load()
   }
 

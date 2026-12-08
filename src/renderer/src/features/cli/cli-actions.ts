@@ -3,9 +3,20 @@
 import { toast } from 'sonner'
 import i18n from '@renderer/lib/i18n'
 import { ipcClient } from '@renderer/lib/ipc-client'
+import { invalidateAvailableModels, prefetchAvailableModels } from '@renderer/lib/available-models-cache'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { SIDEBAR_RELOAD_EVENT } from '@renderer/lib/reload-current-session-data'
 import { useCliDialogStore, type SessionInfo } from './cli-dialog-store'
+
+export const PROVIDER_AUTH_CHANGED_EVENT = 'pi-desktop:provider-auth-changed'
+
+export function notifyProviderAuthChanged(): void {
+  invalidateAvailableModels()
+  prefetchAvailableModels()
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(PROVIDER_AUTH_CHANGED_EVENT))
+  }
+}
 
 const t = (key: string, opts?: Record<string, unknown>) => i18n.t(key, opts)
 

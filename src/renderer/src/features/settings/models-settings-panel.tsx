@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
-import { Plus, RefreshCw, Sparkles } from '@renderer/components/icons'
+import { KeyRound, Plus, RefreshCw, Sparkles } from '@renderer/components/icons'
+import { PROVIDER_AUTH_CHANGED_EVENT, showAuth } from '@renderer/features/cli/cli-actions'
 import { ConfirmDialog } from '@renderer/features/settings/confirm-dialog'
 import { ipcClient, onAppEvent } from '@renderer/lib/ipc-client'
 import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
@@ -117,9 +118,20 @@ export function ModelsSettingsPanel() {
         toast.error((e instanceof Error ? e.message : String(e)) || t('models.loadFailedToast'))
       })
       .finally(() => setLoading(false))
-    return onAppEvent((event) => {
+    const refreshModelsOnly = () => {
+      void ipcClient
+        .invoke('model.list', { scope: 'settings' })
+        .then((snapshot) => setSettingsModels(snapshot?.models || []))
+        .catch(() => {})
+    }
+    window.addEventListener(PROVIDER_AUTH_CHANGED_EVENT, refreshModelsOnly)
+    const unsubscribe = onAppEvent((event) => {
       if (event.type === 'sdk-runtime-changed') reloadFromDiskRef.current()
     })
+    return () => {
+      window.removeEventListener(PROVIDER_AUTH_CHANGED_EVENT, refreshModelsOnly)
+      unsubscribe()
+    }
   }, [load, t])
 
   const patchDraft = useCallback((fn: (c: PiModelsConfigPayload) => void) => {
@@ -430,6 +442,15 @@ export function ModelsSettingsPanel() {
         description={t('models.description', { path: filePath || '~/.pi/agent/models.json' })}
         action={
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="models-provider-auth-btn"
+              className={cn(btnOutline, 'inline-flex items-center gap-1.5 text-[12px]')}
+              onClick={() => showAuth('login')}
+            >
+              <KeyRound className="h-3 w-3 shrink-0" strokeWidth={1.8} />
+              <span>{t('models.manageSignIns')}</span>
+            </button>
             <button
               type="button"
               data-testid="sync-models-dev-btn"

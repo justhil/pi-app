@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
-import { showAuth } from '@renderer/features/cli/cli-actions'
 import { SettingRow, SettingsSection, Toggle, Seg } from './settings-page-shared'
 import { inputCls } from './settings-controls'
 import type { PiSettingsSnapshot } from './pi-settings-shared'
@@ -8,7 +7,7 @@ import { NumberField, type PiSettingsGroup } from './pi-settings-form-sections'
 
 const NOTICE_KEYS = ['cacheMisses', 'cacheWarming', 'compactionCosts', 'reasoningDrops'] as const
 
-/** pi settings that terminal pi offers and the other sections do not: proxy, provider timeouts, notices, /share, accounts. */
+/** pi settings that terminal pi offers and the other sections do not: proxy, provider timeouts, notices, /share. */
 export function PiSettingsParitySections({
   ui,
   formEpoch,
@@ -60,15 +59,6 @@ export function PiSettingsParitySections({
               disabled={!ui}
               onCommit={(n) => queuePatch({ retryProviderMaxRetryDelayMs: n })}
             />
-          </SettingRow>
-          <SettingRow label={t('settings:pi.accounts')} description={t('settings:pi.accountsDesc')} settingKey="auth">
-            <button
-              type="button"
-              className="rounded-md border border-border px-3 py-1 text-[12.5px] hover:bg-[var(--bg-hover)]"
-              onClick={() => showAuth('login')}
-            >
-              {t('settings:pi.accountsManage')}
-            </button>
           </SettingRow>
         </SettingsSection>
       ) : null}

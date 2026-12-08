@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronRight, Search } from '@renderer/components/icons'
+import { ChevronRight, KeyRound, Search } from '@renderer/components/icons'
+import { showAuth } from '@renderer/features/cli/cli-actions'
 import type { ModelInfo } from '@shared/ipc-contract'
 import { cn } from '@renderer/lib/utils'
+import { btnCompact, btnOutline } from './settings-controls'
 
 interface ModelsSdkProviderSectionProps {
   providerIds: string[]
@@ -43,6 +45,15 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="sdk-provider-manage-auth-btn"
+          className={cn(btnOutline, 'inline-flex items-center gap-1.5')}
+          onClick={() => showAuth('login')}
+        >
+          <KeyRound className="h-3 w-3 shrink-0" strokeWidth={1.8} />
+          <span>{t('models.manageSignIns')}</span>
+        </button>
         {canFilter ? (
           <div className="sdk-provider-filter" role="group" aria-label={t('models.sdkProvidersTitle')}>
             <button type="button" aria-pressed={!showAll} onClick={() => setShowAll(false)}>
@@ -97,6 +108,20 @@ export function ModelsSdkProviderSection({ providerIds, modelsByProvider }: Mode
                   <span className={cn('ml-auto shrink-0 truncate text-[12px]', configured ? 'text-foreground' : 'text-foreground-secondary')}>
                     {authDetail}
                   </span>
+                  {auth?.supported !== false ? (
+                    <button
+                      type="button"
+                      data-testid={`sdk-provider-auth-btn-${providerId}`}
+                      className={cn(btnCompact, 'ml-1 shrink-0')}
+                      onClick={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        showAuth('login', providerId)
+                      }}
+                    >
+                      {configured ? t('models.sdkManageAuth') : t('models.sdkSignIn')}
+                    </button>
+                  ) : null}
                 </summary>
                 <ul className="grid max-h-[min(260px,40vh)] gap-x-4 gap-y-0.5 overflow-y-auto px-4 pb-3 pl-[54px] sm:grid-cols-2">
                   {models.map((model) => (

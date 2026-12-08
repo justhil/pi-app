@@ -6,6 +6,8 @@ import {
   getDirtySettingsSlices,
 } from './settings-dirty-registry'
 import { ModelsSettingsPanel } from './models-settings-panel'
+import { useCliDialogStore } from '@renderer/features/cli/cli-dialog-store'
+import { notifyProviderAuthChanged } from '@renderer/features/cli/cli-actions'
 
 const appEventListeners = new Set<(event: { type: string }) => void>()
 
@@ -86,6 +88,7 @@ function getRequest(method: string) {
 beforeEach(() => {
   vi.mocked(ipcClient.invoke).mockReset()
   appEventListeners.clear()
+  useCliDialogStore.getState().close()
 })
 
 afterEach(() => {
@@ -416,5 +419,105 @@ describe('ModelsSettingsPanel save', () => {
     fireEvent.click(dialogButtons[dialogButtons.length - 1])
     await screen.findByText('Disk provider')
     expect(getRequest('pi.models.get')).toHaveLength(2)
+  })
+
+  it('opens provider sign-in dialog from Models header and built-in SDK provider rows without toggling details (#162)', async () => {
+    vi.mocked(ipcClient.invoke)
+      .mockResolvedValueOnce({ path: 'models.json', config: { providers: {} } })
+      .mockResolvedValueOnce({
+        models: [
+          {
+            ...availableModels[0],
+            provider: 'anthropic',
+            id: 'claude-sonnet-4',
+            managedBy: 'active-sdk',
+            auth: { supported: true, configured: false },
+          },
+          {
+            ...availableModels[0],
+            provider: 'openai',
+            id: 'gpt-5',
+            managedBy: 'active-sdk',
+            auth: { supported: true, configured: true, source: 'stored', type: 'oauth' },
+          },
+          {
+            ...availableModels[0],
+            provider: 'legacy',
+            id: 'legacy-1',
+            managedBy: 'active-sdk',
+            auth: { supported: false },
+          },
+        ],
+      })
+
+    render(<ModelsSettingsPanel />)
+
+    // Header CTA opens the general provider auth dialog
+    fireEvent.click(await screen.findByTestId('models-provider-auth-btn'))
+    expect(useCliDialogStore.getState().dialog).toEqual({
+      kind: 'auth',
+      mode: 'login',
+      providerId: undefined,
+    })
+
+    // Built-in SDK section button opens the same dialog
+    useCliDialogStore.getState().close()
+    fireEvent.click(screen.getByTestId('sdk-provider-manage-auth-btn'))
+    expect(useCliDialogStore.getState().dialog).toEqual({
+      kind: 'auth',
+      mode: 'login',
+      providerId: undefined,
+    })
+
+    // Show all providers to verify unconfigured + unsupported rows
+    fireEvent.click(screen.getByRole('button', { name: /All 3/i }))
+    fireEvent.click(screen.getByTestId('sdk-provider-auth-btn-anthropic'))
+    expect(useCliDialogStore.getState().dialog).toEqual({
+      kind: 'auth',
+      mode: 'login',
+      providerId: 'anthropic',
+    })
+    // Clicking the sign-in button inside <summary> must not expand the <details> row
+    const anthropicDetails = screen.getByTestId('sdk-provider-auth-btn-anthropic').closest('details')
+    expect(anthropicDetails?.open).toBe(false)
+
+    // Providers with auth.supported === false do not show a broken sign-in button
+    expect(screen.queryByTestId('sdk-provider-auth-btn-legacy')).toBeNull()
+  })
+
+  it('refreshes SDK provider auth status in Models page after provider auth changes (#162)', async () => {
+    vi.mocked(ipcClient.invoke)
+      .mockResolvedValueOnce({ path: 'models.json', config: { providers: {} } })
+      .mockResolvedValueOnce({
+        models: [{
+          ...availableModels[0],
+          provider: 'anthropic',
+          managedBy: 'active-sdk',
+          auth: { supported: true, configured: false },
+        }],
+      })
+      // prefetchAvailableModels() + refreshModelsOnly()
+      .mockImplementation(async (method) => {
+        if (method === 'model.list') {
+          return {
+            models: [{
+              ...availableModels[0],
+              provider: 'anthropic',
+              managedBy: 'active-sdk',
+              auth: { supported: true, configured: true, source: 'stored', type: 'api_key' },
+            }],
+          }
+        }
+        return {}
+      })
+
+    render(<ModelsSettingsPanel />)
+    expect(await screen.findByText(/auth not configured/i)).toBeTruthy()
+
+    await act(async () => {
+      notifyProviderAuthChanged()
+    })
+
+    expect(await screen.findByText(/API key.*stored/i)).toBeTruthy()
   })
 })

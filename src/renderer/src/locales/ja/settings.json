@@ -1127,7 +1127,7 @@
     "userProvidersDescription": "models.json で編集できるプロバイダー · {{count}} 件",
     "userProvidersEmpty": "ユーザー設定のプロバイダーはまだありません。テンプレートを選ぶか、独自の中継サービスを設定してください。",
     "sdkProvidersTitle": "使用中の pi SDK のプロバイダー",
-    "sdkProvidersDescription": "ランタイム内蔵 · 読み取り専用 · {{count}} 件",
+    "sdkProvidersDescription": "ランタイム内蔵 · 読み取り専用 · {{count}} 件（ここからログイン・API キー設定が可能）",
     "sdkProvidersEmpty": "使用中の pi SDK からプロバイダーのカタログを取得できませんでした。",
     "googleAiPlanTitle": "Google AI Ultra プラン",
     "googleAiPlanSubtitle": "必要なときに上流の PR #12614 から、SDK を変更しないローカル拡張機能を取得します。内蔵の pi SDK を更新せずにログインして Gemini 4 のモデルを使えます。",
@@ -1297,6 +1297,9 @@
     "sdkFilterConfigured": "設定済み {{count}}",
     "sdkFilterAll": "すべて {{count}}",
     "sdkCollapse": "折りたたんで設定済みのみ表示 ({{count}})",
+    "manageSignIns": "ログイン・API キー管理",
+    "sdkSignIn": "ログイン",
+    "sdkManageAuth": "管理",
     "googleAiPlanUpToDate": "拡張機能はすでに最新です（{{sha}}）"
   },
   "prompts": {
