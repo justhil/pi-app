@@ -71,7 +71,14 @@ import { invalidateRightPanelCatalog } from '@renderer/lib/right-panel-runtime'
 
 import { useDoubleEscapeTree } from '@renderer/hooks/use-double-escape-tree'
 import { useReviewGitData } from '@renderer/features/review/use-review-git-data'
-import { applyUiZoom, readUiZoom } from '@renderer/lib/ui-zoom'
+import {
+  applyUiZoom,
+  createUiZoomWheelHandler,
+  isInsideOwnZoomScope,
+  matchUiZoomShortcut,
+  readUiZoom,
+  stepUiZoom,
+} from '@renderer/lib/ui-zoom'
 import { matchShortcut, readShortcutBindings } from '@renderer/lib/shortcut-bindings'
 import { TerminalDrawer, useTerminalShortcut } from '@renderer/features/terminal/terminal-drawer'
 import { useBrowserHelpAttention } from '@renderer/features/browser/use-help-attention'
@@ -245,6 +252,24 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
+  useEffect(() => {
+    const onZoomKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      const dir = matchUiZoomShortcut(event)
+      if (dir === null) return
+      if (isInsideOwnZoomScope(event.target) || isInsideOwnZoomScope(document.activeElement)) return
+      event.preventDefault()
+      stepUiZoom(dir)
+    }
+    const onZoomWheel = createUiZoomWheelHandler()
+    window.addEventListener('keydown', onZoomKey)
+    window.addEventListener('wheel', onZoomWheel, { passive: false })
+    return () => {
+      window.removeEventListener('keydown', onZoomKey)
+      window.removeEventListener('wheel', onZoomWheel)
+    }
   }, [])
 
   useEffect(() => {

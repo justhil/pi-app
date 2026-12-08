@@ -416,6 +416,7 @@
     "thisSheet": "显示本快捷键列表",
     "completionNotification": "进入最新完成通知",
     "promptPolish": "上下文感知提示词润色",
+    "windowZoom": "放大 / 缩小 / 重置窗口缩放",
     "sessionTree": "打开会话树浮层",
     "restoreQueue": "将排队消息拉回输入框",
     "stopOrDismiss": "停止运行 / 关闭浮层",

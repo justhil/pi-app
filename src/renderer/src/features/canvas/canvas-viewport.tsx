@@ -133,6 +133,7 @@ export function CanvasViewport({
   return (
     <div
       ref={containerRef}
+      data-canvas-viewport=""
       onWheel={onWheel}
       onPointerDownCapture={onPointerDownCapture}
       onPointerDown={onPointerDown}

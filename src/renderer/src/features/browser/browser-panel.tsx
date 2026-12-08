@@ -565,7 +565,12 @@ export function BrowserPanel() {
   const menuTab: BrowserTabInfo | null = tabMenu ? (tabs[tabMenu.tabId] ?? null) : null
 
   return (
-    <div ref={rootRef} className="flex h-full min-h-0 flex-col bg-background" onKeyDown={onRootKeyDown}>
+    <div
+      ref={rootRef}
+      data-browser-panel=""
+      className="flex h-full min-h-0 flex-col bg-background"
+      onKeyDown={onRootKeyDown}
+    >
       {/* Show inner browser tab strip only when multiple web tabs are open (avoids double tab bars). */}
       {order.length > 1 ? (
         <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border/25 bg-[var(--bg-base)] px-2">

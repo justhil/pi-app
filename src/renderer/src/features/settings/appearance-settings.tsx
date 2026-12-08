@@ -1,8 +1,17 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Monitor, Moon, Sparkles, Sun, ThemedIcon, type AppIconComponent } from '@renderer/components/icons'
+import { Minus, Monitor, Moon, Plus, RotateCcw, Sparkles, Sun, ThemedIcon, type AppIconComponent } from '@renderer/components/icons'
 import { highlightPiSlot } from '@renderer/lib/theme/apply-ui-customization'
-import { applyUiZoom, readUiZoom } from '@renderer/lib/ui-zoom'
+import {
+  UI_ZOOM_DEFAULT,
+  UI_ZOOM_MAX,
+  UI_ZOOM_MIN,
+  applyUiZoom,
+  onUiZoomChange,
+  readUiZoom,
+  stepUiZoom,
+} from '@renderer/lib/ui-zoom'
+import { btnCompact } from './settings-controls'
 import { ICON_THEMES, type IconTheme } from '@shared/icon-theme'
 import { useSettingsDraft } from './settings-draft-context'
 import { SettingRow, SettingsSearchContext, SettingsSection } from './settings-page-shared'
@@ -21,6 +30,7 @@ function ThemeBasics() {
   const { t } = useTranslation()
   const { draft, setTheme, setIconTheme } = useSettingsDraft()
   const [zoom, setZoom] = useState(readUiZoom)
+  useEffect(() => onUiZoomChange(setZoom), [])
   const modes: { key: 'light' | 'dark' | 'system'; icon: AppIconComponent }[] = [
     { key: 'light', icon: Sun },
     { key: 'dark', icon: Moon },
@@ -62,16 +72,51 @@ function ThemeBasics() {
         />
       </SettingRow>
       <SettingRow label={t('settings:appearance.zoom')} description={t('settings:appearance.zoomDesc')}>
-        <Seg
-          label={t('settings:appearance.zoom')}
-          value={String(zoom)}
-          onChange={(v) => {
-            const n = Number(v)
-            setZoom(n)
-            applyUiZoom(n)
-          }}
-          options={['0.9', '1', '1.1'].map((n) => ({ id: n, label: `${Math.round(Number(n) * 100)}%` }))}
-        />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="ui-zoom-out-btn"
+            className={btnCompact}
+            disabled={zoom <= UI_ZOOM_MIN}
+            aria-label={t('settings:appearance.zoomOut')}
+            title={t('settings:appearance.zoomOut')}
+            onClick={() => setZoom(stepUiZoom(-1))}
+          >
+            <Minus className="h-3.5 w-3.5" strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            data-testid="ui-zoom-reset-btn"
+            className={btnCompact}
+            aria-label={t('settings:appearance.zoomReset')}
+            title={t('settings:appearance.zoomReset')}
+            onClick={() => setZoom(applyUiZoom(UI_ZOOM_DEFAULT))}
+          >
+            <span className="min-w-[3.2rem] text-center font-mono tabular-nums">{Math.round(zoom * 100)}%</span>
+          </button>
+          <button
+            type="button"
+            data-testid="ui-zoom-in-btn"
+            className={btnCompact}
+            disabled={zoom >= UI_ZOOM_MAX}
+            aria-label={t('settings:appearance.zoomIn')}
+            title={t('settings:appearance.zoomIn')}
+            onClick={() => setZoom(stepUiZoom(1))}
+          >
+            <Plus className="h-3.5 w-3.5" strokeWidth={1.8} />
+          </button>
+          {zoom !== UI_ZOOM_DEFAULT ? (
+            <button
+              type="button"
+              className={btnCompact}
+              aria-label={t('settings:appearance.zoomReset')}
+              title={t('settings:appearance.zoomReset')}
+              onClick={() => setZoom(applyUiZoom(UI_ZOOM_DEFAULT))}
+            >
+              <RotateCcw className="h-3 w-3" strokeWidth={1.8} />
+            </button>
+          ) : null}
+        </div>
       </SettingRow>
     </SettingsSection>
   )

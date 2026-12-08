@@ -418,6 +418,7 @@
     "thisSheet": "Show this shortcuts list",
     "completionNotification": "Focus latest completion notification",
     "promptPolish": "Context-aware prompt polish",
+    "windowZoom": "Zoom window in / out / reset",
     "sessionTree": "Open session tree overlay",
     "restoreQueue": "Restore queued message into composer",
     "stopOrDismiss": "Stop run / dismiss overlay",
