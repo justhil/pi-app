@@ -110,9 +110,10 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
     if (open === 'menu') panel.current.querySelector<HTMLButtonElement>('button')?.focus()
   }, [open, point, preview])
 
+  // Only web links preview on hover; a file link shows nothing until it is right-clicked.
   const showPreview = (immediate = false) => {
     clearTimer()
-    if ((!webUrl && !filePath) || open === 'menu' || dismissed.current) return
+    if (!webUrl || open === 'menu' || dismissed.current) return
     if (immediate) setOpen('preview')
     else timer.current = setTimeout(() => setOpen('preview'), 800)
   }
@@ -185,8 +186,8 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
         aria-describedby={open === 'preview' ? previewId : undefined}
         // FileLinkLabel splits a plain-text name around the icon; keep the spoken name whole.
         aria-label={props['aria-label'] ?? (filePath && typeof children === 'string' ? children : undefined)}
-        className={cn(props.className,'rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring')}
-        title={webUrl ? undefined : filePath || props.title}
+        className={cn(props.className, 'rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring')}
+        title={webUrl || filePath ? undefined : props.title}
         onMouseEnter={() => { dismissed.current = false; showPreview() }}
         onMouseLeave={hidePreview}
         onFocus={() => showPreview(true)}
@@ -274,11 +275,11 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
             <>
               <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2 text-xs">
                 <span className="flex min-w-0 items-center gap-2">
-                  {filePath ? <File className="h-3.5 w-3.5 shrink-0" /> : <Globe className="h-3.5 w-3.5 shrink-0" />}
-                  <span className="truncate">{filePath ? filePath.split(/[/\\]/).pop() : webUrl?.hostname}</span>
+                  <Globe className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{webUrl?.hostname}</span>
                 </span>
-                <button type="button" className="flex shrink-0 items-center gap-1 rounded px-2 py-1 hover:bg-accent active:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" onClick={() => void (filePath ? openFile() : openExternal())}>
-                  {t(filePath ? 'timeline:link.openFile' : 'timeline:link.open')}<ExternalLink className="h-3.5 w-3.5" />
+                <button type="button" className="flex shrink-0 items-center gap-1 rounded px-2 py-1 hover:bg-accent active:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" onClick={() => void openExternal()}>
+                  {t('timeline:link.open')}<ExternalLink className="h-3.5 w-3.5" />
                 </button>
               </div>
               {preview?.image && <img src={preview.image} alt="" className="h-44 w-full object-cover" onError={(event) => { event.currentTarget.hidden = true }} />}
@@ -286,7 +287,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
                 <div className="line-clamp-2 break-words text-sm font-semibold">{previewText(preview?.title) || children}</div>
                 {isWeb && !preview && <p role="status" className="text-xs text-muted-foreground">{t('common:loading')}</p>}
                 {preview?.description && <p className="line-clamp-3 break-words text-xs leading-relaxed text-muted-foreground">{previewText(preview.description)}</p>}
-                <p className={cn('text-xs text-muted-foreground', filePath ? 'break-all' : 'truncate')} title={filePath || href}>{filePath || href}</p>
+                <p className="truncate text-xs text-muted-foreground" title={href}>{href}</p>
               </div>
             </>
           )}

@@ -35,7 +35,7 @@ describe('Markdown file links', () => {
   it('opens a Chinese-named file on the first click before the Files panel mounts', () => {
     const view = render(<MarkdownView>{markdown}</MarkdownView>)
     const link = screen.getByRole('link', { name: '下载实验报告' })
-    expect(link).toHaveAttribute('title', path)
+    expect(link).not.toHaveAttribute('title')
     expect(fireEvent.click(link)).toBe(false)
     expect(useUIStore.getState()).toMatchObject({ activePanel: 'files', rightPanelCollapsed: false })
     view.rerender(<><MarkdownView>{markdown}</MarkdownView><WorkspaceFilesPanel /></>)
@@ -58,7 +58,6 @@ describe('Markdown file links', () => {
     const link = screen.getByRole('link', { name: 'File: 实验5 报告.docx' })
     expect(link).toHaveTextContent('实验5 报告.docx')
     expect(link).not.toHaveTextContent('outputs')
-    expect(link).toHaveAttribute('title', 'D:\\作业\\outputs\\实验5 报告.docx')
     expect(link.querySelector('[data-pi-slot="file-link-icon"]')).toBeTruthy()
     expect(document.querySelector('code')).toBeNull()
     fireEvent.contextMenu(link)
@@ -69,8 +68,7 @@ describe('Markdown file links', () => {
 
   it('links an absolute Windows path written in the prose and leaves the text around it', () => {
     render(<MarkdownView>{'已保存到 D:\\作业\\outputs\\报告.docx（4.8 MB），请检查。'}</MarkdownView>)
-    const link = screen.getByRole('link', { name: 'File: 报告.docx' })
-    expect(link).toHaveAttribute('title', 'D:\\作业\\outputs\\报告.docx')
+    expect(screen.getByRole('link', { name: 'File: 报告.docx' })).toBeInTheDocument()
     expect(document.body).toHaveTextContent('已保存到 报告.docx（4.8 MB），请检查。')
   })
 
@@ -298,19 +296,19 @@ describe('Markdown file links', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
-  it('shows the file name and full path on hover, then opens the existing Files preview', async () => {
+  it('shows nothing on hover or focus; the actions live in the right-click menu', async () => {
     vi.useFakeTimers()
     render(<MarkdownView>{'[source](src/main.ts:12)'}</MarkdownView>)
-    fireEvent.mouseEnter(screen.getByRole('link'))
-    await act(async () => { vi.advanceTimersByTime(800) })
-    const card = screen.getByRole('dialog', { name: 'Link preview' })
-    expect(card).toHaveTextContent('main.ts')
-    expect(card).toHaveTextContent('//wsl.localhost/Ubuntu/home/user/project/src/main.ts')
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    expect(ipcClient.invoke).not.toHaveBeenCalled()
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open file' })) })
-    expect(useUIStore.getState().workspaceFileToOpen?.line).toBe(12)
+    const link = screen.getByRole('link')
+    fireEvent.mouseEnter(link)
+    await act(async () => { vi.advanceTimersByTime(1500) })
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.focus(link)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(link).not.toHaveAttribute('title')
+    fireEvent.contextMenu(link)
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    expect(ipcClient.invoke).not.toHaveBeenCalled()
   })
 
   it('opens files outside the workspace from the menu with the system viewer', async () => {
