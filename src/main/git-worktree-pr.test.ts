@@ -10,7 +10,11 @@ vi.mock('fs/promises', async (importOriginal) => {
   const mkdir = vi.fn(async () => undefined)
   return { ...actual, default: { ...actual, mkdir }, mkdir }
 })
-vi.mock('./git-workspace', () => ({ gitExec: mocks.gitExec, runGitReadOnly: vi.fn() }))
+vi.mock('./git-workspace', () => ({
+  gitExec: mocks.gitExec,
+  runGitReadOnly: vi.fn(),
+  resolveGitPathArg: (_cwd: string, p: string) => p,
+}))
 vi.mock('./git-worktrees', () => ({ listGitWorktrees: mocks.listGitWorktrees }))
 
 import { createGitWorktree } from './git-worktree-ops'

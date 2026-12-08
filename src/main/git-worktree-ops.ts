@@ -1,8 +1,14 @@
 import { mkdir, readdir, rmdir } from 'fs/promises'
-import { basename, dirname, join } from 'path'
+import { basename, dirname, join, win32 } from 'path'
 import { workspacePathKey, workspacePathsEqual } from '@shared/workspace-path'
-import { gitExec } from './git-workspace'
+import { isWslWindowsPath } from '@shared/wsl-path'
+import { isSshWindowsPath } from './ssh/ssh-exec'
+import { gitExec, resolveGitPathArg } from './git-workspace'
 import { listGitWorktrees } from './git-worktrees'
+
+function pathApiFor(p: string) {
+  return isWslWindowsPath(p) ? win32 : { basename, dirname, join }
+}
 
 /** Per-repository async queue so parallel worktree creation/removal never races on .git/config.lock. */
 const repoWorktreeQueues = new Map<string, Promise<unknown>>()
@@ -50,10 +56,14 @@ export async function createGitWorktree(
       return { ok: false, error: firstErrorLine(check.stderr, check.stdout, 'Invalid branch name') }
     }
     const folderSlug = branch.replace(/[\\/:\s*?"<>|]+/g, '-').replace(/^-+|-+$/g, '') || 'worktree'
-    const repoName = basename(repoPath.replace(/[\\/]+$/, '')) || 'repo'
-    const worktreesRoot = join(dirname(repoPath.replace(/[\\/]+$/, '')), `${repoName}.worktrees`)
-    const targetPath = join(worktreesRoot, folderSlug)
-    await mkdir(worktreesRoot, { recursive: true })
+    const pathApi = pathApiFor(repoPath)
+    const repoName = pathApi.basename(repoPath.replace(/[\\/]+$/, '')) || 'repo'
+    const worktreesRoot = pathApi.join(pathApi.dirname(repoPath.replace(/[\\/]+$/, '')), `${repoName}.worktrees`)
+    const targetPath = pathApi.join(worktreesRoot, folderSlug)
+    const gitTargetPath = resolveGitPathArg(repoPath, targetPath)
+    if (!isSshWindowsPath(repoPath)) {
+      await mkdir(worktreesRoot, { recursive: true })
+    }
 
     // When checking out a GitHub PR, fetch refs/pull/<N>/head directly so even external fork PRs work seamlessly!
     if (options?.pullRequestNumber && options.pullRequestNumber > 0) {
@@ -70,7 +80,7 @@ export async function createGitWorktree(
         { timeout: 20000 },
       ).catch(() => ({ status: 1, stdout: '', stderr: '' }))
       if (prFetch.status === 0) {
-        const res = await gitExec(repoPath, ['worktree', 'add', targetPath, branch], { timeout: 30000 })
+        const res = await gitExec(repoPath, ['worktree', 'add', gitTargetPath, branch], { timeout: 30000 })
         if (res.status === 0) {
           return { ok: true, path: targetPath, branch, baseRef: `pull/${options.pullRequestNumber}/head` }
         }
@@ -79,7 +89,7 @@ export async function createGitWorktree(
 
     const exists = await gitExec(repoPath, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { timeout: 5000 })
     if (exists.status === 0) {
-      const res = await gitExec(repoPath, ['worktree', 'add', targetPath, branch], { timeout: 30000 })
+      const res = await gitExec(repoPath, ['worktree', 'add', gitTargetPath, branch], { timeout: 30000 })
       if (res.status !== 0) {
         return { ok: false, error: firstErrorLine(res.stderr, res.stdout, 'git worktree add failed') }
       }
@@ -109,8 +119,8 @@ export async function createGitWorktree(
     }
 
     const args = startPoint
-      ? ['worktree', 'add', '-b', branch, targetPath, startPoint]
-      : ['worktree', 'add', '-b', branch, targetPath]
+      ? ['worktree', 'add', '-b', branch, gitTargetPath, startPoint]
+      : ['worktree', 'add', '-b', branch, gitTargetPath]
     const res = await gitExec(repoPath, args, { timeout: 30000 })
     if (res.status !== 0) {
       return { ok: false, error: firstErrorLine(res.stderr, res.stdout, 'git worktree add failed') }
@@ -129,13 +139,14 @@ export async function removeGitWorktree(
     return { ok: false, error: 'Cannot delete the main worktree' }
   }
   return withRepoWorktreeLock(repoPath, async () => {
-    const res = await gitExec(repoPath, ['worktree', 'remove', '--force', worktreePath], { timeout: 30000 })
+    const gitWorktreePath = resolveGitPathArg(repoPath, worktreePath)
+    const res = await gitExec(repoPath, ['worktree', 'remove', '--force', gitWorktreePath], { timeout: 30000 })
     if (res.status !== 0) {
       return { ok: false, error: firstErrorLine(res.stderr, res.stdout, 'git worktree remove failed') }
     }
     await gitExec(repoPath, ['worktree', 'prune'], { timeout: 5000 }).catch(() => {})
-    const parentDir = dirname(worktreePath.replace(/[\\/]+$/, ''))
-    if (parentDir.endsWith('.worktrees')) {
+    const parentDir = pathApiFor(worktreePath).dirname(worktreePath.replace(/[\\/]+$/, ''))
+    if (!isSshWindowsPath(worktreePath) && parentDir.endsWith('.worktrees')) {
       const entries = await readdir(parentDir).catch(() => ['non-empty'])
       if (entries.length === 0) await rmdir(parentDir).catch(() => {})
     }

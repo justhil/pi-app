@@ -11,6 +11,7 @@ import {
 vi.mock('./git-workspace', () => ({
   gitExec: vi.fn(),
   runGitReadOnly: vi.fn(),
+  resolveGitPathArg: (_cwd: string, p: string) => p,
 }))
 vi.mock('./git-worktrees', () => ({
   listGitWorktrees: vi.fn(),

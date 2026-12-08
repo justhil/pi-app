@@ -3,7 +3,7 @@ import { execFile, execFileSync } from 'child_process'
 import { existsSync } from 'fs'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'path'
-import { isWslWindowsPath } from '@shared/wsl-path'
+import { isWslWindowsPath, windowsPathToWsl } from '@shared/wsl-path'
 import { isSshWindowsPath } from './ssh/ssh-exec'
 import { mainLabel } from '@shared/main-labels'
 import { getMainUiLanguage } from '@shared/main-language'
@@ -19,6 +19,17 @@ import { runGitInWsl, runGitInWslAsync } from './wsl/git-delegate'
 function activeWslDistro(cwd: string): string | null {
   const { mode, distro } = getAgentRuntimeConfig()
   return mode === 'wsl' && distro && isWslWindowsPath(cwd) ? distro : null
+}
+
+/**
+ * Convert a host-side path argument (`\\wsl.localhost\<distro>\...` / `\\wsl$\...`) to the
+ * path format expected by the git binary serving `cwd`. When git runs inside WSL, Linux git
+ * rejects Windows UNC paths and requires `/home/...` instead.
+ */
+export function resolveGitPathArg(cwd: string, targetPath: string): string {
+  const distro = activeWslDistro(cwd)
+  if (!distro) return targetPath
+  return windowsPathToWsl(distro, targetPath) || targetPath
 }
 
 function gitExecSync(
