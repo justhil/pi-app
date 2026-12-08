@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import {
   useCallback,
   useEffect,
@@ -92,6 +93,7 @@ import {
   strokeBBox,
   transformInkStrokes,
   type InkBBox,
+  type InkPathCache,
 } from '../ink-engine'
 import {
   BoardHistoryStack,
@@ -166,6 +168,7 @@ function BoardImageLightbox({
   image: { src: string; title?: string; filePath?: string } | null
   onClose: () => void
 }) {
+  const { t } = useTranslation()
   const [scale, setScale] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number; moved: boolean } | null>(null)
@@ -208,7 +211,7 @@ function BoardImageLightbox({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={image.title || '图片放大预览'}
+      aria-label={image.title || t('canvas:board.imagePreviewLabel', '图片放大预览')}
       data-board-lightbox=""
       onClick={(e) => {
         if (suppressBackdropCloseRef.current) {
@@ -232,7 +235,7 @@ function BoardImageLightbox({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="min-w-0">
-          <div className="truncate font-medium text-white/95">{image.title || '图片预览'}</div>
+          <div className="truncate font-medium text-white/95">{image.title || t('canvas:board.imagePreview', '图片预览')}</div>
           {image.filePath ? (
             <div className="truncate font-mono text-[10.5px] text-white/60">{image.filePath}</div>
           ) : null}
@@ -241,7 +244,7 @@ function BoardImageLightbox({
           <button
             type="button"
             onClick={zoomOut}
-            aria-label="缩小"
+            aria-label={t('canvas:viewport.zoomOut', '缩小')}
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white hover:bg-white/20"
           >
             <Minus className="h-3.5 w-3.5" />
@@ -249,7 +252,7 @@ function BoardImageLightbox({
           <button
             type="button"
             onClick={resetView}
-            title="重置 100% (0)"
+            title={t('canvas:board.reset100Key', '重置 100% (0)')}
             className="h-8 rounded-lg border border-white/20 bg-white/10 px-2.5 font-mono text-[11.5px] tabular-nums text-white hover:bg-white/20"
           >
             {Math.round(scale * 100)}%
@@ -257,7 +260,7 @@ function BoardImageLightbox({
           <button
             type="button"
             onClick={zoomIn}
-            aria-label="放大"
+            aria-label={t('canvas:viewport.zoomIn', '放大')}
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white hover:bg-white/20"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -265,11 +268,11 @@ function BoardImageLightbox({
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭放大预览"
+            aria-label={t('canvas:board.closePreview', '关闭放大预览')}
             className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/30 bg-white/95 px-3 text-[12px] font-medium text-neutral-900 shadow-md transition-colors hover:bg-white"
           >
             <X className="h-3.5 w-3.5" />
-            <span>关闭</span>
+            <span>{t('canvas:board.close', '关闭')}</span>
           </button>
         </div>
       </div>
@@ -331,7 +334,7 @@ function BoardImageLightbox({
         className="pointer-events-none relative z-20 mt-2 text-center text-[11px] text-white/55"
         aria-hidden
       >
-        滚轮缩放 · 拖拽移动 · 双击切换 200% · 点击空白处或按 Esc 关闭
+        {t('canvas:board.previewHint', '滚轮缩放 · 拖拽移动 · 双击切换 200% · 点击空白处或按 Esc 关闭')}
       </div>
     </div>,
     document.body,
@@ -349,6 +352,7 @@ function ImageNodeBody({
   onRuntimeChange: (meta: CanvasNodeRuntimeMeta) => void
   onZoom: (src: string, title?: string, filePath?: string) => void
 }) {
+  const { t } = useTranslation()
   const media = useCanvasMediaUrl({
     filePath: node.filePath,
     src: node.src,
@@ -386,7 +390,7 @@ function ImageNodeBody({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-1 p-3 text-center text-[11px] text-destructive">
         <AlertTriangle className="h-4 w-4" />
-        <span>{media.missing ? '图片文件缺失' : media.error}</span>
+        <span>{media.missing ? t('canvas:board.imageMissing', '图片文件缺失') : media.error}</span>
       </div>
     )
   }
@@ -422,16 +426,16 @@ function ImageNodeBody({
                 e.stopPropagation()
                 onZoom(media.url, node.title || node.alt, media.absPath || node.filePath)
               }}
-              title="放大查看图片"
-              aria-label="放大查看图片"
+              title={t('canvas:board.viewLarger', '放大查看图片')}
+              aria-label={t('canvas:board.viewLarger', '放大查看图片')}
               className="canvas-hide-on-capture absolute bottom-2 right-2 inline-flex h-6 items-center gap-1 rounded-md border border-black/15 bg-black/65 px-2 text-[10.5px] font-medium text-white opacity-0 shadow-sm backdrop-blur-sm transition-opacity group-hover/img:opacity-100 hover:bg-black/80"
             >
               <Maximize2 className="h-2.5 w-2.5" />
-              <span>放大</span>
+              <span>{t('canvas:board.enlarge', '放大')}</span>
             </button>
           </>
         ) : (
-          <span className="text-[11px] text-foreground-secondary">加载中…</span>
+          <span className="text-[11px] text-foreground-secondary">{t('canvas:media.loading', '加载中…')}</span>
         )}
       </div>
       {node.caption || natural ? (
@@ -488,6 +492,8 @@ function getAnchorPoint(
 }
 
 export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
+  const { t } = useTranslation()
+  const notePlaceholder = t('canvas:board.notePlaceholder', DEFAULT_NOTE_PLACEHOLDER)
   const payload = surface.payload as CanvasBoardPayload
   const nodes = useMemo(() => payload.nodes ?? [], [payload.nodes])
   const edges = useMemo(() => payload.edges ?? [], [payload.edges])
@@ -507,7 +513,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const stageRef = useRef<HTMLDivElement>(null)
   const dryCanvasRef = useRef<HTMLCanvasElement>(null)
   const wetCanvasRef = useRef<HTMLCanvasElement>(null)
-  const pathCacheRef = useRef<Map<string, Path2D>>(new Map())
+  const pathCacheRef = useRef<InkPathCache>(new WeakMap())
   const inkPresenterRef = useRef<DelegatedInkPresenter | null>(null)
   const arbiterRef = useRef<StylusTouchArbiter>(new StylusTouchArbiter())
   const historyRef = useRef<BoardHistoryStack>(new BoardHistoryStack(60))
@@ -544,7 +550,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null)
   const [editingEdgeDraft, setEditingEdgeDraft] = useState('')
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
-  const [eraserCursor, setEraserCursor] = useState<{ x: number; y: number } | null>(null)
+  // The eraser ring follows the pointer by moving its own element; React only hears show/hide,
+  // so hovering with the eraser no longer re-renders the whole board on every pointer move.
+  const [eraserCursorShown, setEraserCursorShown] = useState(false)
+  const eraserCursorRef = useRef<HTMLDivElement>(null)
+  const eraserCursorPosRef = useRef({ x: 0, y: 0 })
   const [lassoAskOpen, setLassoAskOpen] = useState(false)
   const [lassoAskDraft, setLassoAskDraft] = useState('')
   const [interactiveUnlockedNodeId, setInteractiveUnlockedNodeId] = useState<string | null>(null)
@@ -578,6 +588,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   // Transient 60fps interaction state
   const [panning, setPanning] = useState(false)
   const panOriginRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null)
+  // Drag-panning skips React: pointer moves write the transform, background and dry ink straight
+  // to the DOM once per frame, and the final pan lands in state on release.
+  const worldRef = useRef<HTMLDivElement>(null)
+  const livePanRef = useRef<{ x: number; y: number } | null>(null)
+  const livePanFrameRef = useRef<number | null>(null)
   const pinchOriginRef = useRef<{
     centroidX: number
     centroidY: number
@@ -642,6 +657,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     stroke: CanvasInkStroke
     rawPoints: CanvasInkPoint[]
     temporaryEraser?: boolean
+    /** Real pen pressure, once detected, stays detected, so later moves skip the full rescan. */
+    realPressureLocked?: boolean
   } | null>(null)
   const activeEraserRef = useRef<{
     pointerId: number
@@ -678,7 +695,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     setSelectedStrokeIds([])
     setLassoSelectionBounds(null)
     setSelectedEdgeId(null)
-    pathCacheRef.current.clear()
+    pathCacheRef.current = new WeakMap()
   }, [surface.id])
 
   // Request Chromium OS-level Delegated Ink Presenter when supported (Windows DirectComposition)
@@ -880,7 +897,9 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
 
   // Render dry strokes onto the GPU-backed dry `<canvas>` (supports both free-board world coords and expanded-card 0..1000 coords)
   const renderDryInkCanvas = useCallback(
-    (strokeList: readonly CanvasInkStroke[]) => {
+    (strokeList: readonly CanvasInkStroke[], viewPan?: { x: number; y: number }) => {
+      const panX = viewPan ? viewPan.x : pan.x
+      const panY = viewPan ? viewPan.y : pan.y
       const canvas = dryCanvasRef.current
       if (!canvas || typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) return
       const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1
@@ -910,13 +929,13 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       if (expandedNode) {
         ctx.setTransform((w / CARD_INK_NORM_SCALE) * dpr, 0, 0, (h / CARD_INK_NORM_SCALE) * dpr, 0, 0)
       } else {
-        ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * pan.x, dpr * pan.y)
+        ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * panX, dpr * panY)
       }
 
-      const visMinX = expandedNode ? -64 : -pan.x / zoom - 64
-      const visMinY = expandedNode ? -64 : -pan.y / zoom - 64
-      const visMaxX = expandedNode ? CARD_INK_NORM_SCALE + 64 : (w - pan.x) / zoom + 64
-      const visMaxY = expandedNode ? CARD_INK_NORM_SCALE + 64 : (h - pan.y) / zoom + 64
+      const visMinX = expandedNode ? -64 : -panX / zoom - 64
+      const visMinY = expandedNode ? -64 : -panY / zoom - 64
+      const visMaxX = expandedNode ? CARD_INK_NORM_SCALE + 64 : (w - panX) / zoom + 64
+      const visMaxY = expandedNode ? CARD_INK_NORM_SCALE + 64 : (h - panY) / zoom + 64
 
       const movingSet = movingStrokeIds.length > 0 ? new Set(movingStrokeIds) : null
       const selectedSet = selectedStrokeIds.length > 0 ? new Set(selectedStrokeIds) : null
@@ -963,11 +982,53 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   )
 
   useEffect(() => {
-    renderDryInkCanvas(strokes)
+    renderDryInkCanvas(strokes, livePanRef.current ?? undefined)
   }, [renderDryInkCanvas, strokes])
 
-  // Render live wet stroke directly onto wet `<canvas>` at 120–240Hz without React state churn
-  const renderWetStroke = useCallback(
+  const paintLivePan = () => {
+    livePanFrameRef.current = null
+    const live = livePanRef.current
+    if (!live) return
+    if (worldRef.current) {
+      worldRef.current.style.transform = `translate3d(${live.x}px, ${live.y}px, 0) scale(${zoom})`
+    }
+    const backgroundPosition = buildBoardBackgroundStyle(payload.background, live, zoom).style.backgroundPosition
+    if (stageRef.current && typeof backgroundPosition === 'string') {
+      stageRef.current.style.backgroundPosition = backgroundPosition
+    }
+    renderDryInkCanvas(strokes, live)
+  }
+
+  const scheduleLivePan = (next: { x: number; y: number }) => {
+    livePanRef.current = next
+    if (livePanFrameRef.current == null) {
+      livePanFrameRef.current = requestAnimationFrame(paintLivePan)
+    }
+  }
+
+  /** Lands an in-flight drag pan in React state; returns it (or null when none is pending). */
+  const commitLivePan = (): { x: number; y: number } | null => {
+    if (livePanFrameRef.current != null) {
+      cancelAnimationFrame(livePanFrameRef.current)
+      // Paint the last move now: if the pan ends where it began, React sees no change and would
+      // leave the DOM on the previous (intermediate) frame.
+      paintLivePan()
+    }
+    const live = livePanRef.current
+    livePanRef.current = null
+    if (live) setPan(live)
+    return live
+  }
+
+  useEffect(
+    () => () => {
+      if (livePanFrameRef.current != null) cancelAnimationFrame(livePanFrameRef.current)
+    },
+    [],
+  )
+
+  // Render live wet stroke directly onto wet `<canvas>` without React state churn
+  const paintWetStroke = useCallback(
     (stroke: CanvasInkStroke | null) => {
       const canvas = wetCanvasRef.current
       if (!canvas || (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent))) return
@@ -1002,6 +1063,36 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       drawInkStrokeToContext(ctx, stroke, resolvedForeground)
     },
     [expandedNode, pan.x, pan.y, resolvedForeground, stageSize.h, stageSize.w, zoom],
+  )
+
+  // Pen input can deliver several moves per frame; the outline is rebuilt at most once per frame.
+  // Clearing (null) is immediate so a committed stroke never lingers on the wet layer.
+  const wetFrameRef = useRef<number | null>(null)
+  const pendingWetStrokeRef = useRef<CanvasInkStroke | null>(null)
+  const renderWetStroke = (stroke: CanvasInkStroke | null) => {
+    if (!stroke) {
+      if (wetFrameRef.current != null) {
+        cancelAnimationFrame(wetFrameRef.current)
+        wetFrameRef.current = null
+      }
+      pendingWetStrokeRef.current = null
+      paintWetStroke(null)
+      return
+    }
+    pendingWetStrokeRef.current = stroke
+    if (wetFrameRef.current == null) {
+      wetFrameRef.current = requestAnimationFrame(() => {
+        wetFrameRef.current = null
+        const pending = pendingWetStrokeRef.current
+        if (pending) paintWetStroke(pending)
+      })
+    }
+  }
+  useEffect(
+    () => () => {
+      if (wetFrameRef.current != null) cancelAnimationFrame(wetFrameRef.current)
+    },
+    [],
   )
 
   const fitBounds = useCallback(
@@ -1146,7 +1237,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           trustScope: 'user',
         })
         if (!res?.ok || !res.absPath || !res.mediaKind) {
-          toast.error(`跳过不支持或不可访问的文件：${fp.split(/[\\/]/).pop() || fp}`)
+          toast.error(t('canvas:board.skippedFile', '跳过不支持或不可访问的文件：{{name}}', { name: fp.split(/[\\/]/).pop() || fp }))
           continue
         }
         const kind = res.mediaKind as 'audio' | 'video' | 'image'
@@ -1167,7 +1258,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         pushHistory()
         updateSurface(surface.id, { upsertNodes: added })
         setSelectedIds(added.map((n) => n.id))
-        toast.success(`已按路径挂载 ${added.length} 个媒体到画板（未复制原文件）`)
+        toast.success(t('canvas:board.mediaMounted', '已按路径挂载 {{n}} 个媒体到画板（未复制原文件）', { n: added.length }))
       }
     },
     [pan.x, pan.y, pushHistory, stageSize.h, stageSize.w, surface.id, updateSurface, zoom],
@@ -1202,8 +1293,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           y: center.y,
           w: 280,
           h: 160,
-          title: '便签',
-          markdown: DEFAULT_NOTE_PLACEHOLDER,
+          title: t('canvas:board.noteTitle', '便签'),
+          markdown: notePlaceholder,
           tone: 'amber',
           noteStyle: 'sticky',
         },
@@ -1221,7 +1312,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
 
   const commitEditingNote = (node: CanvasBoardNode, value: string) => {
     setEditingNoteId(null)
-    const next = value.trim().length > 0 ? value : DEFAULT_NOTE_PLACEHOLDER
+    const next = value.trim().length > 0 ? value : notePlaceholder
     if (next === (node.markdown ?? node.caption ?? '')) return
     pushHistory()
     updateSurface(surface.id, {
@@ -1264,8 +1355,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     commitActiveStrokes(remaining)
     setSelectedStrokeIds([])
     setLassoSelectionBounds(null)
-    toast.success(expandedNode ? '已清空当前展开卡片的批注笔迹' : '已清空你的全部笔迹', {
-      action: { label: '撤销', onClick: () => handleUndo() },
+    toast.success(expandedNode ? t('canvas:board.clearedCardInk', '已清空当前展开卡片的批注笔迹') : t('canvas:board.clearedMyInk', '已清空你的全部笔迹'), {
+      action: { label: t('canvas:board.undo', '撤销'), onClick: () => handleUndo() },
     })
   }
 
@@ -1274,8 +1365,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     if (remaining.length === strokes.length) return
     pushHistory()
     commitActiveStrokes(remaining)
-    toast.success('已清空 AI 批改笔迹', {
-      action: { label: '撤销', onClick: () => handleUndo() },
+    toast.success(t('canvas:board.clearedAiInk', '已清空 AI 批改笔迹'), {
+      action: { label: t('canvas:board.undo', '撤销'), onClick: () => handleUndo() },
     })
   }
 
@@ -1398,11 +1489,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         sendImmediately,
       })
       if (res.ok) {
-        toast.success(sendImmediately ? '已将当前画布页（含笔迹截图）发送给 AI' : '已将当前画布页截图填入输入框')
+        toast.success(sendImmediately ? t('canvas:board.pageSent', '已将当前画布页（含笔迹截图）发送给 AI') : t('canvas:board.pageFilled', '已将当前画布页截图填入输入框'))
       } else if (res.error === 'no_workspace') {
-        toast.message('已填入输入框，请先选择一个项目或开启会话后发送')
+        toast.message(t('canvas:board.filledPickProject', '已填入输入框，请先选择一个项目或开启会话后发送'))
       } else {
-        toast.error(`发送失败：${res.error || '未知错误'}`)
+        toast.error(t('canvas:board.sendFailed', '发送失败：{{error}}', { error: res.error || t('canvas:board.unknownError', '未知错误') }))
       }
     },
     [buildAiBoardContextSummary, surface.id],
@@ -1427,13 +1518,13 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         sendImmediately,
       })
       if (res.ok) {
-        toast.success(sendImmediately ? '已将圈选区域发给 AI' : '已将圈选区域截图填入输入框')
+        toast.success(sendImmediately ? t('canvas:board.lassoSent', '已将圈选区域发给 AI') : t('canvas:board.lassoFilled', '已将圈选区域截图填入输入框'))
         setLassoAskOpen(false)
         setLassoAskDraft('')
       } else if (res.error === 'no_workspace') {
-        toast.message('已填入输入框，请先选择项目或开启会话后发送')
+        toast.message(t('canvas:board.filledPickProject2', '已填入输入框，请先选择项目或开启会话后发送'))
       } else {
-        toast.error(`发送失败：${res.error || '未知错误'}`)
+        toast.error(t('canvas:board.sendFailed', '发送失败：{{error}}', { error: res.error || t('canvas:board.unknownError', '未知错误') }))
       }
     },
     [buildAiBoardContextSummary, lassoSelectionBounds, selectedIds, selectedStrokeIds, surface.id, worldBoxToViewportRect],
@@ -1444,14 +1535,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     if (!el) return
     const shot = await captureCanvasRectPng(el.getBoundingClientRect(), { maxWidth: 2560, format: 'png' })
     if (!shot) {
-      toast.error('导出 PNG 失败')
+      toast.error(t('canvas:board.exportPngFailed', '导出 PNG 失败'))
       return
     }
     const a = document.createElement('a')
     a.href = `data:${shot.mimeType};base64,${shot.data}`
     a.download = `${surface.title || surface.id}.png`
     a.click()
-    toast.success('已导出当前画布高清 PNG')
+    toast.success(t('canvas:board.exportPngDone', '已导出当前画布高清 PNG'))
   }, [surface.id, surface.title])
 
   const handleExportSvg = useCallback(() => {
@@ -1477,7 +1568,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     a.download = `${surface.title || surface.id}.svg`
     a.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    toast.success('已导出矢量 SVG')
+    toast.success(t('canvas:board.exportSvgDone', '已导出矢量 SVG'))
   }, [nodes, payload.background?.tone, resolvedForeground, showAiLayer, strokes, surface.id, surface.title])
 
   const handleSaveAsFile = useCallback(async () => {
@@ -1493,9 +1584,9 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       if (res?.ok && res.filePath) {
         updateSurface(surface.id, { filePath: String(res.filePath) })
         setSaveState('saved')
-        toast.success(`已保存至 ${String(res.filePath)}`)
+        toast.success(t('canvas:board.savedTo', '已保存至 {{path}}', { path: String(res.filePath) }))
       } else {
-        toast.error(`保存失败：${res?.error || '未知错误'}`)
+        toast.error(t('canvas:board.saveFailed', '保存失败：{{error}}', { error: res?.error || t('canvas:board.unknownError', '未知错误') }))
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
@@ -1550,7 +1641,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       setLassoSelectionBounds(null)
       setSelectedEdgeId(null)
     }
-    panOriginRef.current = { clientX: e.clientX, clientY: e.clientY, panX: pan.x, panY: pan.y }
+    const basePan = commitLivePan() ?? pan
+    panOriginRef.current = { clientX: e.clientX, clientY: e.clientY, panX: basePan.x, panY: basePan.y }
     setPanning(true)
     stageRef.current?.setPointerCapture?.(e.pointerId)
   }
@@ -1667,13 +1759,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         if (metrics) {
           userAdjustedViewportRef.current = true
           panOriginRef.current = null
+          const basePan = commitLivePan() ?? pan
           setPanning(false)
           pinchOriginRef.current = {
             centroidX: metrics.centroid.x,
             centroidY: metrics.centroid.y,
             distance: metrics.distance,
-            panX: pan.x,
-            panY: pan.y,
+            panX: basePan.x,
+            panY: basePan.y,
             zoom,
           }
         }
@@ -1881,9 +1974,16 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     // Update floating eraser size ring cursor
     if (toolMode === 'eraser' && stageRef.current) {
       const r = stageRef.current.getBoundingClientRect()
-      setEraserCursor({ x: e.clientX - r.left, y: e.clientY - r.top })
-    } else if (eraserCursor) {
-      setEraserCursor(null)
+      const pos = { x: e.clientX - r.left, y: e.clientY - r.top }
+      eraserCursorPosRef.current = pos
+      const ring = eraserCursorRef.current
+      if (ring) {
+        ring.style.left = `${pos.x}px`
+        ring.style.top = `${pos.y}px`
+      }
+      if (!eraserCursorShown) setEraserCursorShown(true)
+    } else if (eraserCursorShown) {
+      setEraserCursorShown(false)
     }
 
     // Active two-finger pinch zoom & pan
@@ -1926,7 +2026,10 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           state.rawPoints.push(tx || ty ? [w.x, w.y, p, tx, ty] : [w.x, w.y, p])
         }
         state.stroke.points = state.rawPoints
-        state.stroke.hasRealPressure = detectRealPressure(state.rawPoints, state.pointerType)
+        if (!state.realPressureLocked) {
+          state.stroke.hasRealPressure = detectRealPressure(state.rawPoints, state.pointerType)
+          state.realPressureLocked = state.stroke.hasRealPressure
+        }
         if (inkPresenterRef.current && state.stroke.tool === 'pen') {
           try {
             inkPresenterRef.current.updateInkTrailStartPoint(native, {
@@ -2078,7 +2181,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     }
 
     if (panOriginRef.current) {
-      setPan({
+      scheduleLivePan({
         x: Math.round(panOriginRef.current.panX + (e.clientX - panOriginRef.current.clientX)),
         y: Math.round(panOriginRef.current.panY + (e.clientY - panOriginRef.current.clientY)),
       })
@@ -2326,6 +2429,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
 
     if (panOriginRef.current) {
       panOriginRef.current = null
+      commitLivePan()
       setPanning(false)
     }
   }
@@ -2372,7 +2476,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       ...(rels.length > 0 ? [`空间关系: ${rels.slice(0, 8).join('; ')}`] : []),
     ].join('\n')
     quoteCanvasToComposer(text, files)
-    toast.success(`已引用 ${chosen.length} 个画板节点及空间上下文到输入框`)
+    toast.success(t('canvas:board.nodesQuoted', '已引用 {{n}} 个画板节点及空间上下文到输入框', { n: chosen.length }))
   }
 
   const effectiveNodes = useMemo(
@@ -2551,7 +2655,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerUp}
         onPointerCancel={handleStagePointerUp}
-        onPointerLeave={() => setEraserCursor(null)}
+        onPointerLeave={() => setEraserCursorShown(false)}
         onAuxClick={(e) => {
           if (e.button === 1) e.preventDefault()
         }}
@@ -2597,6 +2701,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       >
         {/* World plane: cards, groups, edges, snap guides, lasso box */}
         <div
+          ref={worldRef}
           data-board-world=""
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
@@ -2631,7 +2736,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                       pushHistory()
                       updateSurface(surface.id, { removeNodeIds: [grp.id] })
                     }}
-                    title="移除分组框"
+                    title={t('canvas:board.removeGroup', '移除分组框')}
                     className="canvas-hide-on-capture flex h-5 w-5 items-center justify-center rounded opacity-45 hover:bg-destructive/10 hover:text-destructive hover:opacity-100"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -2774,7 +2879,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                         if (e.key === 'Enter') commitEditingEdge(edge, editingEdgeDraft)
                         else if (e.key === 'Escape') setEditingEdgeId(null)
                       }}
-                      placeholder="连线标签…"
+                      placeholder={t('canvas:board.edgeLabelPlaceholder', '连线标签…')}
                       className="h-6 w-28 rounded-md border border-foreground/45 bg-background px-1.5 text-[11px] text-foreground shadow-md outline-none"
                     />
                   ) : (
@@ -2784,10 +2889,10 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                         setEditingEdgeId(edge.id)
                         setEditingEdgeDraft(edge.label ?? '')
                       }}
-                      title="双击编辑连线标签"
+                      title={t('canvas:board.editEdgeLabel', '双击编辑连线标签')}
                       className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-[color:var(--composer-shell-border)] bg-[var(--bg-base)]/95 px-1.5 py-0.5 text-[10.5px] font-medium text-foreground shadow-sm"
                     >
-                      <span>{edge.label || '添加标签'}</span>
+                      <span>{edge.label || t('canvas:board.addLabel', '添加标签')}</span>
                       {selectedEdgeId === edge.id ? (
                         <button
                           type="button"
@@ -2797,7 +2902,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                             updateSurface(surface.id, { removeEdgeIds: [edge.id] })
                             setSelectedEdgeId(null)
                           }}
-                          title="删除连线"
+                          title={t('canvas:board.deleteEdge', '删除连线')}
                           className="ml-0.5 text-destructive hover:opacity-80"
                         >
                           <X className="h-2.5 w-2.5" />
@@ -2875,7 +2980,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                       ) : (
                         <span
                           className="truncate"
-                          title="双击重命名"
+                          title={t('canvas:board.renameHint', '双击重命名')}
                           onDoubleClick={(e) => {
                             e.stopPropagation()
                             startEditingTitle(node)
@@ -2892,8 +2997,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                       <button
                         type="button"
                         onClick={() => setExpandedNodeId(node.id)}
-                        title="展开铺满画布 (Esc 缩回)"
-                        aria-label={`展开 ${node.title || node.id}`}
+                        title={t('canvas:board.expandCardHint', '展开铺满画布 (Esc 缩回)')}
+                        aria-label={t('canvas:board.expandNamed', '展开 {{title}}', { title: node.title || node.id })}
                         className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary hover:bg-foreground/[0.08] hover:text-foreground"
                       >
                         <Maximize2 className="h-3 w-3" />
@@ -2902,7 +3007,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                         <button
                           type="button"
                           onClick={() => void ipcClient.invoke('shell.showItemInFolder', { path: node.filePath! })}
-                          title="打开所在文件夹"
+                          title={t('canvas:media.openFolder', '打开所在文件夹')}
                           className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary hover:bg-foreground/[0.08] hover:text-foreground"
                         >
                           <FolderOpen className="h-3 w-3" />
@@ -2911,7 +3016,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                       <button
                         type="button"
                         onClick={() => quoteBoardContext([node.id])}
-                        title="引用此卡片到对话"
+                        title={t('canvas:board.quoteCard', '引用此卡片到对话')}
                         className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary hover:bg-foreground/[0.08] hover:text-foreground"
                       >
                         <MessageSquarePlus className="h-3 w-3" />
@@ -2923,7 +3028,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                             pushHistory()
                             updateSurface(surface.id, { removeNodeIds: [node.id] })
                           }}
-                          title="从画板移除"
+                          title={t('canvas:board.removeFromBoard', '从画板移除')}
                           className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary hover:bg-destructive/10 hover:text-destructive"
                         >
                           <Trash2 className="h-3 w-3" />
@@ -2954,7 +3059,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                             `时间点: ${formatMediaTime(ctx.currentTimeSec)}${ctx.durationSec ? ` / ${formatMediaTime(ctx.durationSec)}` : ''}`,
                           ].join('\n')
                           quoteCanvasToComposer(text, p ? [{ path: p, name: label, kind: 'audio' }] : [])
-                          toast.success('已引用音频时间点与路径到输入框')
+                          toast.success(t('canvas:board.audioQuoted', '已引用音频时间点与路径到输入框'))
                         }}
                         onRuntimeChange={(meta) => handleNodeRuntime(node.id, meta)}
                       />
@@ -2985,7 +3090,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                               `[视频静帧 · ${label}]\n${imgPath ? `截图路径: ${imgPath}` : ''}`,
                               imgPath ? [{ path: imgPath, name: `${node.id}-${Math.round(timeSec)}s.png`, kind: 'image' }] : [],
                             )
-                            toast.success(`已截取 ${formatMediaTime(timeSec)} 视频帧到输入框`)
+                            toast.success(t('canvas:board.videoFrameQuoted', '已截取 {{time}} 视频帧到输入框', { time: formatMediaTime(timeSec) }))
                           } catch (err) {
                             toast.error(err instanceof Error ? err.message : String(err))
                           }
@@ -2999,7 +3104,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                             `时间点: ${formatMediaTime(ctx.currentTimeSec)}${ctx.durationSec ? ` / ${formatMediaTime(ctx.durationSec)}` : ''}`,
                           ].join('\n')
                           quoteCanvasToComposer(text, p ? [{ path: p, name: label, kind: 'video' }] : [])
-                          toast.success('已引用视频时间点与路径到输入框')
+                          toast.success(t('canvas:board.videoQuoted', '已引用视频时间点与路径到输入框'))
                         }}
                         onRuntimeChange={(meta) => handleNodeRuntime(node.id, meta)}
                       />
@@ -3053,10 +3158,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                         <textarea
                           autoFocus
                           data-board-note-editor={node.id}
-                          aria-label="编辑便签内容"
+                          aria-label={t('canvas:board.editNote', '编辑便签内容')}
                           value={editingNoteDraft}
                           onFocus={(e) => {
-                            if (e.currentTarget.value === DEFAULT_NOTE_PLACEHOLDER) {
+                            const draft = e.currentTarget.value
+                            if (draft === notePlaceholder || draft === DEFAULT_NOTE_PLACEHOLDER) {
                               e.currentTarget.select()
                             }
                           }}
@@ -3072,11 +3178,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                               cancelEditingNote()
                             }
                           }}
-                          placeholder="输入便签内容（支持 Markdown）…"
+                          placeholder={t('canvas:board.notePlaceholderEdit', '输入便签内容（支持 Markdown）…')}
                           className="studio-thin-scroll min-h-0 flex-1 resize-none rounded border border-border/60 bg-background px-2 py-1.5 text-[12px] leading-relaxed text-foreground outline-none focus:border-foreground/45"
                         />
                         <div className="mt-1 flex shrink-0 items-center justify-between text-[10px] text-foreground-secondary">
-                          <span>Ctrl+Enter 保存 · Esc 取消</span>
+                          <span>{t('canvas:board.noteKeys', 'Ctrl+Enter 保存 · Esc 取消')}</span>
                           <button
                             type="button"
                             onMouseDown={(e) => {
@@ -3085,7 +3191,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                             }}
                             className="rounded px-1.5 py-0.5 font-medium text-foreground hover:bg-foreground/[0.06]"
                           >
-                            完成
+                            {t('canvas:board.done', '完成')}
                           </button>
                         </div>
                       </div>
@@ -3093,7 +3199,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                       <div
                         data-canvas-scrollable="true"
                         data-board-note-body={node.id}
-                        title={node.locked ? undefined : '双击编辑便签内容'}
+                        title={node.locked ? undefined : t('canvas:board.editNoteHint', '双击编辑便签内容')}
                         onDoubleClick={(e) => {
                           e.stopPropagation()
                           startEditingNote(node)
@@ -3130,8 +3236,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                       <button
                         key={h.side}
                         type="button"
-                        aria-label={`从${h.side}边拉连线`}
-                        title="按住拖出连线到另一张卡片"
+                        aria-label={t('canvas:board.connectFrom', '从{{side}}边拉连线', { side: h.side })}
+                        title={t('canvas:board.connectHint', '按住拖出连线到另一张卡片')}
                         onPointerDown={(e) => startEdgeConnect(node, h.side, e)}
                         className={cn(
                           'canvas-hide-on-capture absolute z-30 h-3 w-3 rounded-full border border-foreground/60 bg-background opacity-0 shadow-xs transition-opacity group-hover/card:opacity-100 hover:scale-125 hover:border-sky-500 hover:bg-sky-500',
@@ -3146,7 +3252,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                 {!node.locked && toolMode === 'select' ? (
                   <div
                     onPointerDown={(e) => startNodeResize(node, e)}
-                    title="拖动调整卡片尺寸"
+                    title={t('canvas:board.resizeHint', '拖动调整卡片尺寸')}
                     className="canvas-hide-on-capture absolute bottom-0 right-0 h-3.5 w-3.5 cursor-nwse-resize"
                   >
                     <svg viewBox="0 0 12 12" className="h-3 w-3 text-foreground-secondary/40">
@@ -3204,7 +3310,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
               {/* Scale corner handle */}
               <div
                 onPointerDown={startLassoSelectionScale}
-                title="拖动缩放圈选内容（按住 Shift 等比缩放）"
+                title={t('canvas:board.scaleLassoHint', '拖动缩放圈选内容（按住 Shift 等比缩放）')}
                 className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-sky-600 bg-background shadow-sm"
               />
 
@@ -3216,7 +3322,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                 className="absolute -top-9 left-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-border/75 bg-background/96 px-1.5 py-1 text-[11px] text-foreground shadow-xl backdrop-blur-md"
               >
                 <span className="px-1 text-[10px] text-foreground-secondary">
-                  已圈选 {selectedIds.length}卡 / {selectedStrokeIds.length}笔
+                  {t('canvas:board.lassoCount', '已圈选 {{cards}}卡 / {{strokes}}笔', { cards: selectedIds.length, strokes: selectedStrokeIds.length })}
                 </span>
                 <button
                   type="button"
@@ -3229,19 +3335,19 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                   className="inline-flex h-6 items-center gap-1 rounded-md bg-foreground px-2 text-[10.5px] font-medium text-background hover:opacity-90"
                 >
                   <Sparkles className="h-3 w-3" />
-                  <span>发给 AI</span>
+                  <span>{t('canvas:hud.sendToAi', '发给 AI')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLassoAskOpen((v) => !v)}
                   className="h-6 rounded-md border border-border/70 px-1.5 text-[10.5px] text-foreground-secondary hover:text-foreground"
                 >
-                  追问…
+                  {t('canvas:board.askFollowUp', '追问…')}
                 </button>
                 <button
                   type="button"
                   onClick={handleDuplicateSelection}
-                  title="复制圈选内容 (Ctrl+D)"
+                  title={t('canvas:board.duplicateSelection', '复制圈选内容 (Ctrl+D)')}
                   className="flex h-6 w-6 items-center justify-center rounded-md text-foreground-secondary hover:bg-foreground/[0.06] hover:text-foreground"
                 >
                   <Copy className="h-3 w-3" />
@@ -3249,7 +3355,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                 <button
                   type="button"
                   onClick={handleDeleteSelection}
-                  title="删除圈选内容 (Delete)"
+                  title={t('canvas:board.deleteSelection', '删除圈选内容 (Delete)')}
                   className="flex h-6 w-6 items-center justify-center rounded-md text-destructive hover:bg-destructive/10"
                 >
                   <Trash2 className="h-3 w-3" />
@@ -3273,14 +3379,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                     autoFocus
                     value={lassoAskDraft}
                     onChange={(e) => setLassoAskDraft(e.target.value)}
-                    placeholder="对圈选区域提问，回车直发 AI…"
+                    placeholder={t('canvas:board.lassoAskPlaceholder', '对圈选区域提问，回车直发 AI…')}
                     className="h-6 min-w-0 flex-1 rounded border border-border/70 bg-[var(--bg-1)] px-2 text-[11px] text-foreground outline-none"
                   />
                   <button
                     type="submit"
                     className="h-6 rounded bg-foreground px-2 text-[10.5px] font-medium text-background"
                   >
-                    发送
+                    {t('canvas:board.send', '发送')}
                   </button>
                 </form>
               ) : null}
@@ -3302,11 +3408,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                 <button
                   type="button"
                   onClick={() => setExpandedNodeId(null)}
-                  aria-label="缩回空间画板"
+                  aria-label={t('canvas:board.collapseCard', '缩回空间画板')}
                   className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border/70 bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
                 >
                   <ArrowLeft className="h-3 w-3" />
-                  <span>缩回画板</span>
+                  <span>{t('canvas:board.collapseCardShort', '缩回画板')}</span>
                 </button>
                 <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
                   <NodeTypeGlyph type={expandedNode.type} />
@@ -3314,12 +3420,12 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                 </span>
                 {(expandedNode.strokes?.length ?? 0) > 0 ? (
                   <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] text-foreground-secondary">
-                    卡片批注 {expandedNode.strokes!.length} 笔（缩回后自动随卡贴合）
+                    {t('canvas:board.cardInkCount', '卡片批注 {{n}} 笔（缩回后自动随卡贴合）', { n: expandedNode.strokes!.length })}
                   </span>
                 ) : null}
               </div>
               <div className="flex shrink-0 items-center gap-1.5 pr-28 text-[10.5px] text-foreground-secondary">
-                <span>按 Esc 退出展开</span>
+                <span>{t('canvas:board.escToCollapse', '按 Esc 退出展开')}</span>
               </div>
             </div>
 
@@ -3384,7 +3490,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                   <textarea
                     autoFocus
                     data-board-note-editor={expandedNode.id}
-                    aria-label="编辑便签内容"
+                    aria-label={t('canvas:board.editNote', '编辑便签内容')}
                     value={editingNoteDraft}
                     onChange={(e) => setEditingNoteDraft(e.target.value)}
                     onBlur={() => commitEditingNote(expandedNode, editingNoteDraft)}
@@ -3465,7 +3571,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                       className="inline-flex h-6 items-center gap-1 rounded-md bg-foreground px-2 text-[10.5px] font-medium text-background"
                     >
                       <Sparkles className="h-3 w-3" />
-                      <span>发给 AI</span>
+                      <span>{t('canvas:hud.sendToAi', '发给 AI')}</span>
                     </button>
                     <button
                       type="button"
@@ -3498,12 +3604,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         ) : null}
 
         {/* Real-size eraser cursor ring */}
-        {toolMode === 'eraser' && eraserCursor ? (
+        {toolMode === 'eraser' && eraserCursorShown ? (
           <div
+            ref={eraserCursorRef}
+            data-eraser-cursor="true"
             className="canvas-hide-on-capture pointer-events-none absolute z-[39] -translate-x-1/2 -translate-y-1/2 rounded-full border border-foreground/75 bg-background/15"
             style={{
-              left: eraserCursor.x,
-              top: eraserCursor.y,
+              left: eraserCursorPosRef.current.x,
+              top: eraserCursorPosRef.current.y,
               width: Math.max(10, eraserSize * 2),
               height: Math.max(10, eraserSize * 2),
             }}
@@ -3513,9 +3621,9 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         {/* Empty board guidance */}
         {nodes.length === 0 && strokes.length === 0 ? (
           <div className="canvas-hide-on-capture pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center">
-            <div className="text-[13px] font-medium text-foreground">空间画板就绪</div>
+            <div className="text-[13px] font-medium text-foreground">{t('canvas:board.emptyTitle', '空间画板就绪')}</div>
             <p className="max-w-[340px] text-[11.5px] leading-relaxed text-foreground-secondary">
-              拖入图片/音视频、按 P 用钢笔压感书写或按 L 套索圈选发给 AI；中键 / Ctrl+左键 / 双指随时平移缩放。
+              {t('canvas:board.emptyHint', '拖入图片/音视频、按 P 用钢笔压感书写或按 L 套索圈选发给 AI；中键 / Ctrl+左键 / 双指随时平移缩放。')}
             </p>
           </div>
         ) : null}
@@ -3599,8 +3707,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         {dragFileOver ? (
           <div className="canvas-hide-on-capture pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-foreground/35 bg-[var(--bg-base)]/85 backdrop-blur-sm">
             <Upload className="h-6 w-6 text-foreground/75" />
-            <div className="text-[12.5px] font-medium text-foreground">松开以路径挂载到画板当前位置</div>
-            <div className="text-[11px] text-foreground-secondary">支持音频 / 视频 / 图片 · 原生流式播放，不复制原文件</div>
+            <div className="text-[12.5px] font-medium text-foreground">{t('canvas:board.dropTitle', '松开以路径挂载到画板当前位置')}</div>
+            <div className="text-[11px] text-foreground-secondary">{t('canvas:board.dropHint', '支持音频 / 视频 / 图片 · 原生流式播放，不复制原文件')}</div>
           </div>
         ) : null}
       </div>

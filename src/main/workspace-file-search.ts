@@ -1,6 +1,6 @@
 import { execFile } from 'child_process'
 import { existsSync } from 'fs'
-import { stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { basename, join, relative, sep } from 'path'
 import { promisify } from 'util'
 import type {
@@ -171,6 +171,49 @@ async function searchViaGitLsFiles(
   }
 }
 
+/** Folders a plain directory walk never enters: VCS data and the usual heavy dependency/build trees. */
+const WALK_SKIP_DIRS = new Set(['.git', '.hg', '.svn', 'node_modules', '.venv', 'venv', '__pycache__', '.next', '.turbo', '.cache'])
+const WALK_VISIT_LIMIT = 20_000
+
+/**
+ * Last resort when neither fd nor git can list the folder (fd missing, not a repo): a bounded
+ * breadth-first walk in Node, so `@` completion still works in any folder. Symlinks are not followed.
+ */
+export async function searchViaDirectoryWalk(
+  scoped: WorkspaceFileSearchQuery,
+  req: WorkspaceFsSearchRequest,
+): Promise<WorkspaceFsSearchResponse> {
+  const needle = scoped.query.toLocaleLowerCase()
+  const deadline = Date.now() + SEARCH_TIMEOUT_MS
+  const entries: WorkspaceFsSearchEntry[] = []
+  const queue: string[] = ['']
+  let visited = 0
+  while (queue.length > 0 && entries.length < FD_ENUMERATION_LIMIT && visited < WALK_VISIT_LIMIT && Date.now() < deadline) {
+    const rel = queue.shift() as string
+    let dirents
+    try {
+      dirents = await readdir(rel ? join(scoped.scopeAbs, ...rel.split('/')) : scoped.scopeAbs, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const dirent of dirents) {
+      visited += 1
+      if (dirent.isSymbolicLink()) continue
+      const isDirectory = dirent.isDirectory()
+      if (!isDirectory && !dirent.isFile()) continue
+      if (isDirectory && WALK_SKIP_DIRS.has(dirent.name)) continue
+      const childRel = rel ? `${rel}/${dirent.name}` : dirent.name
+      if (isDirectory) queue.push(childRel)
+      const fullPath = `${scoped.scopePrefix}${childRel}`
+      if (!needle || fullPath.toLocaleLowerCase().includes(needle)) {
+        entries.push({ path: fullPath, name: dirent.name, isDirectory })
+        if (entries.length >= FD_ENUMERATION_LIMIT) break
+      }
+    }
+  }
+  return { ok: true, entries: rankWorkspaceFileSearchEntries(entries, scoped.query, req.maxResults) }
+}
+
 export async function workspaceFsSearch(
   req: WorkspaceFsSearchRequest,
 ): Promise<WorkspaceFsSearchResponse> {
@@ -178,8 +221,8 @@ export async function workspaceFsSearch(
   if (!scoped.ok) return { ok: false, entries: [], error: scoped.error }
   const fd = await resolveFdExecutable()
   if (!fd) {
-    const gitFallback = await searchViaGitLsFiles(scoped, req)
-    return gitFallback ?? { ok: false, entries: [], error: 'fd_unavailable' }
+    // Without fd: git's file list (fast, honours .gitignore), else a bounded directory walk.
+    return (await searchViaGitLsFiles(scoped, req)) ?? (await searchViaDirectoryWalk(scoped, req))
   }
 
   const args = [
@@ -247,6 +290,7 @@ export async function workspaceFsSearch(
       warnedSearchFailure = true
       console.warn('[workspace.fs.search] fd search failed:', error)
     }
-    return { ok: false, entries: [], error: 'search_failed' }
+    // A broken or blocked fd must not take `@` completion down with it.
+    return (await searchViaGitLsFiles(scoped, req)) ?? (await searchViaDirectoryWalk(scoped, req))
   }
 }

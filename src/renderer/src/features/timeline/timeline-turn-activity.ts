@@ -281,12 +281,14 @@ export function formatCollapsedToolActivityLine(
   t: (key: string, opts?: Record<string, unknown>) => string,
 ): string {
   const parts: string[] = []
+  // 拼接符跟着界面语言走：中文「，」、日文「、」、英文 ", "。
+  const separator = t('timeline:activity.listSeparator', { defaultValue: ', ' })
 
   if (summary.files.length > 0) {
     const names = summary.files
       .slice(0, 3)
       .map((file) => file.displayName.split(/[/\\]/).pop() || file.displayName)
-      .join(', ')
+      .join(separator)
     parts.push(t('timeline:activity.editedFiles', { count: summary.files.length, names }))
   }
   if (summary.exploreCount > 0) {
@@ -306,7 +308,7 @@ export function formatCollapsedToolActivityLine(
       }),
     )
   }
-  return parts.join(', ')
+  return parts.join(separator)
 }
 
 /** Build activity summary from a raw tool list (for collapsed tool-group header). */

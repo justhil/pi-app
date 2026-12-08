@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import i18n from '@renderer/lib/i18n'
 import type { CanvasBoardPayload, CanvasSurface } from '@shared/canvas-types'
 import {
   applyBoardPatch,
@@ -22,6 +23,11 @@ vi.mock('@renderer/lib/ipc-client', () => ({
 }))
 
 describe('AI Canvas spatial board & zero-copy media playback', () => {
+  // The assertions use the Chinese copy; pin the UI language so the test does not depend on the host locale.
+  beforeAll(async () => {
+    await i18n.changeLanguage('zh')
+  })
+
   beforeEach(() => {
     invokeMock.mockReset()
     invokeMock.mockImplementation(async (channel: string, req?: Record<string, unknown>) => {

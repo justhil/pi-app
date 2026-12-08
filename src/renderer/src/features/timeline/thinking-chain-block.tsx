@@ -4,21 +4,6 @@ import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
 import { anchorViewportBeforeCollapse } from './collapse-scroll-anchor'
 
-const LIVE_LABEL_KEYS = [
-  'timeline:thinkingLive.thinking',
-  'timeline:thinkingLive.briefly',
-  'timeline:thinkingLive.working',
-  'timeline:thinkingLive.reasoning',
-] as const
-
-function pickStableLiveKey(seed: string): (typeof LIVE_LABEL_KEYS)[number] {
-  let hash = 0
-  for (let index = 0; index < seed.length; index++) {
-    hash = (hash * 31 + seed.charCodeAt(index)) >>> 0
-  }
-  return LIVE_LABEL_KEYS[hash % LIVE_LABEL_KEYS.length]
-}
-
 function formatThoughtDuration(ms: number): { seconds: number; labelKey: string } {
   const seconds = Math.max(1, Math.round(ms / 1000))
   return { seconds, labelKey: 'timeline:thoughtForSeconds' }
@@ -35,7 +20,6 @@ export function ThinkingChainBlock({
   nested = false,
   startedAt,
   duration,
-  labelSeed,
   placeholder = false,
   liveLabel,
   showElapsed = false,
@@ -46,6 +30,7 @@ export function ThinkingChainBlock({
   nested?: boolean
   startedAt?: number
   duration?: number
+  /** @deprecated The live label no longer rotates; kept so existing callers still type-check. */
   labelSeed?: string
   placeholder?: boolean
   /** Overrides the rotating live label (e.g. reply placeholder stages). */
@@ -101,15 +86,13 @@ export function ThinkingChainBlock({
     return () => window.clearInterval(timer)
   }, [isLive, duration])
 
-  const liveKey = useMemo(
-    () => pickStableLiveKey(labelSeed || body.slice(0, 24) || 'think'),
-    [labelSeed, body],
-  )
-
   const label = useMemo(() => {
     if (isLive) {
-      const base = liveLabel ?? t(liveKey)
-      return showElapsed && elapsedMs >= 2000
+      // Live thinking always reads "Thinking" and counts up once it passes 2s: a rotating label
+      // ("Briefly thinking") read as already finished while the model was still going.
+      const base = liveLabel ?? t('timeline:thinkingLive.thinking')
+      const counting = placeholder ? showElapsed : true
+      return counting && elapsedMs >= 2000
         ? t('timeline:pendingStage.elapsed', { label: base, seconds: Math.floor(elapsedMs / 1000) })
         : base
     }
@@ -118,7 +101,7 @@ export function ThinkingChainBlock({
       return t(d.labelKey, { seconds: d.seconds })
     }
     return t('timeline:thoughtDone')
-  }, [isLive, liveKey, liveLabel, showElapsed, elapsedMs, t])
+  }, [isLive, liveLabel, placeholder, showElapsed, elapsedMs, t])
 
   if (!placeholder && !body) return null
 
@@ -156,13 +139,15 @@ export function ThinkingChainBlock({
         <span
           className={cn(
             'timeline-activity-label shrink-0',
+            // With a preview the label hugs its text so the preview follows it instead of the far edge.
+            !open && livePreview && 'timeline-activity-label--hug',
             isLive ? 'thinking-shimmer-ltr' : 'thinking-chain-label',
           )}
         >
           {label}
         </span>
         {!open && livePreview ? (
-          <span className="min-w-0 truncate pl-1.5 text-[11.5px] timeline-text-placeholder">
+          <span className="min-w-0 flex-1 truncate pl-1.5 text-[12px] timeline-text-quiet">
             {livePreview}
           </span>
         ) : null}

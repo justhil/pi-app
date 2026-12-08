@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import '@renderer/lib/i18n'
 import { ThinkingChainBlock } from './thinking-chain-block'
 
 describe('ThinkingChainBlock', () => {
@@ -39,5 +40,17 @@ describe('ThinkingChainBlock', () => {
     fireEvent.click(buttons[1])
     rerender(<ThinkingChainBlock text={multiLine} />)
     expect(screen.queryByText(/Step 1: analyze layout/)).toBeNull()
+  })
+})
+
+describe('ThinkingChainBlock live label', () => {
+  it('reads "Thinking" while streaming and counts seconds once past 2s', () => {
+    const startedAt = Date.now() - 5_000
+    render(<ThinkingChainBlock text="Checking the integral bounds" streaming startedAt={startedAt} labelSeed="any-seed" />)
+    const row = screen.getByRole('button')
+    expect(row).toHaveTextContent(/Thinking · 5s/)
+    expect(row).not.toHaveTextContent(/Briefly|Working|Reasoning/i)
+    // The live preview follows the label instead of floating to the far edge.
+    expect(screen.getByText('Thinking · 5s')).toHaveClass('timeline-activity-label--hug')
   })
 })

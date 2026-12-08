@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type {
   CanvasMediaItem,
@@ -49,6 +50,7 @@ function normalizeMediaItems(payload: CanvasMediaPayload, defaultScope: 'user' |
 }
 
 function MediaImageCard({ item, single }: { item: CanvasMediaItem; single: boolean }) {
+  const { t } = useTranslation()
   const media = useCanvasMediaUrl({
     filePath: item.filePath,
     src: item.src,
@@ -60,7 +62,7 @@ function MediaImageCard({ item, single }: { item: CanvasMediaItem; single: boole
         {media.url ? (
           <img src={media.url} alt={item.title || 'image'} draggable={false} className="max-h-[75vh] max-w-full rounded-md object-contain shadow-sm" />
         ) : (
-          <div className="text-[12px] text-foreground-secondary">{media.error ? `图片加载失败 (${media.error})` : '加载中…'}</div>
+          <div className="text-[12px] text-foreground-secondary">{media.error ? t('canvas:media.imageLoadFailed', '图片加载失败 ({{error}})', { error: media.error }) : t('canvas:media.loading', '加载中…')}</div>
         )}
       </CanvasViewport>
     )
@@ -71,7 +73,7 @@ function MediaImageCard({ item, single }: { item: CanvasMediaItem; single: boole
         <img src={media.url} alt={item.title || 'image'} className="max-h-[220px] w-full object-contain" />
       ) : (
         <div className="flex h-32 items-center justify-center text-[11px] text-foreground-secondary">
-          {media.error || '加载中…'}
+          {media.error || t('canvas:media.loading', '加载中…')}
         </div>
       )}
     </div>
@@ -79,6 +81,7 @@ function MediaImageCard({ item, single }: { item: CanvasMediaItem; single: boole
 }
 
 export function MediaSurface({ surface }: { surface: CanvasSurface }) {
+  const { t } = useTranslation()
   const payload = surface.payload as CanvasMediaPayload
   const updateSurface = useCanvasStore((s) => s.updateSurface)
   const presentSurface = useCanvasStore((s) => s.presentSurface)
@@ -170,7 +173,7 @@ export function MediaSurface({ surface }: { surface: CanvasSurface }) {
       `[画布${kindLabel} · ${item.title || surface.title}${timeNote}]${pathText ? `\n路径: ${pathText}` : ''}${markerLines}`,
       files,
     )
-    toast.success('已引用媒体路径与时间点到输入框')
+    toast.success(t('canvas:media.quotedToComposer', '已引用媒体路径与时间点到输入框'))
   }
 
   const pinVideoFrame = (item: CanvasMediaItem, frameDataUrl: string, timeSec: number) => {
@@ -183,7 +186,7 @@ export function MediaSurface({ surface }: { surface: CanvasSurface }) {
       payload: {
         mode: 'single',
         src: frameDataUrl,
-        caption: `截取自 ${item.filePath || item.title || surface.title} (${formatMediaTime(timeSec)})`,
+        caption: t('canvas:media.capturedFrom', '截取自 {{source}} ({{time}})', { source: item.filePath || item.title || surface.title, time: formatMediaTime(timeSec) }),
       },
       focus: false,
     })
@@ -204,13 +207,13 @@ export function MediaSurface({ surface }: { surface: CanvasSurface }) {
           className="inline-flex h-6 items-center gap-1 rounded-md border border-border/55 bg-background px-2 text-[11px] text-foreground-secondary hover:border-border hover:text-foreground"
         >
           <Plus className="h-3 w-3" />
-          <span>添加路径</span>
+          <span>{t('canvas:media.addPath', '添加路径')}</span>
         </button>
       </div>
 
       {items.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-[12px] text-foreground-secondary">
-          <span>暂无媒体附件，可点击右上角按路径挂载语音、视频或图片</span>
+          <span>{t('canvas:media.empty', '暂无媒体附件，可点击右上角按路径挂载语音、视频或图片')}</span>
         </div>
       ) : mode === 'single' && activeItem ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-auto">
@@ -280,7 +283,7 @@ export function MediaSurface({ surface }: { surface: CanvasSurface }) {
                     e.stopPropagation()
                     removeItem(item.id)
                   }}
-                  title="移出贴板（不删除原文件）"
+                  title={t('canvas:media.removeFromBoard', '移出贴板（不删除原文件）')}
                   className="flex h-5 w-5 items-center justify-center rounded text-foreground-secondary hover:bg-destructive/10 hover:text-destructive"
                 >
                   <Trash2 className="h-3 w-3" />

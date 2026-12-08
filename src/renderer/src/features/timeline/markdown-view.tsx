@@ -20,6 +20,8 @@ import {
 } from '@renderer/features/timeline/markdown-blocks'
 import { MarkdownPathText } from '@renderer/features/timeline/markdown-inline-paths'
 import { MarkdownLink } from '@renderer/features/timeline/markdown-link'
+import { FilePathLink } from '@renderer/features/timeline/markdown-file-path'
+import { detectLocalFilePath } from '@renderer/features/timeline/file-kind'
 import { mayContainMath, useKatexRuntime } from '@renderer/features/timeline/markdown-katex-runtime'
 import { MermaidBlock } from '@renderer/features/timeline/mermaid-block'
 import { Check, ChevronDown, Copy } from '@renderer/components/icons'
@@ -243,9 +245,12 @@ type MarkdownRenderEnv = {
 }
 
 const MarkdownRenderContext = createContext<MarkdownRenderEnv>({ streaming: false })
+/** True inside a Markdown link's text, where a file link would nest one link in another. */
+const InsideLinkContext = createContext(false)
 
 function MarkdownCode({ className: cn2, children: ch, ...rest }: ComponentPropsWithoutRef<'code'>) {
-  const { streaming } = useContext(MarkdownRenderContext)
+  const { streaming, baseDirectory } = useContext(MarkdownRenderContext)
+  const insideLink = useContext(InsideLinkContext)
   const lang = /language-([\w-]+)/.exec(cn2 || '')?.[1]?.toLowerCase() || ''
   const rawText = String(ch ?? '')
   const raw = rawText.replace(/\n$/, '')
@@ -263,6 +268,9 @@ function MarkdownCode({ className: cn2, children: ch, ...rest }: ComponentPropsW
     return <MermaidBlock code={raw} streaming={streaming} />
   }
   if (isInline) {
+    // `D:\作业\报告.docx` in backticks is a file reference: show it as a file link, not code.
+    const localPath = insideLink ? null : detectLocalFilePath(raw)
+    if (localPath) return <FilePathLink path={localPath} baseDirectory={baseDirectory} />
     return <code {...rest}>{ch}</code>
   }
   return (
@@ -276,7 +284,7 @@ function MarkdownAnchor({ children: ch, node: _node, ...rest }: ComponentPropsWi
   const { baseDirectory } = useContext(MarkdownRenderContext)
   return (
     <MarkdownLink {...rest} baseDirectory={baseDirectory} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-      {ch}
+      <InsideLinkContext.Provider value>{ch}</InsideLinkContext.Provider>
     </MarkdownLink>
   )
 }

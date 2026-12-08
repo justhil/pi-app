@@ -130,7 +130,7 @@ export function CompareImageNodeBody({
   if (!leftMedia.url || !rightMedia.url) {
     return (
       <div className="flex h-full items-center justify-center p-4 text-[11.5px] text-foreground-secondary">
-        加载对比图中…
+        {t('canvas:board.loadingCompare', '加载对比图中…')}
       </div>
     )
   }
@@ -218,6 +218,7 @@ export function RichBoardNodeBody({
   onUnlockInteractive: () => void
   onExpand: () => void
 }) {
+  const { t } = useTranslation()
   const virtualSurface = useMemo<CanvasSurface>(() => {
     const base = {
       id: `${parentSurface.id}::${node.id}`,
@@ -313,7 +314,7 @@ export function RichBoardNodeBody({
               }}
               className="font-medium hover:underline"
             >
-              点击操作内部
+              {t('canvas:board.unlockInteractive', '点击操作内部')}
             </button>
             <span className="text-border">·</span>
             <button
@@ -325,7 +326,7 @@ export function RichBoardNodeBody({
               className="inline-flex items-center gap-1 text-foreground-secondary hover:text-foreground"
             >
               <Maximize2 className="h-3 w-3" />
-              <span>展开铺满</span>
+              <span>{t('canvas:board.expandFill', '展开铺满')}</span>
             </button>
           </div>
         </div>

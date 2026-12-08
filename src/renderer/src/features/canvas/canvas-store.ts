@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { persist, createJSONStorage } from 'zustand/middleware'
+import { persist } from 'zustand/middleware'
+import { createCoalescedJSONStorage } from '@renderer/lib/coalesced-persist-storage'
 import type {
   CanvasAdbFrameEvent,
   CanvasAdbStatusEvent,
@@ -624,6 +625,12 @@ function patchNodeWithLegacyShorthand(
   return next
 }
 
+/**
+ * Boards carry whole stroke lists, and pan / zoom / selection update the store many times a
+ * second; writing localStorage on each of those froze the board while panning or drawing.
+ */
+export const canvasPersistStorage = createCoalescedJSONStorage<unknown>(() => localStorage)
+
 export const useCanvasStore = create<CanvasState>()(
   persist(
     (set, get) => ({
@@ -947,7 +954,8 @@ export const useCanvasStore = create<CanvasState>()(
     {
       name: 'pi-desktop:canvas-state-v1',
       version: 2,
-      storage: createJSONStorage(() => localStorage),
+      // Typed for the partialized shape persist infers below; the storage itself is shape-agnostic JSON.
+      storage: canvasPersistStorage as never,
       migrate: (persistedState: unknown) => {
         if (!isPlainRecord(persistedState)) return persistedState
         const rawSurfaces = Array.isArray(persistedState.surfaces) ? persistedState.surfaces : []

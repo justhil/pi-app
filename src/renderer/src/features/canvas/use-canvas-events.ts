@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
+import i18n from '@renderer/lib/i18n'
 import type { CanvasFileChangedEvent } from '@shared/canvas-types'
 import { ipcClient, onCanvasEvent } from '@renderer/lib/ipc-client'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -89,7 +90,7 @@ export function useCanvasEvents(): void {
           sendImmediately: event.sendImmediately,
         }).then((res) => {
           if (!res.ok && res.error === 'no_workspace') {
-            toast.message('请先选择项目或开启会话后再发送画布内容')
+            toast.message(i18n.t('canvas:board.pickProjectFirst', '请先选择项目或开启会话后再发送画布内容'))
           }
         })
       } else if (event.type === 'canvas-popout-abort-run' && !isPopout) {
