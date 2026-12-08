@@ -245,9 +245,12 @@ type MarkdownRenderEnv = {
 }
 
 const MarkdownRenderContext = createContext<MarkdownRenderEnv>({ streaming: false })
+/** True inside a Markdown link's text, where a file link would nest one link in another. */
+const InsideLinkContext = createContext(false)
 
 function MarkdownCode({ className: cn2, children: ch, ...rest }: ComponentPropsWithoutRef<'code'>) {
   const { streaming, baseDirectory } = useContext(MarkdownRenderContext)
+  const insideLink = useContext(InsideLinkContext)
   const lang = /language-([\w-]+)/.exec(cn2 || '')?.[1]?.toLowerCase() || ''
   const rawText = String(ch ?? '')
   const raw = rawText.replace(/\n$/, '')
@@ -266,7 +269,7 @@ function MarkdownCode({ className: cn2, children: ch, ...rest }: ComponentPropsW
   }
   if (isInline) {
     // `D:\作业\报告.docx` in backticks is a file reference: show it as a file link, not code.
-    const localPath = detectLocalFilePath(raw)
+    const localPath = insideLink ? null : detectLocalFilePath(raw)
     if (localPath) return <FilePathLink path={localPath} baseDirectory={baseDirectory} />
     return <code {...rest}>{ch}</code>
   }
@@ -281,7 +284,7 @@ function MarkdownAnchor({ children: ch, node: _node, ...rest }: ComponentPropsWi
   const { baseDirectory } = useContext(MarkdownRenderContext)
   return (
     <MarkdownLink {...rest} baseDirectory={baseDirectory} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-      {ch}
+      <InsideLinkContext.Provider value>{ch}</InsideLinkContext.Provider>
     </MarkdownLink>
   )
 }

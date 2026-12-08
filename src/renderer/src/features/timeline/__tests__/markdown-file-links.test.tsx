@@ -72,7 +72,11 @@ describe('Markdown file links', () => {
     expect(document.body).toHaveTextContent('已保存到 报告.docx（4.8 MB），请检查。')
   })
 
-  it.each(['sp.integrate(f, (x, 0, 1))', 'a / b', 'npm run dev', 'https://example.com/a.pdf', 'x.y', '--flag=a.txt', '../'])('keeps inline code that is not a file path as code: %s', (code) => {
+  it.each([
+    'sp.integrate(f, (x, 0, 1))', 'a / b', 'npm run dev', 'https://example.com/a.pdf', 'x.y', '--flag=a.txt', '../',
+    'console.log', 'mutex.lock', 'Node.js', 'vue.js', '/api/users.json', '3/2.5', 'v1.2.3', 'example.com/a.pdf',
+    '~/.pi/agent/settings.json',
+  ])('keeps inline code that is not a file path as code: %s', (code) => {
     render(<MarkdownView>{`see \`${code}\` here`}</MarkdownView>)
     expect(document.querySelector('code')).toHaveTextContent(code)
     expect(screen.queryByRole('link')).toBeNull()
@@ -294,6 +298,18 @@ describe('Markdown file links', () => {
     expect(ipcClient.invoke).toHaveBeenCalledExactlyOnceWith('shell.showItemInFolder', { path: expectedPath })
     expect(useUIStore.getState().workspaceFileToOpen).toBeNull()
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it.each(['deploy.sh', 'logs/app.log', 'package.json', 'src/main.ts:12', 'C:\\Windows\\System32\\drivers\\etc\\hosts.txt'])('links real file paths in backticks: %s', (code) => {
+    render(<MarkdownView>{`see \`${code}\` here`}</MarkdownView>)
+    expect(screen.getByRole('link')).toHaveAttribute('data-file-link')
+    expect(document.querySelector('code')).toBeNull()
+  })
+
+  it('keeps a path inside a Markdown link as code instead of nesting a second link', () => {
+    render(<MarkdownView>{'[`src/main.ts`](https://example.com/main)'}</MarkdownView>)
+    expect(screen.getAllByRole('link')).toHaveLength(1)
+    expect(document.querySelector('a code')).toHaveTextContent('src/main.ts')
   })
 
   it('does not hand focus back to a link whose menu was opened with the mouse', async () => {

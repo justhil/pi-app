@@ -36,8 +36,14 @@ export function opensWithDefaultApp(path: string): boolean {
   return DOCUMENT_EXT.has(ext)
 }
 
-const ABSOLUTE_RE = /^(?:[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/]|~[\\/]|\/(?:Users|home|mnt|tmp|var|opt|Volumes|private|root|srv|data)\/)/
-const EXTENSION_RE = /\.[a-zA-Z0-9]{1,8}$/
+// `~/…` is left out: nothing here can expand the home folder, so such a link could not open.
+const ABSOLUTE_RE = /^(?:[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/]|\/(?:Users|home|mnt|tmp|var|opt|Volumes|private|root|srv|data)\/)/
+// An extension starts with a letter (`report.docx`), so `3/2.5` or `v1.2` are not file names.
+const EXTENSION_RE = /\.[a-zA-Z][a-zA-Z0-9]{0,7}$/
+/** Library names and member calls that look like `name.ext`: `Node.js`, `console.log`, `mutex.lock`. */
+const NOT_A_FILE_NAME_RE = /^(?:node|vue|react|next|nuxt|three|chart|d3|express|angular|ember|backbone|p5|nest|solid|alpine|moment|day|anime|socket|ext|deno|bun|knockout|handlebars|underscore|lodash)\.js$|\.(?:log|lock)$/i
+/** `example.com/a.pdf`: a web address without its scheme, not a folder. */
+const HOST_PREFIX_RE = /^[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|io|dev|cn|ai|app|co|me|so|sh|gg|xyz|info|edu|gov)[/\\]/i
 const LINE_SUFFIX_RE = /:\d+(?::\d+)?$/
 // Characters that never appear in a path a model writes out (shell syntax, quotes, URLs).
 const NOT_A_PATH_RE = /[\n\r\t<>"|*?`]|:\/\//
@@ -57,12 +63,14 @@ export function detectLocalFilePath(text: string): string | null {
   if (value.length < 3 || value.length > 400 || NOT_A_PATH_RE.test(value)) return null
   const bare = value.replace(LINE_SUFFIX_RE, '')
   if (ABSOLUTE_RE.test(bare)) return /[\\/]$/.test(bare) ? null : value
-  if (/\s|[(){}[\]=;,$%^&!+'#]/.test(bare) || bare.startsWith('-') || bare.startsWith('@')) return null
+  if (/\s|[(){}[\]=;,$%^&!+'#~]/.test(bare) || bare.startsWith('-') || bare.startsWith('@')) return null
+  // `/api/users.json` is a URL route, not a file; real absolute paths matched ABSOLUTE_RE above.
+  if (bare.startsWith('/') || HOST_PREFIX_RE.test(bare)) return null
   if (!EXTENSION_RE.test(bare)) return null
   // Non-ASCII letters (CJK file names) are fine; only the ASCII punctuation set is restricted.
   const ascii = bare.replace(/[^\x00-\x7f]/g, 'x')
   if (/[/\\]/.test(bare)) return /^[\w./\\-]+$/.test(ascii) && !/(^|[/\\])\.\.?$/.test(bare) ? value : null
-  return BARE_NAME_EXT.has(fileExtension(bare)) && /^[\w.-]+$/.test(ascii) ? value : null
+  return BARE_NAME_EXT.has(fileExtension(bare)) && /^[\w.-]+$/.test(ascii) && !NOT_A_FILE_NAME_RE.test(bare) ? value : null
 }
 
 /**
