@@ -1,5 +1,18 @@
 import { z } from 'zod'
 import {
+  CANVAS_ASSET_MAX_BYTES,
+  CanvasBoardBgSchema,
+  CanvasBoardSnapshotSchema,
+  CanvasEphemeralFrameSchema,
+  CanvasNodeWireSchema,
+  CanvasOpenParamsSchema,
+  CanvasOpenResultSchema,
+  CanvasPageFrameSchema,
+  CanvasPatchBodySchema,
+  CanvasStrokeSchema,
+  CanvasSummarySchema,
+} from './canvas'
+import {
   CursorSchema,
   ProjectInfoSchema,
   RenderNodeSchema,
@@ -475,6 +488,112 @@ export const REMOTE_METHODS = {
   'settings.cacheWarming.set': method(z.object({ mode: CacheWarmingSchema }).strict(), z.object({ mode: CacheWarmingSchema }).strict(), 'operator'),
   'ui.respond': method(UiResponseSchema, z.object({ accepted: z.boolean() }).strict(), 'operator'),
   'ui.cancel': method(z.object({ id: z.string() }).strict(), z.object({ accepted: z.boolean() }).strict(), 'operator'),
+  'canvas.list': method(
+    z.object({ sessionKey, allSessions: z.boolean().optional() }).strict(),
+    z
+      .object({
+        epoch: z.string(),
+        seq: z.number().int().nonnegative(),
+        activeBoardId: z.string().optional(),
+        boards: z.array(CanvasSummarySchema),
+      })
+      .strict(),
+    'viewer',
+  ),
+  'canvas.open': method(CanvasOpenParamsSchema, CanvasOpenResultSchema, 'viewer'),
+  'canvas.unwatch': method(z.object({ boardId: z.string().max(256).optional() }).strict(), empty, 'viewer'),
+  'canvas.create': method(
+    z
+      .object({
+        sessionKey,
+        boardId: z.string().min(1).max(256).optional(),
+        title: z.string().min(1).max(256),
+        subtitle: z.string().max(512).optional(),
+        pinned: z.boolean().optional(),
+        background: CanvasBoardBgSchema.optional(),
+        nodes: z.array(CanvasNodeWireSchema).max(256).optional(),
+        pages: z.array(CanvasPageFrameSchema).max(256).optional(),
+        strokes: z.array(CanvasStrokeSchema).max(4096).optional(),
+      })
+      .strict(),
+    z
+      .object({
+        epoch: z.string(),
+        seq: z.number().int().nonnegative(),
+        board: CanvasBoardSnapshotSchema,
+      })
+      .strict(),
+    'operator',
+  ),
+  'canvas.patch': method(
+    z
+      .object({
+        sessionKey,
+        boardId: z.string().min(1).max(256),
+        patch: CanvasPatchBodySchema,
+      })
+      .strict(),
+    z
+      .object({
+        epoch: z.string(),
+        seq: z.number().int().nonnegative(),
+        updatedAt: z.number().int().nonnegative(),
+        duplicate: z.boolean().optional(),
+      })
+      .strict(),
+    'operator',
+  ),
+  'canvas.close': method(
+    z
+      .object({
+        sessionKey,
+        boardId: z.string().max(256).optional(),
+        clearNonPinned: z.boolean().optional(),
+      })
+      .strict(),
+    z.object({ removed: z.array(z.string()) }).strict(),
+    'operator',
+  ),
+  'canvas.asset.upload': method(
+    z
+      .object({
+        sessionKey,
+        name: z.string().min(1).max(256),
+        mime: z.string().min(1).max(128),
+        data: z.string().min(1).max(Math.ceil(CANVAS_ASSET_MAX_BYTES / 3) * 4),
+      })
+      .strict(),
+    z
+      .object({
+        assetPath: z.string(),
+        sha256: z.string(),
+        size: z.number().int().nonnegative(),
+        mime: z.string(),
+      })
+      .strict(),
+    'operator',
+  ),
+  'canvas.asset.get': method(
+    z.object({ sessionKey, path: z.string().min(1).max(4096) }).strict(),
+    z.object({ mime: z.string(), data: z.string() }).strict(),
+    'viewer',
+  ),
+  'canvas.ephemeral': method(
+    CanvasEphemeralFrameSchema,
+    z.object({ accepted: z.boolean() }).strict(),
+    'operator',
+  ),
+  'canvas.capture.respond': method(
+    z
+      .object({
+        requestId: z.string().min(1).max(128),
+        mime: z.string().max(128).optional(),
+        data: z.string().max(Math.ceil(CANVAS_ASSET_MAX_BYTES / 3) * 4).optional(),
+      })
+      .strict(),
+    z.object({ accepted: z.boolean() }).strict(),
+    'viewer',
+  ),
 } as const
 
 export type RemoteMethod = keyof typeof REMOTE_METHODS

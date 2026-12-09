@@ -18,6 +18,28 @@ import dev.pi.remote.protocol.FileListResult
 import dev.pi.remote.protocol.FileSearchParams
 import dev.pi.remote.protocol.FileSearchResult
 import dev.pi.remote.protocol.CacheWarmingValue
+import dev.pi.remote.protocol.CanvasAssetGetParams
+import dev.pi.remote.protocol.CanvasAssetGetResult
+import dev.pi.remote.protocol.CanvasAssetUploadParams
+import dev.pi.remote.protocol.CanvasAssetUploadResult
+import dev.pi.remote.protocol.CanvasBoardBg
+import dev.pi.remote.protocol.CanvasCloseParams
+import dev.pi.remote.protocol.CanvasCloseResult
+import dev.pi.remote.protocol.CanvasCreateParams
+import dev.pi.remote.protocol.CanvasCreateResult
+import dev.pi.remote.protocol.CanvasEphemeralFrame
+import dev.pi.remote.protocol.CanvasListParams
+import dev.pi.remote.protocol.CanvasListResult
+import dev.pi.remote.protocol.CanvasNodeWire
+import dev.pi.remote.protocol.CanvasOpenParams
+import dev.pi.remote.protocol.CanvasOpenResult
+import dev.pi.remote.protocol.CanvasPageFrame
+import dev.pi.remote.protocol.CanvasPatchBody
+import dev.pi.remote.protocol.CanvasPatchParams
+import dev.pi.remote.protocol.CanvasPatchResult
+import dev.pi.remote.protocol.CanvasStroke
+import dev.pi.remote.protocol.CanvasUnwatchParams
+import dev.pi.remote.protocol.CanvasCaptureRespondParams
 import dev.pi.remote.protocol.CapabilityList
 import dev.pi.remote.protocol.CapabilitySetParams
 import dev.pi.remote.protocol.CapabilitySetResult
@@ -114,4 +136,40 @@ class RemoteApi(private val c: HostConnection) {
     suspend fun setCacheWarming(mode: String) = c.typedCall("settings.cacheWarming.set", CacheWarmingValue.serializer(), CacheWarmingValue(mode), CacheWarmingValue.serializer()).mode
     suspend fun respondUi(response: UiResponse) = c.typedCall("ui.respond", UiResponse.serializer(), response, Accepted.serializer()).accepted
     suspend fun cancelUi(id: String) = c.typedCall("ui.cancel", UiCancelParams.serializer(), UiCancelParams(id), Accepted.serializer()).accepted
+
+    // ── Spatial Canvas RPCs ──
+    suspend fun canvasList(sessionKey: String, allSessions: Boolean? = null) =
+        c.typedCall("canvas.list", CanvasListParams.serializer(), CanvasListParams(sessionKey, allSessions), CanvasListResult.serializer())
+    suspend fun canvasOpen(sessionKey: String, boardId: String, cursor: Cursor? = null) =
+        c.typedCall("canvas.open", CanvasOpenParams.serializer(), CanvasOpenParams(sessionKey, boardId, cursor), CanvasOpenResult.serializer())
+    suspend fun canvasUnwatch(boardId: String? = null) =
+        c.typedCall("canvas.unwatch", CanvasUnwatchParams.serializer(), CanvasUnwatchParams(boardId), Empty.serializer())
+    suspend fun canvasCreate(
+        sessionKey: String,
+        title: String,
+        boardId: String? = null,
+        subtitle: String? = null,
+        pinned: Boolean? = null,
+        background: CanvasBoardBg? = null,
+        nodes: List<CanvasNodeWire>? = null,
+        pages: List<CanvasPageFrame>? = null,
+        strokes: List<CanvasStroke>? = null,
+    ) = c.typedCall(
+        "canvas.create",
+        CanvasCreateParams.serializer(),
+        CanvasCreateParams(sessionKey, boardId, title, subtitle, pinned, background, nodes, pages, strokes),
+        CanvasCreateResult.serializer(),
+    )
+    suspend fun canvasPatch(sessionKey: String, boardId: String, patch: CanvasPatchBody) =
+        c.typedCall("canvas.patch", CanvasPatchParams.serializer(), CanvasPatchParams(sessionKey, boardId, patch), CanvasPatchResult.serializer())
+    suspend fun canvasClose(sessionKey: String, boardId: String? = null, clearNonPinned: Boolean? = null) =
+        c.typedCall("canvas.close", CanvasCloseParams.serializer(), CanvasCloseParams(sessionKey, boardId, clearNonPinned), CanvasCloseResult.serializer())
+    suspend fun canvasUploadAsset(sessionKey: String, name: String, mime: String, base64: String) =
+        c.typedCall("canvas.asset.upload", CanvasAssetUploadParams.serializer(), CanvasAssetUploadParams(sessionKey, name, mime, base64), CanvasAssetUploadResult.serializer(), timeoutMs = 90_000)
+    suspend fun canvasGetAsset(sessionKey: String, path: String) =
+        c.typedCall("canvas.asset.get", CanvasAssetGetParams.serializer(), CanvasAssetGetParams(sessionKey, path), CanvasAssetGetResult.serializer(), timeoutMs = 60_000)
+    suspend fun canvasEphemeral(frame: CanvasEphemeralFrame) =
+        c.typedCall("canvas.ephemeral", CanvasEphemeralFrame.serializer(), frame, Accepted.serializer(), timeoutMs = 5_000).accepted
+    suspend fun canvasCaptureRespond(requestId: String, mime: String? = null, base64: String? = null) =
+        c.typedCall("canvas.capture.respond", CanvasCaptureRespondParams.serializer(), CanvasCaptureRespondParams(requestId, mime, base64), Accepted.serializer(), timeoutMs = 30_000).accepted
 }

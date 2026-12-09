@@ -53,6 +53,7 @@ import { getMainWindow } from './window'
 import { workerManager } from './worker-manager'
 import { getAgentRuntimeConfig } from './wsl/runtime-config'
 import { noteBrowserTarget } from './browser/targets'
+import { canvasHub } from './canvas/canvas-hub'
 
 /**
  * Electron implementation of the remote gateway's port. Reads go through the same registered
@@ -572,6 +573,8 @@ export function createElectronRemoteHost(): RemoteHostPort {
         }
       },
     },
+
+    canvasHub,
 
     assetPath(name: string): string | null {
       if (name !== 'mermaid.min.js') return null

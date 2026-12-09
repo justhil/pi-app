@@ -27,7 +27,6 @@ import {
 } from '@shared/canvas-types'
 import { sessionFilesEqual } from '@shared/session-file-key'
 import { isWslWindowsPath } from '@shared/wsl-path'
-import { openCanvasBoardDocument, saveCanvasBoardDocument } from './canvas-board-files'
 import { collectReferencedBoardAssetPaths, readCanvasBoardAsset } from './canvas-assets'
 
 export interface CanvasToolExecutionResult {
@@ -194,6 +193,7 @@ export class CanvasHub {
       if (!entry?.id || this.surfaces.has(entry.id)) continue
       let payload: CanvasBoardPayload = { layout: 'free', nodes: [], edges: [], strokes: [] }
       if (entry.filePath) {
+        const { openCanvasBoardDocument } = await import('./canvas-board-files')
         const loaded = await openCanvasBoardDocument({
           filePath: entry.filePath,
           workspaceRoot: entry.workspaceRoot ?? null,
@@ -251,6 +251,7 @@ export class CanvasHub {
         return fp && resolve(fp) === resolve(fullPath)
       })
       if (alreadyLoaded) continue
+      const { openCanvasBoardDocument } = await import('./canvas-board-files')
       const opened = await openCanvasBoardDocument({
         filePath: fullPath,
         workspaceRoot: ws,
@@ -298,6 +299,7 @@ export class CanvasHub {
     if (!surface || surface.kind !== 'board') return
     const payload = surface.payload as CanvasBoardPayload
     const ws = this.workspaceByBoard.get(boardId) ?? null
+    const { saveCanvasBoardDocument } = await import('./canvas-board-files')
     const saved = await saveCanvasBoardDocument({
       id: surface.id,
       title: surface.title,

@@ -1,0 +1,111 @@
+{
+  "schema": "canvas.open/result",
+  "value": {
+    "boardId": "calc-sheet",
+    "epoch": "cv_7a9b1c2d",
+    "seq": 12,
+    "kind": "snapshot",
+    "board": {
+      "id": "calc-sheet",
+      "title": "微积分演算板",
+      "subtitle": "定积分与分部积分",
+      "source": "user",
+      "pinned": false,
+      "layout": "free",
+      "nodes": [
+        {
+          "id": "q1",
+          "type": "note",
+          "x": 48,
+          "y": 48,
+          "w": 420,
+          "h": 220,
+          "title": "练习题 1",
+          "tone": "neutral",
+          "markdown": "求 $\\int_0^1 x e^x dx$",
+          "noteStyle": "card"
+        },
+        {
+          "id": "fig1",
+          "type": "image",
+          "x": 500,
+          "y": 48,
+          "w": 380,
+          "h": 260,
+          "title": "题图",
+          "filePath": ".pi-canvas/assets/a1b2c3d4e5f60718-exam-1.png",
+          "imageMode": "single"
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "from": "q1",
+          "to": "fig1",
+          "label": "对应图形",
+          "style": "solid",
+          "arrow": "end",
+          "tone": "blue"
+        }
+      ],
+      "strokes": [
+        {
+          "id": "st-user-1",
+          "tool": "pen",
+          "color": "ink",
+          "size": 3.5,
+          "opacity": 0.95,
+          "author": "user",
+          "layer": "ink",
+          "hasRealPressure": true,
+          "points": [
+            [
+              64.5,
+              310.2,
+              0.42
+            ],
+            [
+              128.4,
+              312.6,
+              0.68
+            ],
+            [
+              196.8,
+              311.4,
+              0.54
+            ]
+          ],
+          "bbox": {
+            "minX": 61.5,
+            "minY": 307.2,
+            "maxX": 199.8,
+            "maxY": 315.6
+          },
+          "createdAt": 1760000010000
+        }
+      ],
+      "pages": [
+        {
+          "id": "page-1",
+          "index": 0,
+          "title": "第 1 页",
+          "preset": "a4-portrait",
+          "x": 48,
+          "y": 48,
+          "w": 840,
+          "h": 1188,
+          "backgroundFilePath": ".pi-canvas/assets/a1b2c3d4e5f60718-page-1.png",
+          "invertInDark": true
+        }
+      ],
+      "background": {
+        "pattern": "grid",
+        "tone": "paper"
+      },
+      "hideGradingLayer": false,
+      "filePath": ".pi-canvas/calc-sheet.canvas.json",
+      "updatedAt": 1760000012000
+    },
+    "activePeerCount": 2
+  }
+}

@@ -383,6 +383,234 @@ const methodSamples: Samples = {
   'settings.cacheWarming.set': { params: { mode: 'idle' }, result: { mode: 'idle' } },
   'ui.respond': { params: { id: 'u6', result: { cancelled: false, answers: [] } }, result: { accepted: true } },
   'ui.cancel': { params: { id: 'u1' }, result: { accepted: false } },
+  'canvas.list': {
+    params: { sessionKey, allSessions: false },
+    result: {
+      epoch: 'cv_7a9b1c2d',
+      seq: 12,
+      activeBoardId: 'calc-sheet',
+      boards: [
+        {
+          id: 'calc-sheet',
+          title: '微积分演算板',
+          subtitle: '定积分与分部积分',
+          source: 'user',
+          pinned: false,
+          nodeCount: 2,
+          strokeCount: 8,
+          pageCount: 1,
+          activePeerCount: 2,
+          updatedAt: 1760000012000,
+          filePath: '.pi-canvas/calc-sheet.canvas.json',
+        },
+      ],
+    },
+  },
+  'canvas.open': {
+    params: { sessionKey, boardId: 'calc-sheet', cursor: { epoch: 'cv_7a9b1c2d', seq: 10 } },
+    result: {
+      boardId: 'calc-sheet',
+      epoch: 'cv_7a9b1c2d',
+      seq: 12,
+      kind: 'snapshot',
+      board: {
+        id: 'calc-sheet',
+        title: '微积分演算板',
+        subtitle: '定积分与分部积分',
+        source: 'user',
+        pinned: false,
+        layout: 'free',
+        nodes: [
+          {
+            id: 'q1',
+            type: 'note',
+            x: 48,
+            y: 48,
+            w: 420,
+            h: 220,
+            title: '练习题 1',
+            tone: 'neutral',
+            markdown: '求 $\\int_0^1 x e^x dx$',
+            noteStyle: 'card',
+          },
+          {
+            id: 'fig1',
+            type: 'image',
+            x: 500,
+            y: 48,
+            w: 380,
+            h: 260,
+            title: '题图',
+            filePath: '.pi-canvas/assets/a1b2c3d4e5f60718-exam-1.png',
+            imageMode: 'single',
+          },
+        ],
+        edges: [
+          {
+            id: 'e1',
+            from: 'q1',
+            to: 'fig1',
+            label: '对应图形',
+            style: 'solid',
+            arrow: 'end',
+            tone: 'blue',
+          },
+        ],
+        strokes: [
+          {
+            id: 'st-user-1',
+            tool: 'pen',
+            color: 'ink',
+            size: 3.5,
+            opacity: 0.95,
+            author: 'user',
+            layer: 'ink',
+            hasRealPressure: true,
+            points: [
+              [64.5, 310.2, 0.42],
+              [128.4, 312.6, 0.68],
+              [196.8, 311.4, 0.54],
+            ],
+            bbox: { minX: 61.5, minY: 307.2, maxX: 199.8, maxY: 315.6 },
+            createdAt: 1760000010000,
+          },
+        ],
+        pages: [
+          {
+            id: 'page-1',
+            index: 0,
+            title: '第 1 页',
+            preset: 'a4-portrait',
+            x: 48,
+            y: 48,
+            w: 840,
+            h: 1188,
+            backgroundFilePath: '.pi-canvas/assets/a1b2c3d4e5f60718-page-1.png',
+            invertInDark: true,
+          },
+        ],
+        background: { pattern: 'grid', tone: 'paper' },
+        hideGradingLayer: false,
+        filePath: '.pi-canvas/calc-sheet.canvas.json',
+        updatedAt: 1760000012000,
+      },
+      activePeerCount: 2,
+    },
+  },
+  'canvas.unwatch': {
+    params: { boardId: 'calc-sheet' },
+    result: {},
+  },
+  'canvas.create': {
+    params: {
+      sessionKey,
+      boardId: 'sketch-arch',
+      title: '架构草图',
+      pinned: false,
+      background: { pattern: 'dots', tone: 'default' },
+    },
+    result: {
+      epoch: 'cv_7a9b1c2d',
+      seq: 13,
+      board: {
+        id: 'sketch-arch',
+        title: '架构草图',
+        source: 'user',
+        pinned: false,
+        layout: 'free',
+        nodes: [],
+        edges: [],
+        strokes: [],
+        background: { pattern: 'dots', tone: 'default' },
+        updatedAt: 1760000013000,
+      },
+    },
+  },
+  'canvas.patch': {
+    params: {
+      sessionKey,
+      boardId: 'calc-sheet',
+      patch: {
+        opId: 'mob-op-42',
+        actor: 'mobile',
+        upsertStrokes: [
+          {
+            id: 'st-user-2',
+            tool: 'pen',
+            color: 'ink',
+            size: 3.2,
+            author: 'user',
+            layer: 'ink',
+            hasRealPressure: true,
+            points: [
+              [80.4, 360.2, 0.51],
+              [144.8, 362.6, 0.73],
+            ],
+          },
+        ],
+      },
+    },
+    result: {
+      epoch: 'cv_7a9b1c2d',
+      seq: 14,
+      updatedAt: 1760000014000,
+    },
+  },
+  'canvas.close': {
+    params: { sessionKey, boardId: 'sketch-arch' },
+    result: { removed: ['sketch-arch'] },
+  },
+  'canvas.asset.upload': {
+    params: {
+      sessionKey,
+      name: 'exam-page-1.png',
+      mime: 'image/png',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    },
+    result: {
+      assetPath: '.pi-canvas/assets/a1b2c3d4e5f60718-exam-page-1.png',
+      sha256: 'a1b2c3d4e5f607189900aabbccddeeff00112233445566778899aabbccddeeff',
+      size: 68,
+      mime: 'image/png',
+    },
+  },
+  'canvas.asset.get': {
+    params: {
+      sessionKey,
+      path: '.pi-canvas/assets/a1b2c3d4e5f60718-exam-page-1.png',
+    },
+    result: {
+      mime: 'image/png',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    },
+  },
+  'canvas.ephemeral': {
+    params: {
+      boardId: 'calc-sheet',
+      actorId: 'd_77aa',
+      strokeId: 'st-live-1',
+      tool: 'pen',
+      color: 'ink',
+      size: 3.5,
+      opacity: 0.95,
+      author: 'user',
+      layer: 'ink',
+      points: [
+        [92.4, 410.6, 0.48],
+        [118.2, 412.8, 0.64],
+      ],
+      at: 1760000015000,
+    },
+    result: { accepted: true },
+  },
+  'canvas.capture.respond': {
+    params: {
+      requestId: 'cap_01ab23cd',
+      mime: 'image/png',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    },
+    result: { accepted: true },
+  },
 }
 
 type EventSamples = { [E in RemoteEvent]: z.infer<(typeof REMOTE_EVENTS)[E]>[] }
@@ -394,6 +622,52 @@ const eventSamples: EventSamples = {
   'ui.dismiss': [{ id: 'u6', sessionKey, by: 'desktop' }],
   'settings.changed': [{ key: 'capabilities', sessionKey }, { key: 'cacheWarming' }, { key: 'purge', sessionKey }, { key: 'projects' }],
   'host.notice': [{ level: 'warning', text: '桌面即将退出' }],
+  'canvas.listChanged': [{ epoch: 'cv_7a9b1c2d', seq: 15, sessionKey, removedIds: ['old-board'] }],
+  'canvas.patch': [
+    {
+      epoch: 'cv_7a9b1c2d',
+      seq: 16,
+      boardId: 'calc-sheet',
+      updatedAt: 1760000016000,
+      activePeerCount: 2,
+      patch: {
+        opId: 'ai-grade-1',
+        actor: 'ai',
+        upsertStrokes: [
+          {
+            id: 'ai-check-1',
+            tool: 'pen',
+            color: '#e11d48',
+            size: 4.2,
+            author: 'ai',
+            layer: 'grading',
+            points: [
+              [210.4, 308.6, 0.65],
+              [224.8, 322.4, 0.78],
+              [256.2, 286.5, 0.52],
+            ],
+          },
+        ],
+      },
+    },
+  ],
+  'canvas.ephemeral': [
+    {
+      boardId: 'calc-sheet',
+      actorId: 'desktop',
+      strokeId: 'st-desk-live',
+      tool: 'highlighter',
+      color: '#facc15',
+      size: 20.5,
+      opacity: 0.34,
+      points: [
+        [60.2, 110.4, 0.55],
+        [180.6, 110.8, 0.55],
+      ],
+      at: 1760000017000,
+    },
+  ],
+  'canvas.captureRequest': [{ requestId: 'cap_01ab23cd', boardId: 'calc-sheet' }],
 }
 
 export function messageFixtures(): MessageFixture[] {

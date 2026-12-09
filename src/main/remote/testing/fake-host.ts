@@ -48,6 +48,7 @@ export class FakeHost implements RemoteHostPort {
   readonly calls: FakeCalls = { sent: [], aborted: [], created: [], responded: [], cancelled: [], dismissedDesktop: [], settingsNotified: [], sessionsNotified: [], forbidden: [] }
   readonly sessions = new Map<string, FakeSession>()
   readonly store = new Map<string, unknown>()
+  canvasHub?: import('../../canvas/canvas-hub').CanvasHub
   capabilities: Record<string, string[]> = {}
   purgedSessions: Record<string, { personaId: string; personaName: string; mode: 'replace' | 'append' | 'strict' }> = {}
   extraDirs: string[] = ['/work/extra-repo', '/work/notes']

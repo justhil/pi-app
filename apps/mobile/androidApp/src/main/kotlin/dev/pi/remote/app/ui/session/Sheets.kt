@@ -199,6 +199,19 @@ fun ToolsSheet(
                     QuietSwitch(c.enabled, { onCapability(c.id, it) }, stringResource(R.string.tool_piui), enabled = canWrite && c.available)
                 }
             }
+            caps.firstOrNull { it.id == "canvas" }?.let { c ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
+                    PiIcon(PiIcons.Board, Pi.c.fg3, 18.dp, Modifier.padding(top = 1.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(stringResource(R.string.tool_canvas), style = Pi.t.body.copy(color = Pi.c.fg))
+                        Text(stringResource(R.string.tool_canvas_desc), style = Pi.t.secondary.copy(color = Pi.c.fg3))
+                        Text(stringResource(R.string.tool_tokens, "%.1fk".format(c.promptTokens / 1000.0)), style = Pi.t.meta.copy(color = Pi.c.fg3))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    QuietSwitch(c.enabled, { onCapability(c.id, it) }, stringResource(R.string.tool_canvas), enabled = canWrite && c.available)
+                }
+            }
             if (browserCap != null || chromeCap != null) {
                 val activeMode = when {
                     chromeCap?.enabled == true -> "chrome"

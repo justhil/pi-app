@@ -1,0 +1,25 @@
+{
+  "schema": "canvas.ephemeral/event",
+  "value": {
+    "boardId": "calc-sheet",
+    "actorId": "desktop",
+    "strokeId": "st-desk-live",
+    "tool": "highlighter",
+    "color": "#facc15",
+    "size": 20.5,
+    "opacity": 0.34,
+    "points": [
+      [
+        60.2,
+        110.4,
+        0.55
+      ],
+      [
+        180.6,
+        110.8,
+        0.55
+      ]
+    ],
+    "at": 1760000017000
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "schema": "canvas.captureRequest/event",
+  "value": {
+    "requestId": "cap_01ab23cd",
+    "boardId": "calc-sheet"
+  }
+}

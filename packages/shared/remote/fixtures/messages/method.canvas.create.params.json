@@ -1,0 +1,13 @@
+{
+  "schema": "canvas.create/params",
+  "value": {
+    "sessionKey": "/home/u/.pi/agent/sessions/--work-pi-app--/2026-10-05T14-02-11_a1b2.jsonl",
+    "boardId": "sketch-arch",
+    "title": "架构草图",
+    "pinned": false,
+    "background": {
+      "pattern": "dots",
+      "tone": "default"
+    }
+  }
+}

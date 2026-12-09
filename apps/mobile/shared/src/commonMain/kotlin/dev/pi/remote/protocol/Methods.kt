@@ -262,6 +262,16 @@ object RemoteMethods {
         "settings.cacheWarming.set" to (CacheWarmingValue.serializer() to CacheWarmingValue.serializer()),
         "ui.respond" to (UiResponse.serializer() to Accepted.serializer()),
         "ui.cancel" to (UiCancelParams.serializer() to Accepted.serializer()),
+        "canvas.list" to (CanvasListParams.serializer() to CanvasListResult.serializer()),
+        "canvas.open" to (CanvasOpenParams.serializer() to CanvasOpenResult.serializer()),
+        "canvas.unwatch" to (CanvasUnwatchParams.serializer() to Empty.serializer()),
+        "canvas.create" to (CanvasCreateParams.serializer() to CanvasCreateResult.serializer()),
+        "canvas.patch" to (CanvasPatchParams.serializer() to CanvasPatchResult.serializer()),
+        "canvas.close" to (CanvasCloseParams.serializer() to CanvasCloseResult.serializer()),
+        "canvas.asset.upload" to (CanvasAssetUploadParams.serializer() to CanvasAssetUploadResult.serializer()),
+        "canvas.asset.get" to (CanvasAssetGetParams.serializer() to CanvasAssetGetResult.serializer()),
+        "canvas.ephemeral" to (CanvasEphemeralFrame.serializer() to Accepted.serializer()),
+        "canvas.capture.respond" to (CanvasCaptureRespondParams.serializer() to Accepted.serializer()),
     )
 
     val events: Map<String, KSerializer<*>> = mapOf(
@@ -271,5 +281,9 @@ object RemoteMethods {
         "ui.dismiss" to UiDismiss.serializer(),
         "settings.changed" to SettingsChanged.serializer(),
         "host.notice" to HostNotice.serializer(),
+        "canvas.listChanged" to CanvasListChangedEvent.serializer(),
+        "canvas.patch" to CanvasPatchEvent.serializer(),
+        "canvas.ephemeral" to CanvasEphemeralFrame.serializer(),
+        "canvas.captureRequest" to CanvasCaptureRequestEvent.serializer(),
     )
 }

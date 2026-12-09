@@ -1,6 +1,7 @@
 import { ATTACHMENT_MAX_BYTES, REMOTE_METHODS, isRemoteMethod, roleAllows, type MethodParams, type MethodResult, type RemoteMethod, type Role } from '@shared/remote'
 import { normalizeSessionFileKey } from '@shared/session-file-key'
 import type { AssetInfo } from './assets'
+import type { RemoteCanvasRouter } from './canvas-router'
 import { RpcFail } from './errors'
 import type { RemoteHostPort } from './host-port'
 import type { HubClient, SessionHub } from './session-hub'
@@ -19,6 +20,7 @@ export type RpcContext = {
   port: RemoteHostPort
   hub: SessionHub
   ui: UiRouter
+  canvas: RemoteCanvasRouter
   hostId: () => string
   assets: () => AssetInfo[]
   features: string[]
@@ -40,7 +42,7 @@ export class RemoteRpc {
   private readonly handlers: HandlerTable
 
   constructor(private readonly ctx: RpcContext) {
-    const { port, hub, ui } = ctx
+    const { port, hub, ui, canvas } = ctx
     this.handlers = {
       'host.hello': async (caller) => ({
         hostId: ctx.hostId(),
@@ -255,6 +257,19 @@ export class RemoteRpc {
       },
       'ui.respond': async (_c, p) => ({ accepted: ui.respond(p) }),
       'ui.cancel': async (_c, p) => ({ accepted: ui.cancel(p.id) }),
+      'canvas.list': async (caller, p) => canvas.list(caller, p.sessionKey, p.allSessions === true),
+      'canvas.open': async (caller, p) => canvas.open(caller, p.sessionKey, p.boardId, p.cursor),
+      'canvas.unwatch': async (caller, p) => {
+        canvas.unwatch(caller, p.boardId)
+        return {}
+      },
+      'canvas.create': async (caller, p) => canvas.create(caller, p),
+      'canvas.patch': async (_c, p) => canvas.patch(p.sessionKey, p.boardId, p.patch),
+      'canvas.close': async (_c, p) => canvas.close(p.sessionKey, p.boardId, p.clearNonPinned),
+      'canvas.asset.upload': async (_c, p) => canvas.uploadAsset(p.sessionKey, p.name, p.mime, p.data),
+      'canvas.asset.get': async (_c, p) => canvas.getAsset(p.sessionKey, p.path),
+      'canvas.ephemeral': async (caller, p) => ({ accepted: canvas.publishEphemeral(caller, p) }),
+      'canvas.capture.respond': async (_c, p) => ({ accepted: canvas.respondCapture(p.requestId, p.mime, p.data) }),
     }
   }
 

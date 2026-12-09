@@ -1,0 +1,27 @@
+{
+  "schema": "canvas.ephemeral/params",
+  "value": {
+    "boardId": "calc-sheet",
+    "actorId": "d_77aa",
+    "strokeId": "st-live-1",
+    "tool": "pen",
+    "color": "ink",
+    "size": 3.5,
+    "opacity": 0.95,
+    "author": "user",
+    "layer": "ink",
+    "points": [
+      [
+        92.4,
+        410.6,
+        0.48
+      ],
+      [
+        118.2,
+        412.8,
+        0.64
+      ]
+    ],
+    "at": 1760000015000
+  }
+}

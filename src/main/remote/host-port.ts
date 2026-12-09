@@ -1,6 +1,7 @@
 import type { TreeRow } from './branches'
 import type { AppEvent } from '@shared/app-events'
 import type { CapabilityInfo } from '@shared/capabilities'
+import type { CanvasHub } from '../canvas/canvas-hub'
 import type {
   CacheWarming,
   CommandInfo,
@@ -166,6 +167,8 @@ export interface RemoteHostPort {
 
   storage: { get(key: string): unknown; set(key: string, value: unknown): void }
   secrets: { available(): boolean; seal(plain: string): string; open(sealed: string): string | null }
+  /** Shared authoritative spatial CanvasHub (defaults to an isolated in-memory hub in unit tests). */
+  canvasHub?: CanvasHub
   /** Absolute path of a whitelisted static asset (e.g. mermaid.min.js), or null. */
   assetPath(name: string): string | null
   log(level: 'info' | 'warn' | 'error', message: string): void

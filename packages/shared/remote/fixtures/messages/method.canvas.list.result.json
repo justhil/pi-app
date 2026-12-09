@@ -1,0 +1,23 @@
+{
+  "schema": "canvas.list/result",
+  "value": {
+    "epoch": "cv_7a9b1c2d",
+    "seq": 12,
+    "activeBoardId": "calc-sheet",
+    "boards": [
+      {
+        "id": "calc-sheet",
+        "title": "微积分演算板",
+        "subtitle": "定积分与分部积分",
+        "source": "user",
+        "pinned": false,
+        "nodeCount": 2,
+        "strokeCount": 8,
+        "pageCount": 1,
+        "activePeerCount": 2,
+        "updatedAt": 1760000012000,
+        "filePath": ".pi-canvas/calc-sheet.canvas.json"
+      }
+    ]
+  }
+}

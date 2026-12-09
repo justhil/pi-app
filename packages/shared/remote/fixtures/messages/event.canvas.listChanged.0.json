@@ -1,0 +1,11 @@
+{
+  "schema": "canvas.listChanged/event",
+  "value": {
+    "epoch": "cv_7a9b1c2d",
+    "seq": 15,
+    "sessionKey": "/home/u/.pi/agent/sessions/--work-pi-app--/2026-10-05T14-02-11_a1b2.jsonl",
+    "removedIds": [
+      "old-board"
+    ]
+  }
+}

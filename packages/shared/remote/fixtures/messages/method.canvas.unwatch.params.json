@@ -1,0 +1,6 @@
+{
+  "schema": "canvas.unwatch/params",
+  "value": {
+    "boardId": "calc-sheet"
+  }
+}

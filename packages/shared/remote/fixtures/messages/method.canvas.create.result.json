@@ -1,0 +1,22 @@
+{
+  "schema": "canvas.create/result",
+  "value": {
+    "epoch": "cv_7a9b1c2d",
+    "seq": 13,
+    "board": {
+      "id": "sketch-arch",
+      "title": "架构草图",
+      "source": "user",
+      "pinned": false,
+      "layout": "free",
+      "nodes": [],
+      "edges": [],
+      "strokes": [],
+      "background": {
+        "pattern": "dots",
+        "tone": "default"
+      },
+      "updatedAt": 1760000013000
+    }
+  }
+}
