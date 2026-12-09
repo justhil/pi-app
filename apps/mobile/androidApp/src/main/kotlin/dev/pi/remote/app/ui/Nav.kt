@@ -21,6 +21,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dev.pi.remote.app.data.RemoteRepository
 import dev.pi.remote.app.theme.Pi
+import dev.pi.remote.app.ui.canvas.CanvasScreen
 import dev.pi.remote.app.ui.hosts.HostsScreen
 import dev.pi.remote.app.ui.inbox.InboxScreen
 import dev.pi.remote.app.ui.session.SessionScreen
@@ -84,6 +85,15 @@ fun PiRemoteNav(repo: RemoteRepository, incomingLink: String?, onLinkConsumed: (
                     onBack = { nav.popBackStack() },
                     onOpenSession = { next -> nav.navigate("session/${Uri.encode(next)}") { popUpTo("inbox") { inclusive = false } } },
                     onPushSession = { child -> nav.navigate("session/${Uri.encode(child)}") },
+                    onOpenCanvas = { nav.navigate("canvas/${Uri.encode(key)}") },
+                )
+            }
+            composable("canvas/{key}") { entry ->
+                val key = Uri.decode(entry.arguments?.getString("key").orEmpty())
+                CanvasScreen(
+                    repo = repo,
+                    sessionKey = key,
+                    onBack = { nav.popBackStack() },
                 )
             }
         }

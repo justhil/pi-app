@@ -134,6 +134,7 @@ fun SessionScreen(
     onBack: () -> Unit,
     onOpenSession: (String) -> Unit = {},
     onPushSession: (String) -> Unit = onOpenSession,
+    onOpenCanvas: (() -> Unit)? = null,
 ) {
     val timelines by repo.timelines.collectAsState()
     val connection by repo.connection.collectAsState()
@@ -302,6 +303,7 @@ fun SessionScreen(
     val slash = remember(commands, builtinDesc) { commands?.let { slashItems(it, builtinDesc) } }
     fun runBuiltin(name: String) {
         when (name) {
+            "/canvas" -> onOpenCanvas?.invoke()
             "/model" -> { sheet = "model"; scope.launch { models = repo.models(sessionKey) } }
             "/thinking" -> { sheet = "thinking"; scope.launch { models = repo.models(sessionKey) } }
             "/tools" -> sheet = "tools"
@@ -538,6 +540,7 @@ fun SessionScreen(
         childSessions = childSessions,
         onOpenSubagents = if (childSessions.isNotEmpty()) ({ subagentSheet = true }) else null,
         onOpenUsage = { usageSheet = true },
+        onOpenCanvas = onOpenCanvas,
         onAnswer = { resp -> scope.launch { repo.respondUi(sessionKey, resp) } },
         onSkip = { id -> scope.launch { repo.cancelUi(sessionKey, id) } },
         onDefer = { id -> deferred = deferred + id },
@@ -792,6 +795,7 @@ fun SessionContent(
     childSessions: List<SessionSummary> = emptyList(),
     onOpenSubagents: (() -> Unit)? = null,
     onOpenUsage: (() -> Unit)? = null,
+    onOpenCanvas: (() -> Unit)? = null,
 ) {
     val showIntermediateMessages = LocalUiPrefs.current?.showIntermediateMessages?.collectAsState()?.value ?: false
     val turns = timeline?.turns.orEmpty()
@@ -879,7 +883,12 @@ fun SessionContent(
             },
             onBack = onBack,
             backLabel = stringResource(R.string.back),
-        ) { IconAction(PiIcons.More, stringResource(R.string.panel_title), { settlePanel(-1000f) }) }
+        ) {
+            if (onOpenCanvas != null) {
+                IconAction(PiIcons.Board, stringResource(R.string.canvas_open), onOpenCanvas)
+            }
+            IconAction(PiIcons.More, stringResource(R.string.panel_title), { settlePanel(-1000f) })
+        }
         ConnectionBanner(connection, onRetry)
         if (parentSummary != null && onOpenParent != null) {
             Row(

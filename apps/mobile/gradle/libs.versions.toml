@@ -18,6 +18,8 @@ roborazzi = "1.76.0"
 androidx-test-junit = "1.3.0"
 profileinstaller = "1.4.1"
 androidmath = "v1.1.0"
+ink = "1.0.0"
+input-motionprediction = "1.0.1"
 
 [libraries]
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -47,6 +49,18 @@ markdown-code = { module = "com.mikepenz:multiplatform-markdown-renderer-code", 
 zxing-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxing" }
 profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
 androidmath = { module = "com.github.gregcockroft:AndroidMath", version.ref = "androidmath" }
+androidx-ink-authoring = { module = "androidx.ink:ink-authoring", version.ref = "ink" }
+androidx-ink-authoring-android = { module = "androidx.ink:ink-authoring-android", version.ref = "ink" }
+androidx-ink-authoring-compose = { module = "androidx.ink:ink-authoring-compose", version.ref = "ink" }
+androidx-ink-brush = { module = "androidx.ink:ink-brush", version.ref = "ink" }
+androidx-ink-brush-compose = { module = "androidx.ink:ink-brush-compose", version.ref = "ink" }
+androidx-ink-geometry = { module = "androidx.ink:ink-geometry", version.ref = "ink" }
+androidx-ink-geometry-compose = { module = "androidx.ink:ink-geometry-compose", version.ref = "ink" }
+androidx-ink-nativeloader = { module = "androidx.ink:ink-nativeloader", version.ref = "ink" }
+androidx-ink-rendering = { module = "androidx.ink:ink-rendering", version.ref = "ink" }
+androidx-ink-strokes = { module = "androidx.ink:ink-strokes", version.ref = "ink" }
+androidx-ink-storage = { module = "androidx.ink:ink-storage", version.ref = "ink" }
+androidx-input-motionprediction = { module = "androidx.input:input-motionprediction", version.ref = "input-motionprediction" }
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }

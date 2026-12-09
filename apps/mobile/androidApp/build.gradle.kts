@@ -92,6 +92,18 @@ dependencies {
     implementation(libs.markdown.code)
     implementation(libs.zxing.embedded)
     implementation(libs.profileinstaller)
+    implementation(libs.androidx.ink.authoring)
+    implementation(libs.androidx.ink.authoring.android)
+    implementation(libs.androidx.ink.authoring.compose)
+    implementation(libs.androidx.ink.brush)
+    implementation(libs.androidx.ink.brush.compose)
+    implementation(libs.androidx.ink.geometry)
+    implementation(libs.androidx.ink.geometry.compose)
+    implementation(libs.androidx.ink.nativeloader)
+    implementation(libs.androidx.ink.rendering)
+    implementation(libs.androidx.ink.strokes)
+    implementation(libs.androidx.ink.storage)
+    implementation(libs.androidx.input.motionprediction)
     // Its POM leaks appcompat and test artifacts as runtime deps; the library itself only needs android.*.
     implementation(libs.androidmath) {
         exclude(group = "androidx.appcompat")

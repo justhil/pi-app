@@ -1661,6 +1661,41 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     const tag = (e.target as HTMLElement | null)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA') return
+
+    // 1. Direct clipboard image screenshot (`Win+Shift+S` / `Cmd+Ctrl+Shift+4` -> `Ctrl+V`)
+    // Persisted into `.pi-canvas/assets/` so both desktop & remote mobile/tablet boards display it reliably.
+    const items = Array.from(e.clipboardData?.items ?? [])
+    const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'))
+    if (imgItem) {
+      const blob = imgItem.getAsFile()
+      if (blob) {
+        e.preventDefault()
+        const reader = new FileReader()
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : ''
+          const base64 = dataUrl.replace(/^data:[^;]+;base64,/, '')
+          if (!base64) return
+          const ws = getActiveCanvasWorkspaceRoot()
+          void ipcClient
+            .invoke('canvas.asset.put', {
+              dataBase64: base64,
+              mime: blob.type || 'image/png',
+              name: blob.name || `paste-${Date.now().toString(36)}.png`,
+              workspaceRoot: ws,
+            })
+            .then((saved) => {
+              if (saved?.ok && saved.assetPath) {
+                void addMediaFilesAt([String(saved.assetPath)])
+              }
+            })
+            .catch(() => {})
+        }
+        reader.readAsDataURL(blob)
+        return
+      }
+    }
+
+    // 2. File path list paste
     const text = e.clipboardData?.getData('text/plain')?.trim()
     if (!text) return
     const lines = text

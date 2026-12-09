@@ -1,0 +1,116 @@
+package dev.pi.remote.app
+
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.Color
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.pi.remote.app.ui.canvas.CanvasViewport
+import dev.pi.remote.app.ui.canvas.InkInterop
+import dev.pi.remote.protocol.CanvasBoardSnapshot
+import dev.pi.remote.protocol.CanvasNodeWire
+import dev.pi.remote.protocol.CanvasPageFrame
+import dev.pi.remote.protocol.CanvasStroke
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35])
+class CanvasInkInteropTest {
+
+    @Test
+    fun viewportTransformsInvertCleanlyUnderZoomAndPan() {
+        val vp = CanvasViewport(panX = -120f, panY = 64f, zoom = 1.75f)
+        val screenPt = vp.worldToScreen(240.0, 480.0)
+        val (wx, wy) = vp.screenToWorld(screenPt.x, screenPt.y)
+        assertEquals(240.0, wx, 0.05)
+        assertEquals(480.0, wy, 0.05)
+    }
+
+    @Test
+    fun rasterizesBoardCardsPagesAndStrokesToCrispPng() {
+        val board = CanvasBoardSnapshot(
+            id = "calc-board",
+            title = "微积分演算板",
+            source = "user",
+            pinned = false,
+            layout = "free",
+            nodes = listOf(
+                CanvasNodeWire(
+                    id = "q1",
+                    type = "note",
+                    x = 64,
+                    y = 64,
+                    w = 380,
+                    h = 180,
+                    title = "第一题",
+                    markdown = "求定积分 $\\int_0^1 x^2 dx$",
+                ),
+            ),
+            edges = emptyList(),
+            strokes = listOf(
+                CanvasStroke(
+                    id = "s-pen",
+                    tool = "pen",
+                    color = "ink",
+                    size = 3.5,
+                    author = "user",
+                    layer = "ink",
+                    points = listOf(
+                        listOf(90.0, 260.0, 0.45),
+                        listOf(140.0, 264.0, 0.72),
+                        listOf(210.0, 262.0, 0.58),
+                    ),
+                ),
+                CanvasStroke(
+                    id = "s-rect",
+                    tool = "rect",
+                    color = "#2563EB",
+                    size = 3.2,
+                    author = "user",
+                    layer = "ink",
+                    points = listOf(listOf(80.0, 280.0, 0.5), listOf(300.0, 360.0, 0.5)),
+                ),
+                CanvasStroke(
+                    id = "s-arrow",
+                    tool = "arrow",
+                    color = "#E11D48",
+                    size = 4.0,
+                    author = "ai",
+                    layer = "grading",
+                    points = listOf(listOf(340.0, 320.0, 0.5), listOf(308.0, 320.0, 0.5)),
+                ),
+            ),
+            pages = listOf(
+                CanvasPageFrame(
+                    id = "p1",
+                    index = 0,
+                    title = "第 1 页",
+                    preset = "a4-portrait",
+                    x = 48,
+                    y = 48,
+                    w = 840,
+                    h = 1188,
+                ),
+            ),
+            updatedAt = 1760000000000L,
+        )
+
+        val pngBytes = InkInterop.renderBoardRegionToPng(
+            board = board,
+            assetBitmaps = emptyMap(),
+            includeAiLayer = true,
+            maxEdgePx = 1200,
+        )
+        assertTrue("PNG should be non-empty", pngBytes.size > 512)
+
+        val decoded = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size)
+        assertNotNull(decoded)
+        assertTrue(decoded.width >= 300)
+        assertTrue(decoded.height >= 400)
+    }
+}

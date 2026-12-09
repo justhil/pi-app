@@ -21,7 +21,23 @@ import dev.pi.remote.net.RemoteApi
 import dev.pi.remote.protocol.AppInfo
 import dev.pi.remote.protocol.Base64Url
 import dev.pi.remote.protocol.CapabilityRow
+import dev.pi.remote.protocol.CanvasAssetUploadResult
+import dev.pi.remote.protocol.CanvasBoardBg
+import dev.pi.remote.protocol.CanvasCaptureRequestEvent
+import dev.pi.remote.protocol.CanvasCloseResult
+import dev.pi.remote.protocol.CanvasCreateResult
+import dev.pi.remote.protocol.CanvasEphemeralFrame
+import dev.pi.remote.protocol.CanvasListChangedEvent
+import dev.pi.remote.protocol.CanvasListResult
+import dev.pi.remote.protocol.CanvasNodeWire
+import dev.pi.remote.protocol.CanvasOpenResult
+import dev.pi.remote.protocol.CanvasPageFrame
+import dev.pi.remote.protocol.CanvasPatchBody
+import dev.pi.remote.protocol.CanvasPatchEvent
+import dev.pi.remote.protocol.CanvasPatchResult
+import dev.pi.remote.protocol.CanvasStroke
 import dev.pi.remote.protocol.ClientCaps
+import dev.pi.remote.protocol.Cursor
 import dev.pi.remote.protocol.HelloParams
 import dev.pi.remote.protocol.HelloResult
 import dev.pi.remote.protocol.ModelListResult
@@ -64,6 +80,14 @@ val CLIENT_CAPS = ClientCaps(
     piUi = listOf("stat-grid", "chart", "data-table", "card-grid", "diff", "quiz", "decision-tree", "gantt"),
     uiKinds = listOf("select", "confirm", "input", "editor", "notify", "ask_user_question", "image_review"),
 )
+
+sealed interface RemoteCanvasEvent {
+    data object Reconnected : RemoteCanvasEvent
+    data class ListChanged(val event: CanvasListChangedEvent) : RemoteCanvasEvent
+    data class Patch(val event: CanvasPatchEvent) : RemoteCanvasEvent
+    data class Ephemeral(val frame: CanvasEphemeralFrame) : RemoteCanvasEvent
+    data class CaptureRequest(val event: CanvasCaptureRequestEvent) : RemoteCanvasEvent
+}
 
 data class InboxState(
     val sessions: List<SessionSummary> = emptyList(),
@@ -121,6 +145,11 @@ class RemoteRepository(
     val settingsVersion: StateFlow<Int> = _settingsVersion
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val notices: SharedFlow<String> = _notices
+    private val _canvasEvents = MutableSharedFlow<RemoteCanvasEvent>(extraBufferCapacity = 64)
+    val canvasEvents: SharedFlow<RemoteCanvasEvent> = _canvasEvents
+    private val canvasAssetCache = object : android.util.LruCache<String, ByteArray>(48 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size.coerceAtLeast(1)
+    }
 
     private var conn: HostConnection? = null
     private var api: RemoteApi? = null
@@ -340,6 +369,7 @@ class RemoteRepository(
             }
         }
         openKey?.let { reopen(it) }
+        _canvasEvents.tryEmit(RemoteCanvasEvent.Reconnected)
         scope.launch { drainOutbox() }
         notifier?.refreshWidgets()
     }
@@ -413,6 +443,22 @@ class RemoteRepository(
                 _settingsVersion.update { it + 1 }
             }
             "host.notice" -> _notices.tryEmit(e.payload.toString())
+            "canvas.listChanged" -> {
+                val ev = RemoteJson.decodeFromJsonElement(CanvasListChangedEvent.serializer(), e.payload)
+                _canvasEvents.tryEmit(RemoteCanvasEvent.ListChanged(ev))
+            }
+            "canvas.patch" -> {
+                val ev = RemoteJson.decodeFromJsonElement(CanvasPatchEvent.serializer(), e.payload)
+                _canvasEvents.tryEmit(RemoteCanvasEvent.Patch(ev))
+            }
+            "canvas.ephemeral" -> {
+                val fr = RemoteJson.decodeFromJsonElement(CanvasEphemeralFrame.serializer(), e.payload)
+                _canvasEvents.tryEmit(RemoteCanvasEvent.Ephemeral(fr))
+            }
+            "canvas.captureRequest" -> {
+                val req = RemoteJson.decodeFromJsonElement(CanvasCaptureRequestEvent.serializer(), e.payload)
+                _canvasEvents.tryEmit(RemoteCanvasEvent.CaptureRequest(req))
+            }
         }
     }
 
@@ -831,6 +877,115 @@ class RemoteRepository(
     suspend fun createSession(projectId: String, caps: List<String>?): String? = runCatching { api?.create(projectId, caps)?.sessionKey }.getOrNull()
 
     val canWrite: Boolean get() = (hello?.role ?: _active.value?.role) == "operator"
+    val supportsCanvas: Boolean get() = hello?.features?.contains("canvas") != false
+
+    // ── Spatial Canvas Sync & Assets ──
+
+    suspend fun canvasList(sessionKey: String, allSessions: Boolean = false): Result<CanvasListResult> =
+        runCatching { (api ?: error("offline")).canvasList(sessionKey, allSessions) }
+
+    suspend fun canvasOpen(sessionKey: String, boardId: String, cursor: Cursor? = null): Result<CanvasOpenResult> =
+        runCatching { (api ?: error("offline")).canvasOpen(sessionKey, boardId, cursor) }
+
+    fun canvasUnwatch(boardId: String? = null) {
+        val a = api ?: return
+        scope.launch { runCatching { a.canvasUnwatch(boardId) } }
+    }
+
+    suspend fun canvasCreate(
+        sessionKey: String,
+        title: String,
+        boardId: String? = null,
+        subtitle: String? = null,
+        pinned: Boolean? = null,
+        background: CanvasBoardBg? = null,
+        nodes: List<CanvasNodeWire>? = null,
+        pages: List<CanvasPageFrame>? = null,
+        strokes: List<CanvasStroke>? = null,
+    ): Result<CanvasCreateResult> = runCatching {
+        (api ?: error("offline")).canvasCreate(
+            sessionKey = sessionKey,
+            title = title,
+            boardId = boardId,
+            subtitle = subtitle,
+            pinned = pinned,
+            background = background,
+            nodes = nodes,
+            pages = pages,
+            strokes = strokes,
+        )
+    }
+
+    suspend fun canvasPatch(sessionKey: String, boardId: String, patch: CanvasPatchBody): Result<CanvasPatchResult> =
+        runCatching { (api ?: error("offline")).canvasPatch(sessionKey, boardId, patch) }
+
+    suspend fun canvasClose(sessionKey: String, boardId: String? = null, clearNonPinned: Boolean? = null): Result<CanvasCloseResult> =
+        runCatching { (api ?: error("offline")).canvasClose(sessionKey, boardId, clearNonPinned) }
+
+    suspend fun canvasUploadAsset(sessionKey: String, name: String, mime: String, bytes: ByteArray): Result<CanvasAssetUploadResult> =
+        runCatching {
+            val a = api ?: error("offline")
+            val b64 = withContext(Dispatchers.Default) { android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) }
+            a.canvasUploadAsset(sessionKey, name, mime, b64).also { res ->
+                canvasAssetCache.put(res.assetPath, bytes)
+            }
+        }
+
+    suspend fun canvasGetAssetBytes(sessionKey: String, path: String): ByteArray? {
+        canvasAssetCache.get(path)?.let { return it }
+        val a = api ?: return null
+        val res = runCatching { a.canvasGetAsset(sessionKey, path) }.getOrNull() ?: return null
+        return withContext(Dispatchers.Default) {
+            runCatching { android.util.Base64.decode(res.data, android.util.Base64.NO_WRAP) }.getOrNull()
+        }?.also { bytes -> canvasAssetCache.put(path, bytes) }
+    }
+
+    fun canvasEphemeralFireAndForget(frame: CanvasEphemeralFrame) {
+        val a = api ?: return
+        if (conn?.isReady != true) return
+        scope.launch { runCatching { a.canvasEphemeral(frame) } }
+    }
+
+    fun canvasCaptureRespond(requestId: String, pngBytes: ByteArray?) {
+        val a = api ?: return
+        scope.launch {
+            val b64 = if (pngBytes != null) {
+                withContext(Dispatchers.Default) { android.util.Base64.encodeToString(pngBytes, android.util.Base64.NO_WRAP) }
+            } else null
+            runCatching { a.canvasCaptureRespond(requestId, if (b64 != null) "image/png" else null, b64) }
+        }
+    }
+
+    /**
+     * Enables the `canvas` capability on [sessionKey] (if not yet active), uploads the optional PNG
+     * snapshot as a turn attachment, and dispatches the structured prompt (or queues as `followUp` when busy).
+     */
+    suspend fun sendCanvasSnapshotToAi(
+        sessionKey: String,
+        promptText: String,
+        pngBytes: ByteArray?,
+        imageName: String = "canvas-snapshot.png",
+    ): SendOutcome {
+        val a = api
+        if (a != null && conn?.isReady == true) {
+            val currentCaps = _hostMeta.value.capabilitiesBySession[sessionKey].orEmpty()
+            val canvasEnabled = currentCaps.firstOrNull { it.id == "canvas" }?.enabled == true
+            if (!canvasEnabled) {
+                runCatching { a.setCapability(sessionKey, "canvas", true) }
+            }
+        }
+        var uploadedPath: String? = null
+        if (pngBytes != null && pngBytes.isNotEmpty() && a != null && conn?.isReady == true) {
+            val b64 = withContext(Dispatchers.Default) { android.util.Base64.encodeToString(pngBytes, android.util.Base64.NO_WRAP) }
+            uploadedPath = runCatching {
+                a.upload(imageName, "image/png", b64).path.also { p -> attachmentStore?.put(p, pngBytes) }
+            }.getOrNull()
+        }
+        val composed = PromptAttachments.compose(promptText, listOfNotNull(uploadedPath))
+        val tl = _timelines.value[sessionKey]
+        val isRunning = tl?.state?.running == true || tl?.turns?.lastOrNull()?.running == true
+        return send(sessionKey, composed, mode = if (isRunning) "followUp" else "prompt")
+    }
 
     /** mermaid.min.js served by the desktop, verified against the hash from the encrypted hello. */
     suspend fun mermaidScript(): File? = withContext(Dispatchers.IO) {
