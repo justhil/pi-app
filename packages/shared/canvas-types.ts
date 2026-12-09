@@ -74,6 +74,23 @@ export interface CanvasBoardBackground {
   tone?: CanvasBoardPaperTone
 }
 
+export type CanvasBoardPagePreset = 'a4-portrait' | 'a4-landscape' | 'tablet-16x10' | 'tablet-4x3' | 'free'
+
+export interface CanvasBoardPageFrame {
+  id: string
+  index: number
+  title?: string
+  preset?: CanvasBoardPagePreset
+  x: number
+  y: number
+  w: number
+  h: number
+  /** Persistent board asset path (e.g. `.pi-canvas/assets/...` for PDF page or exam photo). */
+  backgroundFilePath?: string
+  /** Smart dark-mode paper inversion (inverts white paper/black ink while preserving color diagrams). */
+  invertInDark?: boolean
+}
+
 /** Compact sampled point: [worldX, worldY, pressure(0..1), tiltX?, tiltY?]. */
 export type CanvasInkPoint =
   | [number, number, number]
@@ -190,6 +207,10 @@ export interface CanvasBoardPayload {
   edges?: CanvasBoardEdge[]
   /** World-space vector ink strokes & shapes (user handwriting + AI grading annotations). */
   strokes?: CanvasInkStroke[]
+  /** Optional structured page frames for paginated problem solving, exam sheets, and multi-page PDF imports. */
+  pages?: CanvasBoardPageFrame[]
+  /** When true, hides AI grading annotations (`layer === 'grading' || author === 'ai'`) for clean problem redo. */
+  hideGradingLayer?: boolean
   /** Manual background pattern / paper surface preset (defaults to existing dot grid). */
   background?: CanvasBoardBackground
   /** Linked visible `.canvas.json` file path on disk (auto-saved & watched). */
@@ -244,6 +265,8 @@ export interface CanvasBoardSpatialReport {
   selectedNodeIds: string[]
   activePlayingNodeId: string | null
   inkRegions?: CanvasInkRegionSummary[]
+  pages?: CanvasBoardPageFrame[]
+  hideGradingLayer?: boolean
   nodes: Array<{
     id: string
     type: CanvasBoardNodeType
@@ -515,6 +538,98 @@ export interface CanvasPopoutAbortRunEvent {
   type: 'canvas-popout-abort-run'
 }
 
+export type CanvasPatchActor = 'ai' | 'desktop' | 'popout' | 'mobile'
+
+export interface CanvasPatchOp {
+  opId?: string
+  actor?: CanvasPatchActor
+  title?: string
+  subtitle?: string
+  pinned?: boolean
+  upsertNodes?: CanvasBoardNode[]
+  removeNodeIds?: string[]
+  upsertEdges?: CanvasBoardEdge[]
+  removeEdgeIds?: string[]
+  upsertStrokes?: CanvasInkStroke[]
+  removeStrokeIds?: string[]
+  clearAuthorStrokes?: 'ai' | 'user' | 'all'
+  replaceStrokes?: CanvasInkStroke[]
+  upsertPages?: CanvasBoardPageFrame[]
+  removePageIds?: string[]
+  background?: CanvasBoardBackground
+  hideGradingLayer?: boolean
+  filePath?: string
+  expandedNodeId?: string | null
+  autoLayout?: Exclude<CanvasBoardLayout, 'free'>
+  focusNodeId?: string
+  payloadPatch?: Record<string, unknown>
+  mergeMode?: 'shallow' | 'deep'
+  appendMarkers?: CanvasOverlayMarker[]
+  clearMarkers?: boolean
+  focus?: boolean
+}
+
+export interface CanvasSequencedPatch {
+  seq: number
+  boardId: string
+  updatedAt: number
+  patch: CanvasPatchOp
+}
+
+export interface CanvasEphemeralStrokeFrame {
+  boardId: string
+  actorId: string
+  strokeId: string
+  tool: CanvasInkTool
+  color: string
+  size: number
+  opacity?: number
+  author?: CanvasInkAuthor
+  layer?: CanvasInkLayer
+  points: CanvasInkPoint[]
+  ended?: boolean
+  at: number
+}
+
+export interface CanvasHubStateSyncEvent {
+  type: 'canvas-hub-state'
+  epoch: string
+  seq: number
+  surfaces: CanvasSurface[]
+  activeSurfaceId: string | null
+  activePeersByBoard?: Record<string, number>
+}
+
+export interface CanvasHubPatchBroadcastEvent {
+  type: 'canvas-hub-patch'
+  epoch: string
+  seq: number
+  boardId: string
+  patch: CanvasPatchOp
+  surface: CanvasSurface
+  activePeerCount: number
+}
+
+export interface CanvasHubSurfaceRemovedEvent {
+  type: 'canvas-hub-removed'
+  epoch: string
+  seq: number
+  removedIds: string[]
+  activeSurfaceId: string | null
+}
+
+export interface CanvasHubEphemeralEvent {
+  type: 'canvas-hub-ephemeral'
+  frame: CanvasEphemeralStrokeFrame
+}
+
+export interface CanvasHubCaptureRequestEvent {
+  type: 'canvas-hub-capture-request'
+  requestId: string
+  boardId: string
+  sessionFile?: string | null
+}
+
 export type CanvasEvent =
   | CanvasToolCallEvent
   | CanvasAdbFrameEvent
@@ -524,3 +639,8 @@ export type CanvasEvent =
   | CanvasPopoutSyncEvent
   | CanvasPopoutSubmitPromptEvent
   | CanvasPopoutAbortRunEvent
+  | CanvasHubStateSyncEvent
+  | CanvasHubPatchBroadcastEvent
+  | CanvasHubSurfaceRemovedEvent
+  | CanvasHubEphemeralEvent
+  | CanvasHubCaptureRequestEvent

@@ -41,7 +41,16 @@ import {
   revokeCanvasMediaToken,
 } from '../../canvas/media-protocol'
 import { getMainWindow } from '../../window'
-import type { CanvasBoardPayload, CanvasSurface } from '@shared/canvas-types'
+import { canvasHub } from '../../canvas/canvas-hub'
+import { saveCanvasBoardAsset } from '../../canvas/canvas-assets'
+import type {
+  CanvasBoardPayload,
+  CanvasEphemeralStrokeFrame,
+  CanvasPatchOp,
+  CanvasSurface,
+  CanvasSurfaceKind,
+  CanvasSurfacePayload,
+} from '@shared/canvas-types'
 
 const toolResponseSchema = z.object({
   callId: z.string().min(1).max(128),
@@ -222,6 +231,7 @@ export function registerCanvasHandlers(): void {
       unwatchAllCanvasFiles()
       clearAllCanvasMediaGrants()
       closeCanvasPopoutWindow()
+      void canvasHub.flushAll()
     })
   }
 
@@ -415,4 +425,185 @@ export function registerCanvasHandlers(): void {
   registerHandlerWithSchema('ipc:canvas.adb.input', adbInputSchema, async (req) => {
     return sendAdbInput(req)
   })
+
+  registerHandlerWithSchema(
+    'ipc:canvas.asset.put',
+    z.object({
+      dataBase64: z.string().min(1).max(24_000_000),
+      mime: z.string().min(1).max(128),
+      name: z.string().max(256).optional(),
+      workspaceRoot: z.string().max(2048).nullable().optional(),
+    }),
+    async (req) => {
+      try {
+        const bytes = Buffer.from(req.dataBase64, 'base64')
+        const saved = await saveCanvasBoardAsset({
+          bytes,
+          mime: req.mime,
+          name: req.name,
+          workspaceRoot: req.workspaceRoot ?? null,
+        })
+        return { ok: true, ...saved }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+
+  registerHandlerWithSchema(
+    'ipc:canvas.hub.hydrate',
+    z.object({
+      surfaces: z.array(z.record(z.string(), z.unknown())).max(64).optional(),
+      activeSurfaceId: z.string().max(256).nullable().optional(),
+      workspaceRoot: z.string().max(2048).nullable().optional(),
+      sessionFile: z.string().max(2048).nullable().optional(),
+    }),
+    async (req) => {
+      await canvasHub.discoverWorkspaceBoards(req.workspaceRoot ?? null, req.sessionFile ?? null)
+      if (Array.isArray(req.surfaces) && req.surfaces.length > 0) {
+        canvasHub.importFromRenderer({
+          surfaces: req.surfaces as unknown as CanvasSurface[],
+          activeSurfaceId: req.activeSurfaceId ?? null,
+          workspaceRoot: req.workspaceRoot ?? null,
+        })
+      }
+      return { ok: true, ...canvasHub.getSnapshot() }
+    },
+  )
+
+  registerHandlerWithSchema(
+    'ipc:canvas.hub.present',
+    z.object({
+      id: z.string().min(1).max(256),
+      title: z.string().min(1).max(256),
+      subtitle: z.string().max(512).optional(),
+      kind: z.string().min(1).max(64),
+      payload: z.record(z.string(), z.unknown()),
+      source: z.enum(['ai', 'user']).optional(),
+      pinned: z.boolean().optional(),
+      sessionFile: z.string().max(2048).nullable().optional(),
+      workspaceRoot: z.string().max(2048).nullable().optional(),
+      badge: z.string().max(64).optional(),
+      focus: z.boolean().optional(),
+    }),
+    async (req) => {
+      const res = canvasHub.presentSurface({
+        id: req.id,
+        title: req.title,
+        subtitle: req.subtitle,
+        kind: req.kind as CanvasSurfaceKind,
+        payload: req.payload as unknown as CanvasSurfacePayload,
+        source: req.source,
+        pinned: req.pinned,
+        sessionFile: req.sessionFile ?? null,
+        workspaceRoot: req.workspaceRoot ?? null,
+        badge: req.badge,
+        focus: req.focus,
+      })
+      return { ok: true, epoch: canvasHub.epoch, seq: res.seq, surface: res.surface }
+    },
+  )
+
+  registerHandlerWithSchema(
+    'ipc:canvas.hub.patch',
+    z.object({
+      boardId: z.string().min(1).max(256),
+      patch: z.record(z.string(), z.unknown()),
+      workspaceRoot: z.string().max(2048).nullable().optional(),
+    }),
+    async (req) => {
+      const res = canvasHub.applyPatch(
+        req.boardId,
+        req.patch as unknown as CanvasPatchOp,
+        req.workspaceRoot ?? null,
+      )
+      if (!res) return { ok: false, error: 'not_found' }
+      return { ok: true, epoch: canvasHub.epoch, seq: res.seq, surface: res.surface, duplicate: res.duplicate }
+    },
+  )
+
+  registerHandlerWithSchema(
+    'ipc:canvas.hub.remove',
+    z.object({
+      boardId: z.string().max(256).optional(),
+      clearNonPinned: z.boolean().optional(),
+      sessionFile: z.string().max(2048).nullable().optional(),
+    }),
+    async (req) => {
+      if (req.clearNonPinned) {
+        const removed = canvasHub.clearNonPinned(req.sessionFile ?? null)
+        return { ok: true, removed }
+      }
+      if (!req.boardId) return { ok: false, error: 'missing_board_id' }
+      return { ok: canvasHub.removeSurface(req.boardId), removed: [req.boardId] }
+    },
+  )
+
+  registerHandlerWithSchema(
+    'ipc:canvas.hub.watch',
+    z.object({
+      peerId: z.string().min(1).max(128),
+      boardId: z.string().max(256).optional(),
+      active: z.boolean(),
+    }),
+    async (req) => {
+      if (req.active && req.boardId) {
+        const activePeerCount = canvasHub.watchBoard(req.peerId, req.boardId)
+        return { ok: true, activePeerCount }
+      }
+      canvasHub.unwatchBoard(req.peerId, req.boardId)
+      return { ok: true, activePeerCount: req.boardId ? canvasHub.activePeerCount(req.boardId) : 0 }
+    },
+  )
+
+  registerHandlerWithSchema(
+    'ipc:canvas.hub.ephemeral',
+    z.object({
+      boardId: z.string().min(1).max(256),
+      actorId: z.string().min(1).max(128),
+      strokeId: z.string().min(1).max(256),
+      tool: z.enum(['pen', 'highlighter', 'line', 'arrow', 'rect', 'ellipse']),
+      color: z.string().max(64),
+      size: z.number().min(0.5).max(120),
+      opacity: z.number().min(0).max(1).optional(),
+      author: z.enum(['user', 'ai']).optional(),
+      layer: z.enum(['ink', 'grading']).optional(),
+      points: z.array(z.array(z.number()).min(3).max(5)).max(2048),
+      ended: z.boolean().optional(),
+      at: z.number(),
+    }),
+    async (req) => {
+      canvasHub.publishEphemeralStroke(req as unknown as CanvasEphemeralStrokeFrame)
+      return { ok: true }
+    },
+  )
+
+  registerHandlerWithSchema(
+    'ipc:canvas.hub.captureResponse',
+    z.object({
+      requestId: z.string().min(1).max(128),
+      image: z
+        .object({
+          data: z.string().min(1).max(20_000_000),
+          mimeType: z.string().min(1).max(64),
+        })
+        .nullable(),
+    }),
+    async (req) => {
+      canvasHub.resolveCaptureRequest(req.requestId, req.image)
+      return { ok: true }
+    },
+  )
+
+  registerHandlerWithSchema(
+    'ipc:canvas.hub.interaction',
+    z.object({
+      boardId: z.string().min(1).max(256),
+      patch: z.record(z.string(), z.unknown()),
+    }),
+    async (req) => {
+      canvasHub.recordInteraction(req.boardId, req.patch)
+      return { ok: true }
+    },
+  )
 }

@@ -1,20 +1,51 @@
-import { getStroke, type StrokeOptions } from 'perfect-freehand'
 import type {
   CanvasBoardBackground,
   CanvasBoardBackgroundPattern,
   CanvasBoardNode,
   CanvasBoardPaperTone,
   CanvasInkPoint,
-  CanvasInkRegionSummary,
   CanvasInkStroke,
 } from '@shared/canvas-types'
+import {
+  buildFreehandPathData,
+  buildBoardExportSvg,
+  buildPerfectFreehandOptions,
+  compactInkPoints,
+  computeStrokeBBox,
+  detectRealPressure,
+  getSvgPathFromOutline,
+  normalizeInkStroke,
+  resolveInkColor,
+  round1,
+  round3,
+  strokeBBox,
+  summarizeInkRegions,
+  type InkBBox,
+} from '@shared/canvas-board-engine'
 
-export interface InkBBox {
-  minX: number
-  minY: number
-  maxX: number
-  maxY: number
+export {
+  buildFreehandPathData,
+  buildBoardExportSvg,
+  buildPerfectFreehandOptions,
+  compactInkPoints,
+  computeStrokeBBox,
+  detectRealPressure,
+  getSvgPathFromOutline,
+  normalizeInkStroke,
+  resolveInkColor,
+  round1,
+  round3,
+  strokeBBox,
+  summarizeInkRegions,
+  type InkBBox,
 }
+export {
+  recognizeFreehandShape,
+  shapeToInkStroke,
+  type Pt2D,
+  type RecognizedCanvasShape,
+  type RecognizedShapeKind,
+} from '@shared/canvas-shape-recognizer'
 
 export const INK_COLOR_PRESETS = [
   { id: 'ink', label: '自动墨黑', value: 'ink', swatch: 'var(--text-primary)' },
@@ -35,184 +66,6 @@ export const HIGHLIGHTER_COLOR_PRESETS = [
 export const INK_SIZE_PRESETS = [2, 3.5, 6, 11] as const
 export const HIGHLIGHTER_SIZE_PRESETS = [14, 22, 32] as const
 export const ERASER_SIZE_PRESETS = [12, 24, 42] as const
-
-export function round1(v: number): number {
-  return Math.round(v * 10) / 10
-}
-
-export function round3(v: number): number {
-  return Math.round(v * 1000) / 1000
-}
-
-/**
- * Decimate raw 240Hz stylus samples into compact, visually lossless world-space points
- * (0.1px coordinate precision, 0.001 pressure precision, drop points <0.7px apart unless pressure delta is sharp).
- */
-export function compactInkPoints(raw: readonly CanvasInkPoint[], minDist = 0.7): CanvasInkPoint[] {
-  if (raw.length <= 2) {
-    return raw.map((pt): CanvasInkPoint =>
-      pt.length >= 5
-        ? [round1(pt[0]), round1(pt[1]), round3(pt[2]), Math.round(pt[3] ?? 0), Math.round(pt[4] ?? 0)]
-        : [round1(pt[0]), round1(pt[1]), round3(pt[2])],
-    )
-  }
-  const out: CanvasInkPoint[] = []
-  let lastX = NaN
-  let lastY = NaN
-  let lastP = NaN
-  for (let i = 0; i < raw.length; i++) {
-    const pt = raw[i]
-    const x = round1(pt[0])
-    const y = round1(pt[1])
-    const p = round3(Math.min(1, Math.max(0, pt[2] ?? 0.5)))
-    const isEndpoint = i === 0 || i === raw.length - 1
-    if (!isEndpoint && Number.isFinite(lastX)) {
-      const dist = Math.hypot(x - lastX, y - lastY)
-      const pDelta = Math.abs(p - lastP)
-      if (dist < minDist && pDelta < 0.06) continue
-    }
-    const tx = pt.length >= 5 ? (pt[3] ?? 0) : 0
-    const ty = pt.length >= 5 ? (pt[4] ?? 0) : 0
-    if (pt.length >= 5 && (Math.abs(tx) > 0 || Math.abs(ty) > 0)) {
-      out.push([x, y, p, Math.round(tx), Math.round(ty)])
-    } else {
-      out.push([x, y, p])
-    }
-    lastX = x
-    lastY = y
-    lastP = p
-  }
-  return out
-}
-
-/**
- * Detect whether a pen stroke actually carried real hardware pressure variance.
- * Windows tablets with Windows Ink disabled (WinTab fallback) or basic mice report constant 0.5 or 0.
- * When constant, we seamlessly fall back to velocity-simulated pressure in `perfect-freehand`.
- */
-export function detectRealPressure(points: readonly CanvasInkPoint[], pointerType?: string): boolean {
-  if (pointerType && pointerType !== 'pen') return false
-  if (points.length === 0) return false
-  let minP = Infinity
-  let maxP = -Infinity
-  let hasNonDefault = false
-  for (const pt of points) {
-    const p = pt[2] ?? 0.5
-    if (p > 0 && p < 1 && Math.abs(p - 0.5) > 0.015) hasNonDefault = true
-    if (p < minP) minP = p
-    if (p > maxP) maxP = p
-  }
-  return hasNonDefault || maxP - minP > 0.04
-}
-
-export function computeStrokeBBox(stroke: Pick<CanvasInkStroke, 'points' | 'size' | 'tool'>): InkBBox {
-  const pad = Math.max(2, stroke.size * 0.75)
-  if (!stroke.points.length) {
-    return { minX: 0, minY: 0, maxX: 0, maxY: 0 }
-  }
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (const pt of stroke.points) {
-    if (pt[0] < minX) minX = pt[0]
-    if (pt[1] < minY) minY = pt[1]
-    if (pt[0] > maxX) maxX = pt[0]
-    if (pt[1] > maxY) maxY = pt[1]
-  }
-  const extra = stroke.tool === 'arrow' ? Math.max(pad, stroke.size * 2.4) : pad
-  return {
-    minX: round1(minX - extra),
-    minY: round1(minY - extra),
-    maxX: round1(maxX + extra),
-    maxY: round1(maxY + extra),
-  }
-}
-
-export function strokeBBox(stroke: CanvasInkStroke): InkBBox {
-  return stroke.bbox ?? computeStrokeBBox(stroke)
-}
-
-export function normalizeInkStroke(stroke: CanvasInkStroke): CanvasInkStroke {
-  const points = compactInkPoints(stroke.points ?? [], stroke.tool === 'pen' || stroke.tool === 'highlighter' ? 0.6 : 0)
-  const size = Math.max(1, Math.min(80, Number.isFinite(stroke.size) ? stroke.size : 3.5))
-  const normalized: CanvasInkStroke = {
-    ...stroke,
-    id: stroke.id || `stroke-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    tool: stroke.tool ?? 'pen',
-    color: stroke.color || 'ink',
-    size,
-    opacity:
-      typeof stroke.opacity === 'number'
-        ? Math.min(1, Math.max(0.05, stroke.opacity))
-        : stroke.tool === 'highlighter'
-          ? 0.34
-          : 1,
-    author: stroke.author ?? 'user',
-    layer: stroke.layer ?? (stroke.author === 'ai' ? 'grading' : 'ink'),
-    points,
-  }
-  normalized.bbox = computeStrokeBBox(normalized)
-  return normalized
-}
-
-export function buildPerfectFreehandOptions(stroke: CanvasInkStroke): StrokeOptions {
-  if (stroke.tool === 'highlighter') {
-    return {
-      size: stroke.size,
-      thinning: 0.08,
-      smoothing: 0.65,
-      streamline: 0.55,
-      simulatePressure: false,
-      start: { cap: false, taper: 0 },
-      end: { cap: false, taper: 0 },
-    }
-  }
-  const realPressure = Boolean(stroke.hasRealPressure)
-  return {
-    size: stroke.size,
-    thinning: realPressure ? 0.62 : 0.48,
-    smoothing: 0.52,
-    streamline: 0.45,
-    easing: (t) => t,
-    simulatePressure: !realPressure,
-    start: { cap: true, taper: 0 },
-    end: { cap: true, taper: 0 },
-  }
-}
-
-/** Convert perfect-freehand outline polygon into a smooth SVG quadratic path string (compatible with Path2D & SVG). */
-export function getSvgPathFromOutline(outline: readonly number[][]): string {
-  if (outline.length === 0) return ''
-  if (outline.length === 1) {
-    const [x, y] = outline[0]
-    return `M ${round1(x)} ${round1(y)} L ${round1(x + 0.1)} ${round1(y + 0.1)} Z`
-  }
-  const d: string[] = [`M ${round1(outline[0][0])} ${round1(outline[0][1])}`]
-  for (let i = 0; i < outline.length; i++) {
-    const [x0, y0] = outline[i]
-    const [x1, y1] = outline[(i + 1) % outline.length]
-    const mx = round1((x0 + x1) / 2)
-    const my = round1((y0 + y1) / 2)
-    d.push(`Q ${round1(x0)} ${round1(y0)} ${mx} ${my}`)
-  }
-  d.push('Z')
-  return d.join(' ')
-}
-
-export function buildFreehandPathData(stroke: CanvasInkStroke): string {
-  if (stroke.points.length === 0) return ''
-  const pts = stroke.points.map((pt) => [pt[0], pt[1], pt[2] ?? 0.5] as [number, number, number])
-  const outline = getStroke(pts, buildPerfectFreehandOptions(stroke))
-  return getSvgPathFromOutline(outline)
-}
-
-export function resolveInkColor(color: string, resolvedForeground: string): string {
-  if (!color || color === 'ink' || color === 'currentColor') {
-    return resolvedForeground || '#18181b'
-  }
-  return color
-}
 
 /** Render a single stroke directly onto a CanvasRenderingContext2D in world coordinates. */
 export function drawInkStrokeToContext(
@@ -617,84 +470,6 @@ export function transformInkStrokes(
   })
 }
 
-/**
- * Cluster ink strokes into coarse spatial regions so `canvas_read` can tell the AI
- * exactly where the user wrote answers/sketches and avoid placing grading notes over handwriting.
- */
-export function summarizeInkRegions(
-  strokes: readonly CanvasInkStroke[],
-  nodes: readonly CanvasBoardNode[],
-  nodeRectFn: (node: CanvasBoardNode) => { x: number; y: number; w: number; h: number },
-  mergeGapPx = 90,
-): CanvasInkRegionSummary[] {
-  if (!strokes.length) return []
-  interface Cluster {
-    author: 'user' | 'ai'
-    strokeCount: number
-    minX: number
-    minY: number
-    maxX: number
-    maxY: number
-  }
-  const clusters: Cluster[] = []
-
-  for (const s of strokes) {
-    const b = strokeBBox(s)
-    const author = s.author === 'ai' ? 'ai' : 'user'
-    let merged = false
-    for (const c of clusters) {
-      if (c.author !== author) continue
-      const closeX = !(b.maxX + mergeGapPx < c.minX || b.minX - mergeGapPx > c.maxX)
-      const closeY = !(b.maxY + mergeGapPx < c.minY || b.minY - mergeGapPx > c.maxY)
-      if (closeX && closeY) {
-        c.minX = Math.min(c.minX, b.minX)
-        c.minY = Math.min(c.minY, b.minY)
-        c.maxX = Math.max(c.maxX, b.maxX)
-        c.maxY = Math.max(c.maxY, b.maxY)
-        c.strokeCount++
-        merged = true
-        break
-      }
-    }
-    if (!merged) {
-      clusters.push({
-        author,
-        strokeCount: 1,
-        minX: b.minX,
-        minY: b.minY,
-        maxX: b.maxX,
-        maxY: b.maxY,
-      })
-    }
-  }
-
-  return clusters.map((c, idx) => {
-    const nearNodeIds: string[] = []
-    for (const n of nodes) {
-      if (n.type === 'group') continue
-      const r = nodeRectFn(n)
-      const pad = 120
-      const near =
-        !(r.x + r.w + pad < c.minX || r.x - pad > c.maxX || r.y + r.h + pad < c.minY || r.y - pad > c.maxY)
-      if (near) nearNodeIds.push(n.id)
-    }
-    return {
-      id: `ink-region-${idx + 1}`,
-      author: c.author,
-      strokeCount: c.strokeCount,
-      bounds: {
-        minX: Math.round(c.minX),
-        minY: Math.round(c.minY),
-        maxX: Math.round(c.maxX),
-        maxY: Math.round(c.maxY),
-        width: Math.round(c.maxX - c.minX),
-        height: Math.round(c.maxY - c.minY),
-      },
-      nearNodeIds,
-    }
-  })
-}
-
 /** Build CSS background styling for manual canvas background patterns & paper tones. */
 export function buildBoardBackgroundStyle(
   background: CanvasBoardBackground | undefined,
@@ -797,101 +572,4 @@ export function buildBoardBackgroundStyle(
       backgroundPosition: `${px}px ${py}px`,
     },
   }
-}
-
-/** Export board strokes + nodes summary into a crisp standalone SVG document. */
-export function buildBoardExportSvg(input: {
-  title: string
-  nodes: readonly CanvasBoardNode[]
-  strokes: readonly CanvasInkStroke[]
-  nodeRectFn: (node: CanvasBoardNode) => { x: number; y: number; w: number; h: number }
-  foregroundColor?: string
-  backgroundColor?: string
-}): string {
-  const fg = input.foregroundColor || '#18181b'
-  const bg = input.backgroundColor || '#ffffff'
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-
-  for (const n of input.nodes) {
-    const r = input.nodeRectFn(n)
-    minX = Math.min(minX, r.x)
-    minY = Math.min(minY, r.y)
-    maxX = Math.max(maxX, r.x + r.w)
-    maxY = Math.max(maxY, r.y + r.h)
-  }
-  for (const s of input.strokes) {
-    const b = strokeBBox(s)
-    minX = Math.min(minX, b.minX)
-    minY = Math.min(minY, b.minY)
-    maxX = Math.max(maxX, b.maxX)
-    maxY = Math.max(maxY, b.maxY)
-  }
-
-  if (!Number.isFinite(minX)) {
-    minX = 0
-    minY = 0
-    maxX = 800
-    maxY = 520
-  }
-  const pad = 40
-  const vx = Math.floor(minX - pad)
-  const vy = Math.floor(minY - pad)
-  const vw = Math.max(200, Math.ceil(maxX - minX + pad * 2))
-  const vh = Math.max(200, Math.ceil(maxY - minY + pad * 2))
-
-  const esc = (s: string) =>
-    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-
-  const nodeEls = input.nodes.map((n) => {
-    const r = input.nodeRectFn(n)
-    const label = esc(n.title || n.markdown?.slice(0, 80) || n.id)
-    return `<g><rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="12" fill="rgba(127,127,127,0.06)" stroke="rgba(127,127,127,0.35)" stroke-width="1.2"/><text x="${r.x + 12}" y="${r.y + 22}" font-family="system-ui, sans-serif" font-size="13" fill="${esc(fg)}">${label}</text></g>`
-  })
-
-  const strokeEls = input.strokes.map((s) => {
-    const color = esc(resolveInkColor(s.color, fg))
-    const opacity = s.opacity ?? (s.tool === 'highlighter' ? 0.34 : 1)
-    if (s.tool === 'pen' || s.tool === 'highlighter') {
-      const d = buildFreehandPathData(s)
-      if (!d) return ''
-      return `<path d="${d}" fill="${color}" fill-opacity="${opacity}"${s.tool === 'highlighter' ? ' style="mix-blend-mode:multiply"' : ''}/>`
-    }
-    if (s.points.length < 2) return ''
-    const a = s.points[0]
-    const b = s.points[s.points.length - 1]
-    if (s.tool === 'line' || s.tool === 'arrow') {
-      let arrowHead = ''
-      if (s.tool === 'arrow') {
-        const angle = Math.atan2(b[1] - a[1], b[0] - a[0])
-        const headLen = Math.max(10, s.size * 3.4)
-        const spread = Math.PI / 6.5
-        const x1 = round1(b[0] - headLen * Math.cos(angle - spread))
-        const y1 = round1(b[1] - headLen * Math.sin(angle - spread))
-        const x2 = round1(b[0] - headLen * Math.cos(angle + spread))
-        const y2 = round1(b[1] - headLen * Math.sin(angle + spread))
-        arrowHead = `<path d="M ${x1} ${y1} L ${b[0]} ${b[1]} L ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${s.size}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${opacity}"/>`
-      }
-      return `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${color}" stroke-width="${s.size}" stroke-linecap="round" stroke-opacity="${opacity}"/>${arrowHead}`
-    }
-    if (s.tool === 'rect') {
-      return `<rect x="${Math.min(a[0], b[0])}" y="${Math.min(a[1], b[1])}" width="${Math.abs(b[0] - a[0])}" height="${Math.abs(b[1] - a[1])}" rx="6" fill="none" stroke="${color}" stroke-width="${s.size}" stroke-opacity="${opacity}"/>`
-    }
-    const cx = (a[0] + b[0]) / 2
-    const cy = (a[1] + b[1]) / 2
-    const rx = Math.max(1, Math.abs(b[0] - a[0]) / 2)
-    const ry = Math.max(1, Math.abs(b[1] - a[1]) / 2)
-    return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="${color}" stroke-width="${s.size}" stroke-opacity="${opacity}"/>`
-  })
-
-  return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}">`,
-    `<title>${esc(input.title)}</title>`,
-    `<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${esc(bg)}"/>`,
-    ...nodeEls,
-    ...strokeEls.filter(Boolean),
-    '</svg>',
-  ].join('\n')
 }

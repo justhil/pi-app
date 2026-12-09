@@ -15,6 +15,7 @@ import type {
   CanvasBoardEdge,
   CanvasBoardEdgeSide,
   CanvasBoardNode,
+  CanvasBoardPageFrame,
   CanvasBoardPayload,
   CanvasBoardTone,
   CanvasBoardViewportState,
@@ -87,8 +88,10 @@ import {
   eraseStrokesAlongPath,
   hitTestLassoSelection,
   normalizeInkStroke,
+  recognizeFreehandShape,
   round1,
   round3,
+  shapeToInkStroke,
   strokeBBox,
   transformInkStrokes,
   type InkBBox,
@@ -109,8 +112,10 @@ import {
 } from '../board-hud'
 import {
   getActiveCanvasWorkspaceRoot,
+  isCanvasPopoutWindowMode,
   submitCanvasPromptToAi,
 } from '../canvas-bridge'
+import { useCanvasFileSync } from '../use-canvas-file-sync'
 import {
   CARD_INK_NORM_SCALE,
   CardAttachedInkOverlay,
@@ -121,6 +126,52 @@ import {
 const MIN_ZOOM = 0.15
 const MAX_ZOOM = 4.0
 const ZOOM_STEP = 0.15
+
+function BoardPageFrameItem({
+  page,
+  onSubmitPage,
+}: {
+  page: CanvasBoardPageFrame
+  onSubmitPage: (page: CanvasBoardPageFrame) => void
+}) {
+  const bgSync = useCanvasFileSync({
+    filePath: page.backgroundFilePath,
+    watch: false,
+    mode: 'image',
+  })
+  return (
+    <div
+      data-board-page-id={page.id}
+      style={{ left: page.x, top: page.y, width: page.w, height: page.h }}
+      className="pointer-events-none absolute rounded-xl border border-border/75 bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:bg-zinc-900/95"
+    >
+      <div className="pointer-events-auto absolute -top-7 left-0 right-0 flex items-center justify-between gap-2 px-1">
+        <span className="truncate font-mono text-[11px] font-medium text-foreground-secondary">
+          P{page.index + 1}{page.title ? ` · ${page.title}` : ''}
+        </span>
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => onSubmitPage(page)}
+          className="rounded-md border border-border/65 bg-[var(--bg-1)]/90 px-2 py-0.5 text-[10.5px] font-medium text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground"
+        >
+          本页发 AI
+        </button>
+      </div>
+      {bgSync.dataUrl ? (
+        <img
+          src={bgSync.dataUrl}
+          alt={page.title || `Page ${page.index + 1}`}
+          draggable={false}
+          className={cn(
+            'h-full w-full rounded-xl object-contain select-none',
+            page.invertInDark && 'dark:[filter:invert(0.91)_hue-rotate(180deg)]',
+          )}
+        />
+      ) : null}
+    </div>
+  )
+}
 
 const TONE_GROUP_STYLE: Record<CanvasBoardTone, string> = {
   neutral: 'border-border/75 bg-foreground/[0.025]',
@@ -530,7 +581,15 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const [eraserSize, setEraserSize] = useState<number>(24)
   const [allowEraseAi, setAllowEraseAi] = useState<boolean>(false)
   const [penOnlyDraw, setPenOnlyDraw] = useState<boolean>(false)
-  const [showAiLayer, setShowAiLayer] = useState<boolean>(true)
+  const [showAiLayer, setShowAiLayer] = useState<boolean>(() => !payload.hideGradingLayer)
+  const activePeerCount = useCanvasStore((s) => s.activePeersByBoard[surface.id] ?? 0)
+  const remoteEphemeralMap = useCanvasStore((s) => s.ephemeralStrokesByBoard[surface.id])
+
+  useEffect(() => {
+    if (payload.hideGradingLayer !== undefined) {
+      setShowAiLayer(!payload.hideGradingLayer)
+    }
+  }, [payload.hideGradingLayer])
   const [pressureStatus, setPressureStatus] = useState<'idle' | 'real' | 'simulated'>('idle')
   const [historyTick, setHistoryTick] = useState(0)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
@@ -642,7 +701,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     stroke: CanvasInkStroke
     rawPoints: CanvasInkPoint[]
     temporaryEraser?: boolean
+    snappedToShape?: boolean
+    holdAnchor?: { x: number; y: number }
   } | null>(null)
+  const holdSnapTimerRef = useRef<number | null>(null)
+  const lastEphemeralSentAtRef = useRef<number>(0)
   const activeEraserRef = useRef<{
     pointerId: number
     points: { x: number; y: number }[]
@@ -993,16 +1056,43 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       if (!ctx) return
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, targetW, targetH)
-      if (!stroke || stroke.points.length === 0) return
+      const remoteFrames = expandedNode ? [] : Object.values(remoteEphemeralMap ?? {})
+      const hasLocal = Boolean(stroke && stroke.points.length > 0)
+      if (!hasLocal && remoteFrames.length === 0) return
       if (expandedNode) {
         ctx.setTransform((w / CARD_INK_NORM_SCALE) * dpr, 0, 0, (h / CARD_INK_NORM_SCALE) * dpr, 0, 0)
       } else {
         ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * pan.x, dpr * pan.y)
       }
-      drawInkStrokeToContext(ctx, stroke, resolvedForeground)
+      for (const rf of remoteFrames) {
+        if (!rf.points.length) continue
+        if (!showAiLayer && (rf.author === 'ai' || rf.layer === 'grading')) continue
+        drawInkStrokeToContext(
+          ctx,
+          {
+            id: rf.strokeId,
+            tool: rf.tool,
+            color: rf.color,
+            size: rf.size,
+            opacity: rf.opacity,
+            author: rf.author,
+            layer: rf.layer,
+            hasRealPressure: true,
+            points: rf.points,
+          },
+          resolvedForeground,
+        )
+      }
+      if (hasLocal && stroke) {
+        drawInkStrokeToContext(ctx, stroke, resolvedForeground)
+      }
     },
-    [expandedNode, pan.x, pan.y, resolvedForeground, stageSize.h, stageSize.w, zoom],
+    [expandedNode, pan.x, pan.y, remoteEphemeralMap, resolvedForeground, showAiLayer, stageSize.h, stageSize.w, zoom],
   )
+
+  useEffect(() => {
+    renderWetStroke(activeInkRef.current?.stroke ?? null)
+  }, [remoteEphemeralMap, renderWetStroke])
 
   const fitBounds = useCallback(
     (targetNodes: readonly CanvasBoardNode[], includeStrokes = false) => {
@@ -1437,6 +1527,47 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       }
     },
     [buildAiBoardContextSummary, lassoSelectionBounds, selectedIds, selectedStrokeIds, surface.id, worldBoxToViewportRect],
+  )
+
+  const handleSendPageFrameToAi = useCallback(
+    async (page: CanvasBoardPageFrame) => {
+      const pageBounds: InkBBox = {
+        minX: page.x,
+        minY: page.y,
+        maxX: page.x + page.w,
+        maxY: page.y + page.h,
+      }
+      const clipRect = worldBoxToViewportRect(pageBounds) ?? stageRef.current?.getBoundingClientRect()
+      const shot = clipRect ? await captureCanvasRectPng(clipRect, { maxWidth: 1800, format: 'png' }) : null
+      const pageNodes = nodes
+        .filter((n) => {
+          const r = nodeRect(n)
+          const cx = r.x + r.w / 2
+          const cy = r.y + r.h / 2
+          return cx >= page.x && cx <= page.x + page.w && cy >= page.y && cy <= page.y + page.h
+        })
+        .map((n) => n.id)
+      const contextBlock = buildAiBoardContextSummary({
+        region: pageBounds,
+        focusNodeIds: pageNodes,
+      })
+      const instruction = `请审阅并批改第 ${page.index + 1} 页${page.title ? `（${page.title}）` : ''}上的手写推导或草图，如有反馈可通过 canvas_update 在该页右侧或空白处标注。`
+      const res = await submitCanvasPromptToAi({
+        text: `${contextBlock}\n\n${instruction}`,
+        imageBase64: shot?.data,
+        imageMimeType: shot?.mimeType ?? 'image/png',
+        imageName: `${surface.id}-page-${page.index + 1}.png`,
+        sendImmediately: true,
+      })
+      if (res.ok) {
+        toast.success(`已将第 ${page.index + 1} 页发送给 AI`)
+      } else if (res.error === 'no_workspace') {
+        toast.message('已填入输入框，请先选择项目或开启会话后发送')
+      } else {
+        toast.error(`发送失败：${res.error || '未知错误'}`)
+      }
+    },
+    [buildAiBoardContextSummary, nodes, surface.id, worldBoxToViewportRect],
   )
 
   const handleExportPng = useCallback(async () => {
@@ -1917,7 +2048,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [native]
       const list = samples.length > 0 ? samples : [native]
 
-      if (state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter') {
+      if (!state.snappedToShape && (state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter')) {
         for (const ev of list) {
           const w = screenToWorld(ev.clientX, ev.clientY)
           const p = ev.pressure > 0 ? round3(ev.pressure) : 0.5
@@ -1927,6 +2058,36 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         }
         state.stroke.points = state.rawPoints
         state.stroke.hasRealPressure = detectRealPressure(state.rawPoints, state.pointerType)
+
+        // 280ms Hold-to-Snap geometric recognizer (xnotes-android MIT algorithm)
+        if (state.stroke.tool === 'pen' && state.rawPoints.length >= 8) {
+          const lastPt = state.rawPoints[state.rawPoints.length - 1]
+          const holdToleranceWorld = 5 / Math.max(0.25, zoom)
+          if (
+            !state.holdAnchor ||
+            Math.hypot(lastPt[0] - state.holdAnchor.x, lastPt[1] - state.holdAnchor.y) > holdToleranceWorld
+          ) {
+            state.holdAnchor = { x: lastPt[0], y: lastPt[1] }
+            if (holdSnapTimerRef.current !== null) window.clearTimeout(holdSnapTimerRef.current)
+            holdSnapTimerRef.current = window.setTimeout(() => {
+              holdSnapTimerRef.current = null
+              const cur = activeInkRef.current
+              if (!cur || cur !== state || cur.snappedToShape) return
+              const recognized = recognizeFreehandShape(cur.rawPoints)
+              if (!recognized) return
+              const snapped = shapeToInkStroke(cur.stroke, recognized)
+              cur.stroke = snapped
+              cur.snappedToShape = true
+              if (recognized.kind !== 'polyline') {
+                cur.rawPoints = snapped.points.slice()
+              } else {
+                cur.rawPoints = snapped.points.slice()
+              }
+              renderWetStroke(cur.stroke)
+            }, 280)
+          }
+        }
+
         if (inkPresenterRef.current && state.stroke.tool === 'pen') {
           try {
             inkPresenterRef.current.updateInkTrailStartPoint(native, {
@@ -1937,6 +2098,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
             /* ignore unsupported delegated ink call */
           }
         }
+      } else if (state.snappedToShape && state.stroke.tool === 'pen') {
+        // Snapped multi-vertex polyline stays crisp as held
       } else {
         // Shape preview (line / arrow / rect / ellipse) with Shift constraint
         const start = state.rawPoints[0]
@@ -1960,6 +2123,33 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         state.stroke.points = [start, [ex, ey, 0.5]]
       }
       renderWetStroke(state.stroke)
+      if (
+        !expandedNode &&
+        activePeerCount >= 2 &&
+        typeof window !== 'undefined' &&
+        window.piDesktop &&
+        Date.now() - lastEphemeralSentAtRef.current >= 33
+      ) {
+        lastEphemeralSentAtRef.current = Date.now()
+        void ipcClient
+          .invoke('canvas.hub.ephemeral', {
+            boardId: surface.id,
+            actorId: isCanvasPopoutWindowMode() ? 'popout' : 'desktop',
+            strokeId: state.stroke.id,
+            tool: state.stroke.tool,
+            color: state.stroke.color,
+            size: state.stroke.size,
+            opacity: state.stroke.opacity,
+            author: state.stroke.author,
+            layer: state.stroke.layer,
+            points:
+              state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter'
+                ? compactInkPoints(state.stroke.points).slice(-256)
+                : state.stroke.points,
+            at: lastEphemeralSentAtRef.current,
+          })
+          .catch(() => {})
+      }
       return
     }
 
@@ -2105,13 +2295,34 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
 
     // Commit wet ink stroke
     if (activeInkRef.current) {
+      if (holdSnapTimerRef.current !== null) {
+        window.clearTimeout(holdSnapTimerRef.current)
+        holdSnapTimerRef.current = null
+      }
       const state = activeInkRef.current
       activeInkRef.current = null
       renderWetStroke(null)
-      const hasReal = detectRealPressure(state.rawPoints, state.pointerType)
+      if (!expandedNode && activePeerCount >= 2 && typeof window !== 'undefined' && window.piDesktop) {
+        void ipcClient
+          .invoke('canvas.hub.ephemeral', {
+            boardId: surface.id,
+            actorId: isCanvasPopoutWindowMode() ? 'popout' : 'desktop',
+            strokeId: state.stroke.id,
+            tool: state.stroke.tool,
+            color: state.stroke.color,
+            size: state.stroke.size,
+            points: [],
+            ended: true,
+            at: Date.now(),
+          })
+          .catch(() => {})
+      }
+      const hasReal = state.snappedToShape
+        ? Boolean(state.stroke.hasRealPressure)
+        : detectRealPressure(state.rawPoints, state.pointerType)
       setPressureStatus(hasReal ? 'real' : 'simulated')
       const finalPoints =
-        state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter'
+        !state.snappedToShape && (state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter')
           ? compactInkPoints(state.rawPoints)
           : state.stroke.points
       if (finalPoints.length >= 1) {
@@ -2604,6 +2815,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           }}
           className="absolute left-0 top-0 will-change-transform"
         >
+          {/* 0. Paginated scratchpad / imported PDF page frames */}
+          {(payload.pages ?? []).map((pg) => (
+            <BoardPageFrameItem key={pg.id} page={pg} onSubmitPage={handleSendPageFrameToAi} />
+          ))}
+
           {/* 1. Group frame containers */}
           {groupNodes.map((grp) => {
             const tone: CanvasBoardTone = grp.tone ?? 'neutral'

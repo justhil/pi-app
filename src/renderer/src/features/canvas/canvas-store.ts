@@ -7,18 +7,24 @@ import type {
   CanvasBoardEdge,
   CanvasBoardLayout,
   CanvasBoardNode,
+  CanvasBoardPageFrame,
   CanvasBoardPayload,
   CanvasBoardViewportState,
   CanvasDelegationPayload,
   CanvasDevicePayload,
   CanvasDiagramPayload,
+  CanvasEphemeralStrokeFrame,
   CanvasHtmlPayload,
+  CanvasHubPatchBroadcastEvent,
+  CanvasHubStateSyncEvent,
+  CanvasHubSurfaceRemovedEvent,
   CanvasImagePayload,
   CanvasInkStroke,
   CanvasMarkdownPayload,
   CanvasMediaPayload,
   CanvasNodeRuntimeMeta,
   CanvasOverlayMarker,
+  CanvasPatchActor,
   CanvasPopoutSyncEvent,
   CanvasSurface,
   CanvasSurfaceKind,
@@ -54,8 +60,11 @@ export interface PresentSurfaceInput {
 }
 
 export interface UpdateSurfaceInput {
+  opId?: string
+  actor?: CanvasPatchActor
   title?: string
   subtitle?: string
+  pinned?: boolean
   payloadPatch?: Record<string, unknown>
   mergeMode?: 'shallow' | 'deep'
   upsertNodes?: CanvasBoardNode[]
@@ -66,7 +75,10 @@ export interface UpdateSurfaceInput {
   removeStrokeIds?: string[]
   clearAuthorStrokes?: 'ai' | 'user' | 'all'
   replaceStrokes?: CanvasInkStroke[]
+  upsertPages?: CanvasBoardPageFrame[]
+  removePageIds?: string[]
   background?: CanvasBoardBackground
+  hideGradingLayer?: boolean
   filePath?: string
   expandedNodeId?: string | null
   autoLayout?: Exclude<CanvasBoardLayout, 'free'>
@@ -93,6 +105,8 @@ interface CanvasState {
   mirroredWorkspaceRoot: string | null
   mirroredSessionFile: string | null
   mirroredAiRunState: CanvasAiRunState
+  activePeersByBoard: Record<string, number>
+  ephemeralStrokesByBoard: Record<string, Record<string, CanvasEphemeralStrokeFrame>>
 
   presentSurface: (input: PresentSurfaceInput) => CanvasSurface
   updateSurface: (id: string, patch: UpdateSurfaceInput) => CanvasSurface | null
@@ -105,6 +119,10 @@ interface CanvasState {
   setProtocolDrawerOpen: (open: boolean) => void
   setPopoutState: (open: boolean, alwaysOnTop: boolean) => void
   applyPopoutSync: (event: CanvasPopoutSyncEvent) => void
+  applyHubState: (event: Pick<CanvasHubStateSyncEvent, 'surfaces' | 'activeSurfaceId' | 'activePeersByBoard'>) => void
+  applyHubPatch: (event: CanvasHubPatchBroadcastEvent, revealOnFocus?: boolean) => void
+  applyHubRemoved: (event: CanvasHubSurfaceRemovedEvent) => void
+  applyHubEphemeral: (frame: CanvasEphemeralStrokeFrame) => void
   recordInteraction: (id: string, patch: Record<string, unknown>) => void
   applyAdbFrame: (event: CanvasAdbFrameEvent) => void
   applyAdbStatus: (event: CanvasAdbStatusEvent) => void
@@ -561,12 +579,34 @@ const BOARD_TOP_LEVEL_KEYS = new Set([
   'nodes',
   'edges',
   'strokes',
+  'pages',
+  'hideGradingLayer',
   'background',
   'filePath',
   'expandedNodeId',
   'focusNodeId',
   'focusNonce',
 ])
+
+let suppressHubForwarding = false
+let localOpCounter = 0
+
+function hasDesktopBridge(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.piDesktop)
+}
+
+function currentRendererActor(): 'desktop' | 'popout' {
+  if (typeof window !== 'undefined') {
+    try {
+      if (new URLSearchParams(window.location.search).get('window') === 'canvas-popout') {
+        return 'popout'
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return 'desktop'
+}
 
 function patchNodeWithLegacyShorthand(
   node: CanvasBoardNode,
@@ -637,6 +677,8 @@ export const useCanvasStore = create<CanvasState>()(
       mirroredWorkspaceRoot: null,
       mirroredSessionFile: null,
       mirroredAiRunState: { running: false },
+      activePeersByBoard: {},
+      ephemeralStrokesByBoard: {},
 
       presentSurface: (input) => {
         const now = Date.now()
@@ -679,6 +721,24 @@ export const useCanvasStore = create<CanvasState>()(
             activeSurfaceId: input.focus === false ? (s.activeSurfaceId ?? nextSurface.id) : nextSurface.id,
           }
         })
+        if (!suppressHubForwarding && hasDesktopBridge()) {
+          const ws = useUIStore.getState().currentWorkspace || get().mirroredWorkspaceRoot || null
+          void ipcClient
+            .invoke('canvas.hub.present', {
+              id: nextSurface.id,
+              title: nextSurface.title,
+              subtitle: nextSurface.subtitle,
+              kind: 'board',
+              payload: nextSurface.payload,
+              source: nextSurface.source,
+              pinned: nextSurface.pinned,
+              sessionFile: nextSurface.sessionFile ?? null,
+              workspaceRoot: ws,
+              badge: nextSurface.badge,
+              focus: input.focus,
+            })
+            .catch(() => {})
+        }
         return nextSurface
       },
 
@@ -746,7 +806,10 @@ export const useCanvasStore = create<CanvasState>()(
           Boolean(patch.removeStrokeIds?.length) ||
           Boolean(patch.clearAuthorStrokes) ||
           Array.isArray(patch.replaceStrokes) ||
+          Boolean(patch.upsertPages?.length) ||
+          Boolean(patch.removePageIds?.length) ||
           Boolean(patch.background) ||
+          patch.hideGradingLayer !== undefined ||
           patch.filePath !== undefined ||
           patch.expandedNodeId !== undefined ||
           Boolean(patch.autoLayout) ||
@@ -762,7 +825,10 @@ export const useCanvasStore = create<CanvasState>()(
               removeStrokeIds: patch.removeStrokeIds,
               clearAuthorStrokes: patch.clearAuthorStrokes,
               replaceStrokes: patch.replaceStrokes,
+              upsertPages: patch.upsertPages,
+              removePageIds: patch.removePageIds,
               background: patch.background,
+              hideGradingLayer: patch.hideGradingLayer,
               filePath: patch.filePath,
               expandedNodeId: patch.expandedNodeId,
               autoLayout: patch.autoLayout,
@@ -775,6 +841,7 @@ export const useCanvasStore = create<CanvasState>()(
           kind: 'board',
           title: patch.title ?? existing.title,
           subtitle: patch.subtitle ?? existing.subtitle,
+          pinned: patch.pinned !== undefined ? patch.pinned : existing.pinned,
           payload: mergedPayload,
           updatedAt: Date.now(),
         }
@@ -782,6 +849,18 @@ export const useCanvasStore = create<CanvasState>()(
           surfaces: s.surfaces.map((item) => (item.id === id ? updated : item)),
           activeSurfaceId: patch.focus ? id : s.activeSurfaceId,
         }))
+        if (!suppressHubForwarding && hasDesktopBridge()) {
+          const actor = patch.actor ?? currentRendererActor()
+          const opId = patch.opId ?? `${actor}-${Date.now().toString(36)}-${(++localOpCounter).toString(36)}`
+          const ws = useUIStore.getState().currentWorkspace || get().mirroredWorkspaceRoot || null
+          void ipcClient
+            .invoke('canvas.hub.patch', {
+              boardId: id,
+              patch: { ...patch, actor, opId },
+              workspaceRoot: ws,
+            })
+            .catch(() => {})
+        }
         return updated
       },
 
@@ -794,6 +873,9 @@ export const useCanvasStore = create<CanvasState>()(
             s.activeSurfaceId === id ? (surfaces[surfaces.length - 1]?.id ?? null) : s.activeSurfaceId
           return { surfaces, activeSurfaceId }
         })
+        if (!suppressHubForwarding && hasDesktopBridge()) {
+          void ipcClient.invoke('canvas.hub.remove', { boardId: id }).catch(() => {})
+        }
         return true
       },
 
@@ -812,15 +894,39 @@ export const useCanvasStore = create<CanvasState>()(
             ? s.activeSurfaceId
             : (kept[0]?.id ?? null),
         }))
+        if (removed > 0 && !suppressHubForwarding && hasDesktopBridge()) {
+          void ipcClient
+            .invoke('canvas.hub.remove', {
+              clearNonPinned: true,
+              sessionFile: scopeSessionFile ?? null,
+            })
+            .catch(() => {})
+        }
         return removed
       },
 
       selectSurface: (id) => set({ activeSurfaceId: id }),
 
-      togglePinSurface: (id) =>
+      togglePinSurface: (id) => {
+        let nextPinned: boolean | undefined
         set((s) => ({
-          surfaces: s.surfaces.map((item) => (item.id === id ? { ...item, pinned: !item.pinned } : item)),
-        })),
+          surfaces: s.surfaces.map((item) => {
+            if (item.id !== id) return item
+            nextPinned = !item.pinned
+            return { ...item, pinned: nextPinned }
+          }),
+        }))
+        if (nextPinned !== undefined && !suppressHubForwarding && hasDesktopBridge()) {
+          const actor = currentRendererActor()
+          const opId = `${actor}-pin-${Date.now().toString(36)}-${(++localOpCounter).toString(36)}`
+          void ipcClient
+            .invoke('canvas.hub.patch', {
+              boardId: id,
+              patch: { opId, actor, pinned: nextPinned },
+            })
+            .catch(() => {})
+        }
+      },
 
       setLayoutMode: (layoutMode) => set({ layoutMode }),
 
@@ -842,7 +948,110 @@ export const useCanvasStore = create<CanvasState>()(
           mirroredAiRunState: event.aiRunState ?? s.mirroredAiRunState,
         })),
 
-      recordInteraction: (id, patch) =>
+      applyHubState: (event) => {
+        suppressHubForwarding = true
+        try {
+          set((s) => ({
+            surfaces: Array.isArray(event.surfaces) ? event.surfaces : s.surfaces,
+            activeSurfaceId:
+              event.activeSurfaceId !== undefined ? event.activeSurfaceId : s.activeSurfaceId,
+            activePeersByBoard: event.activePeersByBoard ?? s.activePeersByBoard,
+          }))
+        } finally {
+          suppressHubForwarding = false
+        }
+      },
+
+      applyHubPatch: (event, revealOnFocus = true) => {
+        suppressHubForwarding = true
+        try {
+          const incomingSurface = event.surface
+          const shouldFocus =
+            Boolean(event.patch.focus) && isForegroundEvent(incomingSurface.sessionFile)
+          set((s) => {
+            const idx = s.surfaces.findIndex((item) => item.id === event.boardId)
+            const preservedInteraction =
+              idx >= 0 ? s.surfaces[idx].interactionState : incomingSurface.interactionState
+            const mergedSurface: CanvasSurface = {
+              ...incomingSurface,
+              interactionState: preservedInteraction,
+            }
+            const nextSurfaces =
+              idx >= 0
+                ? s.surfaces.map((item, i) => (i === idx ? mergedSurface : item))
+                : [...s.surfaces, mergedSurface]
+            // Clear any in-flight ephemeral stroke whose strokeId just landed in committed strokes
+            const committedIds = new Set(
+              ((mergedSurface.payload as CanvasBoardPayload)?.strokes ?? []).map((st) => st.id),
+            )
+            const boardEphem = s.ephemeralStrokesByBoard[event.boardId]
+            let nextEphemByBoard = s.ephemeralStrokesByBoard
+            if (boardEphem) {
+              const filtered = Object.fromEntries(
+                Object.entries(boardEphem).filter(([, fr]) => !committedIds.has(fr.strokeId)),
+              )
+              nextEphemByBoard = { ...s.ephemeralStrokesByBoard, [event.boardId]: filtered }
+            }
+            return {
+              surfaces: nextSurfaces,
+              activeSurfaceId: shouldFocus
+                ? event.boardId
+                : (s.activeSurfaceId ?? mergedSurface.id),
+              activePeersByBoard: {
+                ...s.activePeersByBoard,
+                [event.boardId]: event.activePeerCount,
+              },
+              ephemeralStrokesByBoard: nextEphemByBoard,
+            }
+          })
+          if (shouldFocus && revealOnFocus && currentRendererActor() === 'desktop') {
+            revealCanvasStage()
+          }
+        } finally {
+          suppressHubForwarding = false
+        }
+      },
+
+      applyHubRemoved: (event) => {
+        suppressHubForwarding = true
+        try {
+          const rm = new Set(event.removedIds)
+          set((s) => {
+            const surfaces = s.surfaces.filter((item) => !rm.has(item.id))
+            const activeSurfaceId =
+              event.activeSurfaceId !== undefined &&
+              (event.activeSurfaceId === null || surfaces.some((x) => x.id === event.activeSurfaceId))
+                ? event.activeSurfaceId
+                : surfaces.some((x) => x.id === s.activeSurfaceId)
+                  ? s.activeSurfaceId
+                  : (surfaces[surfaces.length - 1]?.id ?? null)
+            return { surfaces, activeSurfaceId }
+          })
+        } finally {
+          suppressHubForwarding = false
+        }
+      },
+
+      applyHubEphemeral: (frame) => {
+        const myActor = currentRendererActor()
+        if (frame.actorId === myActor) return
+        set((s) => {
+          const prevBoard = { ...(s.ephemeralStrokesByBoard[frame.boardId] ?? {}) }
+          if (frame.ended || frame.points.length === 0) {
+            delete prevBoard[frame.strokeId]
+          } else {
+            prevBoard[frame.strokeId] = frame
+          }
+          return {
+            ephemeralStrokesByBoard: {
+              ...s.ephemeralStrokesByBoard,
+              [frame.boardId]: prevBoard,
+            },
+          }
+        })
+      },
+
+      recordInteraction: (id, patch) => {
         set((s) => ({
           surfaces: s.surfaces.map((item) =>
             item.id === id
@@ -856,7 +1065,11 @@ export const useCanvasStore = create<CanvasState>()(
                 }
               : item,
           ),
-        })),
+        }))
+        if (!suppressHubForwarding && hasDesktopBridge()) {
+          void ipcClient.invoke('canvas.hub.interaction', { boardId: id, patch }).catch(() => {})
+        }
+      },
 
       applyAdbFrame: (event) => {
         const cur = get().surfaces
@@ -1032,7 +1245,7 @@ export async function captureCanvasRectPng(
   return null
 }
 
-async function captureSurfaceScreenshot(
+export async function captureSurfaceScreenshot(
   surfaceId: string | null,
 ): Promise<{ data: string; mimeType: string } | null> {
   if (!surfaceId || typeof document === 'undefined') return null
