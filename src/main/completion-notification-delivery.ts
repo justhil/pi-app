@@ -1,5 +1,5 @@
 import { BrowserWindow, Notification, ipcMain, screen } from 'electron'
-import { join } from 'path'
+import { resolvePreloadEntry } from './utility-entry-path'
 import { resolveAppIcon } from './app-icon'
 import { getMainWindow } from './window'
 import { readSessionMetaFromFile } from './session-file-meta'
@@ -157,7 +157,7 @@ async function createHost(): Promise<boolean> {
   ensureListeners()
   try {
     host = new BrowserWindow(
-      completionNotificationWindowOptions(join(__dirname, '../preload/notification.cjs')),
+      completionNotificationWindowOptions(resolvePreloadEntry('notification.cjs')),
     )
     host.setMenu(null)
     keepInBackground(host)

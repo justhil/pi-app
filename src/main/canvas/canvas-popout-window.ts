@@ -1,5 +1,4 @@
 import { BrowserWindow, screen, shell } from 'electron'
-import { join } from 'node:path'
 import { is } from '@electron-toolkit/utils'
 import {
   CANVAS_EVENT_CHANNEL,
@@ -9,6 +8,7 @@ import {
   type CanvasPopoutSyncEvent,
 } from '@shared/canvas-types'
 import { customThemeRendererArgument } from '../custom-theme-startup'
+import { resolvePreloadEntry, resolveRendererEntry } from '../utility-entry-path'
 import { getMainWindow, isE2eTestMode, readRendererSandboxEnabled } from '../window'
 
 let popoutWindow: BrowserWindow | null = null
@@ -111,7 +111,7 @@ export function openCanvasPopoutWindow(initialSync?: Omit<CanvasPopoutSyncEvent,
       : {}),
     title: 'pi Desktop — Canvas',
     webPreferences: {
-      preload: join(__dirname, '../preload/index.cjs'),
+      preload: resolvePreloadEntry('index.cjs'),
       additionalArguments: [customThemeRendererArgument(), ...(isE2eTestMode() ? ['--pi-e2e'] : [])],
       sandbox: readRendererSandboxEnabled(),
       contextIsolation: true,
@@ -161,7 +161,7 @@ export function openCanvasPopoutWindow(initialSync?: Omit<CanvasPopoutSyncEvent,
     const sep = base.includes('?') ? '&' : '?'
     void win.loadURL(`${base}${sep}window=canvas-popout`)
   } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'), {
+    void win.loadFile(resolveRendererEntry('index.html'), {
       query: { window: 'canvas-popout' },
     })
   }

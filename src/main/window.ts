@@ -1,7 +1,7 @@
 import { BrowserWindow, shell } from 'electron'
-import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { resolveAppIcon } from './app-icon'
+import { resolvePreloadEntry, resolveRendererEntry } from './utility-entry-path'
 
 const isMac = process.platform === 'darwin'
 const isLinux = process.platform === 'linux'
@@ -92,7 +92,7 @@ export function createWindow(closeToTray = false): BrowserWindow {
     title: 'pi Desktop',
     icon: resolveAppIcon(),
     webPreferences: {
-      preload: join(__dirname, '../preload/index.cjs'),
+      preload: resolvePreloadEntry('index.cjs'),
       additionalArguments: [customThemeRendererArgument(), ...(isE2eTestMode() ? ['--pi-e2e'] : [])],
       sandbox: readRendererSandboxEnabled(),
       contextIsolation: true,
@@ -151,7 +151,7 @@ export function createWindow(closeToTray = false): BrowserWindow {
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    mainWindow.loadFile(resolveRendererEntry('index.html'))
   }
 
   return mainWindow
