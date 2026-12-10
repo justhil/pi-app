@@ -267,8 +267,8 @@ export function getSvgPathFromOutline(outline: readonly number[][]): string {
   return d.join(' ')
 }
 
-export function buildRibbonOutlineSvgPath(stroke: CanvasInkStroke): string {
-  const rib = buildStrokeRibbon(stroke, { finished: true })
+export function buildRibbonOutlineSvgPath(stroke: CanvasInkStroke, opts?: { raw?: boolean }): string {
+  const rib = buildStrokeRibbon(stroke, { finished: true, raw: opts?.raw })
   const n = rib.pointCount
   if (n === 0) return ''
   if (n === 1) {
@@ -278,13 +278,18 @@ export function buildRibbonOutlineSvgPath(stroke: CanvasInkStroke): string {
     return `M ${round1(cx - r)} ${cy} A ${r} ${r} 0 1 0 ${round1(cx + r)} ${cy} A ${r} ${r} 0 1 0 ${round1(cx - r)} ${cy} Z`
   }
 
+  const linear = opts?.raw === true || stroke.straight === true
   const parts: string[] = [`M ${round1(rib.leftRail[0])} ${round1(rib.leftRail[1])}`]
   for (let i = 1; i < n; i++) {
     const lx0 = rib.leftRail[2 * (i - 1)]
     const ly0 = rib.leftRail[2 * (i - 1) + 1]
     const lx1 = rib.leftRail[2 * i]
     const ly1 = rib.leftRail[2 * i + 1]
-    parts.push(`Q ${round1(lx0)} ${round1(ly0)} ${round1((lx0 + lx1) * 0.5)} ${round1((ly0 + ly1) * 0.5)}`)
+    if (linear) {
+      parts.push(`L ${round1(lx1)} ${round1(ly1)}`)
+    } else {
+      parts.push(`Q ${round1(lx0)} ${round1(ly0)} ${round1((lx0 + lx1) * 0.5)} ${round1((ly0 + ly1) * 0.5)}`)
+    }
   }
   const lastLIdx = 2 * (n - 1)
   const lastLx = round1(rib.leftRail[lastLIdx])
@@ -304,12 +309,16 @@ export function buildRibbonOutlineSvgPath(stroke: CanvasInkStroke): string {
     const ry0 = rib.rightRail[2 * (i + 1) + 1]
     const rx1 = rib.rightRail[2 * i]
     const ry1 = rib.rightRail[2 * i + 1]
-    parts.push(`Q ${round1(rx0)} ${round1(ry0)} ${round1((rx0 + rx1) * 0.5)} ${round1((ry0 + ry1) * 0.5)}`)
+    if (linear) {
+      parts.push(`L ${round1(rx1)} ${round1(ry1)}`)
+    } else {
+      parts.push(`Q ${round1(rx0)} ${round1(ry0)} ${round1((rx0 + rx1) * 0.5)} ${round1((ry0 + ry1) * 0.5)}`)
+    }
   }
   const firstRx = round1(rib.rightRail[0])
   const firstRy = round1(rib.rightRail[1])
   const firstLx = round1(rib.leftRail[0])
-  const firstLy = round1(rib.leftRail[0 + 1])
+  const firstLy = round1(rib.leftRail[1])
   const headR = Math.max(0.4, round1(rib.halfWidths[0]))
   parts.push(`L ${firstRx} ${firstRy}`)
   if (stroke.tool !== 'highlighter') {
@@ -319,21 +328,34 @@ export function buildRibbonOutlineSvgPath(stroke: CanvasInkStroke): string {
   return parts.join(' ')
 }
 
-export function buildFreehandPathData(stroke: CanvasInkStroke): string {
+export function buildFreehandPathData(stroke: CanvasInkStroke, opts?: { raw?: boolean }): string {
   if (stroke.points.length === 0) return ''
-  if (stroke.brush && stroke.brush !== 'gel') {
-    return buildRibbonOutlineSvgPath(stroke)
-  }
-  const pts = stroke.points.map((pt) => [pt[0], pt[1], pt[2] ?? 0.5] as [number, number, number])
-  const outline = getStroke(pts, buildPerfectFreehandOptions(stroke))
-  return getSvgPathFromOutline(outline)
+  return buildRibbonOutlineSvgPath(stroke, { raw: opts?.raw ?? stroke.rawInput })
 }
 
-export function resolveInkColor(color: string, resolvedForeground: string): string {
+function liftHexForDarkSurface(color: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(color.trim())
+  if (!m) return color
+  const n = Number.parseInt(m[1], 16)
+  const r = (n >> 16) & 255
+  const g = (n >> 8) & 255
+  const b = n & 255
+  // Relative luminance in sRGB
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+  if (lum >= 0.34) return color
+  // Lift dark saturated/near-black strokes so they keep >= 4.5:1 legibility on dark themes & blueprint
+  const lift = Math.min(0.56, (0.38 - lum) * 1.35)
+  const nr = Math.round(r + (255 - r) * lift)
+  const ng = Math.round(g + (255 - g) * lift)
+  const nb = Math.round(b + (255 - b) * lift)
+  return `#${nr.toString(16).padStart(2, '0')}${ng.toString(16).padStart(2, '0')}${nb.toString(16).padStart(2, '0')}`
+}
+
+export function resolveInkColor(color: string, resolvedForeground: string, isDarkSurface = false): string {
   if (!color || color === 'ink' || color === 'currentColor') {
-    return resolvedForeground || '#18181b'
+    return resolvedForeground || (isDarkSurface ? '#f1f5f9' : '#18181b')
   }
-  return color
+  return isDarkSurface ? liftHexForDarkSurface(color) : color
 }
 
 export function summarizeInkRegions(

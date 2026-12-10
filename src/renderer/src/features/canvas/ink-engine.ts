@@ -48,12 +48,12 @@ export {
 } from '@shared/canvas-shape-recognizer'
 
 export const INK_COLOR_PRESETS = [
-  { id: 'ink', label: '自动墨黑', value: 'ink', swatch: 'var(--text-primary)' },
-  { id: 'crimson', label: '批改红', value: '#e11d48', swatch: '#e11d48' },
-  { id: 'cobalt', label: '工程蓝', value: '#2563eb', swatch: '#2563eb' },
-  { id: 'emerald', label: '松针绿', value: '#059669', swatch: '#059669' },
-  { id: 'amber', label: '荧光琥珀', value: '#d97706', swatch: '#d97706' },
-  { id: 'violet', label: '标注紫', value: '#7c3aed', swatch: '#7c3aed' },
+  { id: 'ink', label: '默认墨色', value: 'ink', swatch: 'var(--text-primary)' },
+  { id: 'crimson', label: '红', value: '#e11d48', swatch: '#e11d48' },
+  { id: 'cobalt', label: '蓝', value: '#2563eb', swatch: '#2563eb' },
+  { id: 'emerald', label: '绿', value: '#059669', swatch: '#059669' },
+  { id: 'amber', label: '橙', value: '#d97706', swatch: '#d97706' },
+  { id: 'violet', label: '紫', value: '#7c3aed', swatch: '#7c3aed' },
 ] as const
 
 export const HIGHLIGHTER_COLOR_PRESETS = [
@@ -77,8 +77,8 @@ export function drawInkStrokeToContext(
 ): void {
   if (!stroke.points.length) return
   const isLaser = stroke.brush === 'laser'
-  const color = isLaser ? '#f43f5e' : resolveInkColor(stroke.color, resolvedForeground)
-  const opacity = stroke.opacity ?? (stroke.tool === 'highlighter' ? 0.34 : 1)
+  const color = isLaser ? '#f43f5e' : resolveInkColor(stroke.color, resolvedForeground, opts?.isDarkSurface)
+  const opacity = stroke.opacity ?? (stroke.tool === 'highlighter' ? (opts?.isDarkSurface ? 0.42 : 0.34) : 1)
 
   ctx.save()
   ctx.globalAlpha = opacity
@@ -129,7 +129,7 @@ export function drawInkStrokeToContext(
       : stroke
     const cacheKey = hasPredicted
       ? ''
-      : `${stroke.id}:${stroke.brush ?? 'gel'}:${stroke.points.length}:${stroke.size}:${stroke.hasRealPressure ? 1 : 0}:${stroke.straight ? 1 : 0}`
+      : `${stroke.id}:${stroke.brush ?? 'gel'}:${stroke.points.length}:${stroke.size}:${stroke.hasRealPressure ? 1 : 0}:${stroke.straight ? 1 : 0}:${stroke.rawInput ? 1 : 0}`
     let path2d = cacheKey ? pathCache?.get(cacheKey) : undefined
     if (!path2d) {
       const d = buildFreehandPathData(renderTarget)
@@ -571,21 +571,22 @@ export function buildBoardBackgroundStyle(
 
   let lineColor = 'color-mix(in srgb, var(--text-secondary) 16%, transparent)'
   let majorLineColor = 'color-mix(in srgb, var(--text-secondary) 28%, transparent)'
-  let dotColor = 'color-mix(in srgb, var(--text-secondary) 22%, transparent)'
-  let surfaceClass = 'bg-[var(--bg-1)]/40'
+  let dotColor = 'color-mix(in srgb, var(--text-secondary) 24%, transparent)'
+  let surfaceClass = 'bg-[var(--bg-1)]/45'
 
   if (tone === 'paper') {
-    surfaceClass = 'bg-[#faf7f0] dark:bg-[#1f1d18]'
-    lineColor = 'color-mix(in srgb, #78716c 18%, transparent)'
-    majorLineColor = 'color-mix(in srgb, #78716c 30%, transparent)'
-    dotColor = 'color-mix(in srgb, #78716c 28%, transparent)'
+    // Authentic warm cream paper sheet (isolated from child card text inheritance)
+    surfaceClass = 'bg-[#faf7f0]'
+    lineColor = 'rgba(120, 113, 108, 0.18)'
+    majorLineColor = 'rgba(120, 113, 108, 0.30)'
+    dotColor = 'rgba(120, 113, 108, 0.28)'
   } else if (tone === 'slate') {
-    surfaceClass = 'bg-[#181c22] text-zinc-100'
+    surfaceClass = 'bg-[#181c22]'
     lineColor = 'rgba(226, 232, 240, 0.09)'
     majorLineColor = 'rgba(226, 232, 240, 0.18)'
     dotColor = 'rgba(226, 232, 240, 0.22)'
   } else if (tone === 'blueprint') {
-    surfaceClass = 'bg-[#0f2440] text-sky-50'
+    surfaceClass = 'bg-[#0f2440]'
     lineColor = 'rgba(125, 211, 252, 0.14)'
     majorLineColor = 'rgba(125, 211, 252, 0.30)'
     dotColor = 'rgba(125, 211, 252, 0.32)'

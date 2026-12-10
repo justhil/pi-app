@@ -16,8 +16,8 @@
   },
   "panel": {
     "options": "Canvas options",
-    "newSpatialBoard": "New spatial board",
-    "spatialBoardTitle": "Spatial board",
+    "newSpatialBoard": "New board",
+    "spatialBoardTitle": "Board",
     "mediaBoardTitle": "Media board ({{count}})",
     "mountLocalMedia": "Mount local media",
     "mountLocalMediaMenu": "Mount local audio / video / image…",
@@ -34,7 +34,7 @@
     "hideProtocol": "Hide the tool protocol",
     "showProtocol": "Tool protocol",
     "protocol": "Tool protocol",
-    "protocolTitle": "AI canvas tool interface",
+    "protocolTitle": "Canvas tool protocol",
     "clearTemporary": "Clear temporary views",
     "views": "Canvas views",
     "pinNamed": "Pin {{title}}",
@@ -53,12 +53,12 @@
     "collapse": "Collapse",
     "expand": "Expand",
     "emptyTitle": "The canvas is empty",
-    "emptyHint": "Use the spatial board for images, audio, video, notes and diagrams, or focus interactive prototypes and docs here. Drop local files or let the agent project surfaces.",
+    "emptyHint": "Handwriting, images, audio, video, notes, and interactive previews. Drop local files to open.",
     "openCanvasFile": "Open .canvas.json…",
     "popoutWindow": "Pop out window",
     "popoutWindowTitle": "pi Desktop · Canvas Window",
     "popoutActiveTitle": "Canvas is open in a separate window",
-    "popoutActiveHint": "Drag it to a second monitor or pen display; AI tool calls and grading automatically route there.",
+    "popoutActiveHint": "Currently displayed and edited in a detached window.",
     "focusPopout": "Focus window",
     "recallPopout": "Dock back",
     "alwaysOnTop": "Pin on top",
@@ -226,7 +226,7 @@
     "quoteTitle": "Quote the state into the chat",
     "compileFailed": "Compile failed",
     "runtimeErrors": "Sandbox errors ({{count}})",
-    "sendToFix": "Send to AI to fix"
+    "sendToFix": "Send error"
   },
   "image": {
     "quoted": "Image context quoted into the message box",

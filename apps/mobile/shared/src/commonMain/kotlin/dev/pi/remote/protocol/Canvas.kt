@@ -27,6 +27,7 @@ data class CanvasStroke(
     val createdAt: Long? = null,
     val brush: String? = null,
     val straight: Boolean? = null,
+    val rawInput: Boolean? = null,
 )
 
 @Serializable

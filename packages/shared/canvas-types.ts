@@ -119,6 +119,8 @@ export interface CanvasInkStroke {
   hasRealPressure?: boolean
   /** True when committed as a pre-fitted or straight polyline (skip corner low-pass smoothing). */
   straight?: boolean
+  /** True when drawn with Raw Native Input mode (bypass all curve smoothing and spline resampling). */
+  rawInput?: boolean
   /** World-space points: for pen/highlighter freehand polyline; for shapes [start, end]. */
   points: CanvasInkPoint[]
   /** Cached bounding box in world coordinates for fast hit-testing and AI spatial reporting. */

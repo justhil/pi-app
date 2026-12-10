@@ -140,7 +140,51 @@ object InkInterop {
         }.getOrNull()
     }
 
-    fun resolveBrushFamily(tool: String, brushId: String?): BrushFamily {
+    @OptIn(ExperimentalInkCustomBrushApi::class)
+    private val rawLinearPenFamilyLazy: BrushFamily? by lazy {
+        runCatching {
+            val linearPressure = BrushBehavior.builder()
+                .setSource(BrushBehavior.Source.NORMALIZED_PRESSURE)
+                .setSourceValueRangeStart(0f)
+                .setSourceValueRangeEnd(1f)
+                .setTarget(BrushBehavior.Target.SIZE_MULTIPLIER)
+                .setTargetModifierRangeStart(0.4f)
+                .setTargetModifierRangeEnd(1.15f)
+                .setResponseCurve(EasingFunction.Predefined.LINEAR)
+                .build()
+            val tip = BrushTip.builder()
+                .setScaleX(1.0f)
+                .setScaleY(1.0f)
+                .setCornerRounding(1.0f)
+                .setBehaviors(listOf(linearPressure))
+                .build()
+            BrushFamily(tip = tip, paint = BrushPaint(), clientBrushFamilyId = "pi-raw-pen-v1")
+        }.getOrNull()
+    }
+
+    @OptIn(ExperimentalInkCustomBrushApi::class)
+    private val rawHighlighterFamilyLazy: BrushFamily? by lazy {
+        runCatching {
+            val tip = BrushTip.builder()
+                .setScaleX(0.25f)
+                .setScaleY(1.0f)
+                .setCornerRounding(0.2f)
+                .setRotationDegrees(25f)
+                .build()
+            BrushFamily(tip = tip, paint = BrushPaint(), clientBrushFamilyId = "pi-raw-hl-v1")
+        }.getOrNull()
+    }
+
+    fun resolveBrushFamily(tool: String, brushId: String?, rawInput: Boolean = false): BrushFamily {
+        if (rawInput) {
+            return if (tool == "highlighter") {
+                rawHighlighterFamilyLazy ?: StockBrushes.highlighter()
+            } else if (brushId == "dashed") {
+                StockBrushes.dashedLine()
+            } else {
+                rawLinearPenFamilyLazy ?: StockBrushes.marker()
+            }
+        }
         if (tool == "highlighter") return StockBrushes.highlighter()
         return when (brushId) {
             "fountain" -> fountainFamilyLazy ?: StockBrushes.pressurePen()
@@ -167,6 +211,7 @@ object InkInterop {
         size: Float,
         opacity: Float? = null,
         defaultInk: Color,
+        rawInput: Boolean = false,
     ): Brush {
         val isHighlighter = tool == "highlighter"
         val baseColor = parseInkColor(colorHex, defaultInk)
@@ -174,7 +219,7 @@ object InkInterop {
         val effectiveColor = baseColor.copy(alpha = alpha.coerceIn(0.05f, 1f))
         val safeSize = size.coerceIn(1f, 80f)
         val epsilon = min(0.12f, safeSize * 0.25f).coerceAtLeast(0.01f)
-        val family = resolveBrushFamily(tool, brushId)
+        val family = resolveBrushFamily(tool, brushId, rawInput = rawInput)
         return Brush.createWithComposeColor(
             family = family,
             color = effectiveColor,
@@ -197,6 +242,7 @@ object InkInterop {
                 size = wire.size.toFloat(),
                 opacity = wire.opacity?.toFloat(),
                 defaultInk = defaultInk,
+                rawInput = wire.rawInput == true,
             )
         } catch (_: Throwable) {
             return null
@@ -307,7 +353,7 @@ object InkInterop {
 
     /** Run 4D width-aware corner-preserving RDP simplification off the UI thread (`Dispatchers.Default`) before network sync. */
     fun simplifyWireForSync(wire: CanvasStroke, drawScale: Double = 1.0): CanvasStroke {
-        if (wire.points.size <= 10 || (wire.tool != "pen" && wire.tool != "highlighter") || wire.straight == true) {
+        if (wire.rawInput == true || wire.points.size <= 10 || (wire.tool != "pen" && wire.tool != "highlighter") || wire.straight == true) {
             return wire
         }
         val simplified = if (wire.tool == "highlighter") {

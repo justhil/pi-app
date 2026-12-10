@@ -16,8 +16,8 @@
   },
   "panel": {
     "options": "キャンバスオプション",
-    "newSpatialBoard": "新しい空間ボード",
-    "spatialBoardTitle": "空間ボード",
+    "newSpatialBoard": "新しいボード",
+    "spatialBoardTitle": "ボード",
     "mediaBoardTitle": "メディアボード ({{count}})",
     "mountLocalMedia": "ローカルメディアを追加",
     "mountLocalMediaMenu": "ローカル音声 / 動画 / 画像を追加…",

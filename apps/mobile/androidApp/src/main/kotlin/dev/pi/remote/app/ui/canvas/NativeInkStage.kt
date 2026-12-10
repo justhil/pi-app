@@ -159,6 +159,7 @@ fun NativeInkStage(
     onSelectionChange: (CanvasBoardReducer.LassoSelection?) -> Unit,
     inkBrush: String = "gel",
     stabilizePreset: CanvasStrokeEngine.StabilizePreset = CanvasStrokeEngine.StabilizePreset.OFF,
+    rawInputMode: Boolean = false,
     highlighterStraight: Boolean = false,
     shapeDashed: Boolean = false,
     eraserMode: String = "stroke",
@@ -273,6 +274,7 @@ fun NativeInkStage(
     val latestOnSelection by rememberUpdatedState(onSelectionChange)
     val latestBrush by rememberUpdatedState(inkBrush)
     val latestStabilize by rememberUpdatedState(stabilizePreset)
+    val latestRawInput by rememberUpdatedState(rawInputMode)
     val latestHlStraight by rememberUpdatedState(highlighterStraight)
     val latestShapeDashed by rememberUpdatedState(shapeDashed)
     val latestEraserMode by rememberUpdatedState(eraserMode)
@@ -306,6 +308,7 @@ fun NativeInkStage(
         val size: Float,
         val opacity: Double?,
         val drawZoom: Float,
+        val rawMode: Boolean,
         val customInputDriven: Boolean,
         val inputToolType: InputToolType,
         val strokeUnitCm: Float,
@@ -665,7 +668,7 @@ fun NativeInkStage(
                             val meta = wetMetaMap.remove(id) ?: continue
                             if (meta.cancelled || meta.snappedStroke != null) continue
 
-                            if (latestScribbleErase && meta.tool == MobileCanvasTool.PEN && meta.rawWorldPts.size >= 12) {
+                            if (!meta.rawMode && latestScribbleErase && meta.tool == MobileCanvasTool.PEN && meta.rawWorldPts.size >= 12) {
                                 val dpPerWorld = (meta.drawZoom / density).toDouble().coerceAtLeast(0.05)
                                 val hitIds = CanvasStrokeEngine.detectScribbleErasedStrokeIds(
                                     scribblePoints = meta.rawWorldPts,
@@ -688,11 +691,11 @@ fun NativeInkStage(
                                 colorHex = meta.colorHex,
                                 size = meta.size.toDouble(),
                                 opacity = meta.opacity,
-                            )
+                            ).let { w -> if (meta.rawMode) w.copy(rawInput = true) else w }
                             if (fastWire.points.isNotEmpty()) {
                                 localPinnedInkMeshes[meta.wireId] = stroke
                                 val drawScale = (1f / meta.drawZoom.coerceAtLeast(0.25f)).toDouble()
-                                latestOnCommit(fastWire, true, drawScale)
+                                latestOnCommit(fastWire, !meta.rawMode, drawScale)
                             }
                         }
                         finishedIdsToClear.addAll(toRemove)
@@ -1080,6 +1083,7 @@ fun NativeInkStage(
                             val isHl = latestTool == MobileCanvasTool.HIGHLIGHTER
                             val effBrushId = if (isHl) null else latestBrush
                             val effOpacity = if (isHl) (if (latestIsDarkSurface) 0.42 else 0.34) else null
+                            val isRaw = latestRawInput
                             val brush = InkInterop.createInkBrush(
                                 tool = latestTool.wireName,
                                 brushId = effBrushId,
@@ -1087,10 +1091,11 @@ fun NativeInkStage(
                                 size = latestSize,
                                 opacity = effOpacity?.toFloat() ?: 1f,
                                 defaultInk = latestDefaultInk,
+                                rawInput = isRaw,
                             )
 
                             val speedScale = (vp.zoom / density).toDouble().coerceAtLeast(0.05)
-                            val stab = CanvasStrokeEngine.OneEuroStabilizer.forPreset(latestStabilize, speedScale)
+                            val stab = if (isRaw) null else CanvasStrokeEngine.OneEuroStabilizer.forPreset(latestStabilize, speedScale)
                             stab?.start(worldPt.first, worldPt.second, 0.0)
                             val kinPred = CanvasStrokeEngine.KinematicPredictor().also {
                                 it.reset(worldPt.first, worldPt.second, 0.0)
@@ -1130,6 +1135,7 @@ fun NativeInkStage(
                                 size = latestSize,
                                 opacity = effOpacity,
                                 drawZoom = vp.zoom,
+                                rawMode = isRaw,
                                 customInputDriven = useCustomBatch,
                                 inputToolType = inputType,
                                 strokeUnitCm = unitCm,
@@ -1338,7 +1344,7 @@ fun NativeInkStage(
                                                 previewShapeStroke = updated
                                             }
                                         } else if (meta != null) {
-                                            val predictedEv = predictor.predict()
+                                            val predictedEv = if (meta.rawMode) null else predictor.predict()
                                             try {
                                                 if (!meta.customInputDriven) {
                                                     inkView.addToStroke(event, activePointerId, sid, predictedEv)
@@ -1470,7 +1476,8 @@ fun NativeInkStage(
                                             }
 
                                             val cw = vp.screenToWorld(event.getX(idx), event.getY(idx))
-                                            if ((meta.tool == MobileCanvasTool.PEN || meta.tool == MobileCanvasTool.HIGHLIGHTER) &&
+                                            if (!meta.rawMode &&
+                                                (meta.tool == MobileCanvasTool.PEN || meta.tool == MobileCanvasTool.HIGHLIGHTER) &&
                                                 meta.rawWorldPts.size >= 8
                                             ) {
                                                 val holdTolWorld = (5f * density) / vp.zoom.coerceAtLeast(0.2f)

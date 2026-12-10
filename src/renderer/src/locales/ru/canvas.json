@@ -16,8 +16,8 @@
   },
   "panel": {
     "options": "Параметры холста",
-    "newSpatialBoard": "Новая пространственная доска",
-    "spatialBoardTitle": "Пространственная доска",
+    "newSpatialBoard": "Новая доска",
+    "spatialBoardTitle": "Доска",
     "mediaBoardTitle": "Медиа-доска ({{count}})",
     "mountLocalMedia": "Подключить локальные медиа",
     "mountLocalMediaMenu": "Подключить аудио / видео / изображения…",

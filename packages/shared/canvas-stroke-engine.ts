@@ -27,6 +27,345 @@ export const STABILIZE_PRESETS: readonly StabilizePresetSpec[] = [
   { level: 3, label: '强', trailDp: 20.0, crossoverDpPerS: 2 * Math.PI * 7.0 },
 ] as const
 
+/**
+ * Pulled-string ("Lazy Brush") filter adapted from dulnan/lazy-brush (MIT).
+ * Eliminates 60–125 Hz discrete integer-pixel stair-stepping on desktop mice and trackpads:
+ * the brush moves only when the pointer pulls its virtual string taut (`distance > radiusWorld`).
+ */
+export class LazyStringFilter {
+  x = 0
+  y = 0
+  private initialized = false
+
+  constructor(readonly radiusWorld: number) {}
+
+  static forLevel(level: StabilizeLevel, dpPerWorldUnit: number, isCoarseMouse = false): LazyStringFilter | null {
+    if (level <= 0) return null
+    const baseDp = level === 1 ? 1.6 : level === 2 ? 3.8 : 6.8
+    const effDp = isCoarseMouse ? baseDp * 1.25 : baseDp * 0.65
+    const r = effDp / Math.max(0.05, dpPerWorldUnit)
+    return r > 0.15 ? new LazyStringFilter(r) : null
+  }
+
+  start(x: number, y: number): void {
+    this.x = x
+    this.y = y
+    this.initialized = true
+  }
+
+  step(px: number, py: number): { x: number; y: number; moved: boolean } {
+    if (!this.initialized) {
+      this.start(px, py)
+      return { x: px, y: py, moved: true }
+    }
+    const dist = Math.hypot(px - this.x, py - this.y)
+    if (dist <= this.radiusWorld || dist < 1e-6) {
+      return { x: this.x, y: this.y, moved: false }
+    }
+    const pull = (dist - this.radiusWorld) / dist
+    this.x += (px - this.x) * pull
+    this.y += (py - this.y) * pull
+    return { x: this.x, y: this.y, moved: true }
+  }
+}
+
+/**
+ * 1D 3-state `[position, velocity, acceleration]` Joseph-form Kalman Filter ported directly from
+ * Chromium `ui/base/prediction/kalman_filter.cc` (BSD-3-Clause).
+ * Models pointer input as a Newtonian particle driven by noisy force (`Q = w * w^T * sigmaProcess`).
+ */
+class AxisKalmanFilter {
+  private x0 = 0 // position
+  private x1 = 0 // velocity (world px / ms)
+  private x2 = 0 // acceleration (world px / ms^2)
+  // 3x3 symmetric error covariance matrix P
+  private p00 = 1
+  private p01 = 0
+  private p02 = 0
+  private p10 = 0
+  private p11 = 1
+  private p12 = 0
+  private p20 = 0
+  private p21 = 0
+  private p22 = 1
+  private iter = 0
+
+  private static readonly STABLE_ITERS = 4
+  private static readonly SIGMA_PROCESS = 0.01
+  private static readonly SIGMA_MEASUREMENT = 1.0
+
+  reset(): void {
+    this.x0 = this.x1 = this.x2 = 0
+    this.p00 = this.p11 = this.p22 = 1
+    this.p01 = this.p02 = this.p10 = this.p12 = this.p20 = this.p21 = 0
+    this.iter = 0
+  }
+
+  get stable(): boolean {
+    return this.iter >= AxisKalmanFilter.STABLE_ITERS
+  }
+
+  get position(): number {
+    return this.x0
+  }
+  get velocity(): number {
+    return this.x1
+  }
+  get acceleration(): number {
+    return this.x2
+  }
+
+  update(obs: number, dtMs: number): void {
+    if (this.iter++ === 0) {
+      this.x0 = obs
+      this.x1 = 0
+      this.x2 = 0
+      return
+    }
+    const dt = Math.max(0.5, Math.min(80.0, dtMs))
+    const dt2 = 0.5 * dt * dt
+
+    // 1. Predict: X = F * X
+    const nx0 = this.x0 + dt * this.x1 + dt2 * this.x2
+    const nx1 = this.x1 + dt * this.x2
+    const nx2 = this.x2
+    this.x0 = nx0
+    this.x1 = nx1
+    this.x2 = nx2
+
+    // Predict covariance: P = F * P * F^T + Q (where w = [0.5*dt^2, dt, 1])
+    const f00 = this.p00 + dt * this.p10 + dt2 * this.p20
+    const f01 = this.p01 + dt * this.p11 + dt2 * this.p21
+    const f02 = this.p02 + dt * this.p12 + dt2 * this.p22
+    const f10 = this.p10 + dt * this.p20
+    const f11 = this.p11 + dt * this.p21
+    const f12 = this.p12 + dt * this.p22
+    const f20 = this.p20
+    const f21 = this.p21
+    const f22 = this.p22
+
+    const q = AxisKalmanFilter.SIGMA_PROCESS
+    const fp00 = f00 + dt * f01 + dt2 * f02 + dt2 * dt2 * q
+    const fp01 = f01 + dt * f02 + dt2 * dt * q
+    const fp02 = f02 + dt2 * q
+    const fp10 = f10 + dt * f11 + dt2 * f12 + dt * dt2 * q
+    const fp11 = f11 + dt * f12 + dt * dt * q
+    const fp12 = f12 + dt * q
+    const fp20 = f20 + dt * f21 + dt2 * f22 + dt2 * q
+    const fp21 = f21 + dt * f22 + dt * q
+    const fp22 = f22 + q
+
+    // 2. Measurement update with H = [1, 0, 0] (Joseph stabilized form: P = (I - K*H)*P*(I - K*H)^T + K*R*K^T)
+    const r = AxisKalmanFilter.SIGMA_MEASUREMENT
+    const y = obs - this.x0
+    const s = fp00 + r
+    const invS = 1.0 / Math.max(1e-9, s)
+    const k0 = fp00 * invS
+    const k1 = fp10 * invS
+    const k2 = fp20 * invS
+
+    this.x0 += k0 * y
+    this.x1 += k1 * y
+    this.x2 += k2 * y
+
+    const i00 = 1.0 - k0
+    // A = (I - K*H) * FP
+    const a00 = i00 * fp00
+    const a01 = i00 * fp01
+    const a02 = i00 * fp02
+    const a10 = fp10 - k1 * fp00
+    const a11 = fp11 - k1 * fp01
+    const a12 = fp12 - k1 * fp02
+    const a20 = fp20 - k2 * fp00
+    const a21 = fp21 - k2 * fp01
+    const a22 = fp22 - k2 * fp02
+
+    // P = A * (I - K*H)^T + K * R * K^T
+    this.p00 = a00 * i00 + k0 * r * k0
+    this.p01 = a01 - a00 * k1 + k0 * r * k1
+    this.p02 = a02 - a00 * k2 + k0 * r * k2
+    this.p10 = a10 * i00 + k1 * r * k0
+    this.p11 = a11 - a10 * k1 + k1 * r * k1
+    this.p12 = a12 - a10 * k2 + k1 * r * k2
+    this.p20 = a20 * i00 + k2 * r * k0
+    this.p21 = a21 - a20 * k1 + k2 * r * k1
+    this.p22 = a22 - a20 * k2 + k2 * r * k2
+  }
+}
+
+/**
+ * 2D Chromium Kalman Pointer Predictor (`ui/base/prediction/kalman_predictor.cc`) with smoothed
+ * frame-interval estimation and centripetal angular-acceleration damping to prevent sharp-corner hooks.
+ */
+export class KalmanPointerPredictor {
+  private readonly xFilter = new AxisKalmanFilter()
+  private readonly yFilter = new AxisKalmanFilter()
+  private lastT = 0
+  private smoothedDtMs = 8.0
+  private hasPoints = false
+
+  reset(x: number, y: number, tMs: number): void {
+    this.xFilter.reset()
+    this.yFilter.reset()
+    this.xFilter.update(x, 8.0)
+    this.yFilter.update(y, 8.0)
+    this.lastT = tMs
+    this.smoothedDtMs = 8.0
+    this.hasPoints = true
+  }
+
+  record(x: number, y: number, tMs: number): void {
+    if (!this.hasPoints) {
+      this.reset(x, y, tMs)
+      return
+    }
+    const rawDt = tMs - this.lastT
+    if (rawDt > 160) {
+      // Discontinuous pause > 160ms: reset trajectory per Chromium kMaxTimeDelta
+      this.reset(x, y, tMs)
+      return
+    }
+    if (rawDt < 0.4) return
+    this.smoothedDtMs = 0.7 * this.smoothedDtMs + 0.3 * rawDt
+    this.xFilter.update(x, this.smoothedDtMs)
+    this.yFilter.update(y, this.smoothedDtMs)
+    this.lastT = tMs
+  }
+
+  predictBridge(opts: {
+    steadyX: number
+    steadyY: number
+    nibX: number
+    nibY: number
+    pressure: number
+    tipTimeMs: number
+    horizonMs?: number
+    maxLookaheadWorld?: number
+  }): TimedInkSample[] {
+    const out: TimedInkSample[] = []
+    const gap = Math.hypot(opts.nibX - opts.steadyX, opts.nibY - opts.steadyY)
+    if (gap > 0.35) {
+      if (gap > 3.5) {
+        out.push({
+          x: (opts.steadyX + opts.nibX) * 0.5,
+          y: (opts.steadyY + opts.nibY) * 0.5,
+          pressure: opts.pressure,
+          t: opts.tipTimeMs - 4,
+        })
+      }
+      out.push({
+        x: opts.nibX,
+        y: opts.nibY,
+        pressure: opts.pressure,
+        t: opts.tipTimeMs,
+      })
+    }
+
+    const horizonMs = opts.horizonMs ?? 14
+    if (!this.xFilter.stable || !this.yFilter.stable || horizonMs <= 0) return out
+
+    // Velocity in world px / ms, Acceleration in world px / ms^2
+    const vx = this.xFilter.velocity
+    const vy = this.yFilter.velocity
+    const ax = this.xFilter.acceleration
+    const ay = this.yFilter.acceleration
+    const speedPerMs = Math.hypot(vx, vy)
+    if (speedPerMs < 0.018) return out
+
+    // Angular turn rate |v x a| / |v|^2 in rad/ms -> convert to rad/s (* 1000)
+    const turnRateRadPerS = (Math.abs(vx * ay - vy * ax) / Math.max(1e-6, speedPerMs * speedPerMs)) * 1000.0
+    const turnDamping = Math.exp(-turnRateRadPerS * 0.05)
+    const predDtMs = Math.min(24.0, horizonMs * turnDamping)
+    if (predDtMs < 1.8) return out
+
+    const maxDist = opts.maxLookaheadWorld ?? 20
+    const steps = predDtMs >= 9.0 ? [predDtMs * 0.5, predDtMs] : [predDtMs]
+    for (let idx = 0; idx < steps.length; idx++) {
+      const dt = steps[idx]
+      // Chromium kVelocityInfluence = 1.0, kAccelerationInfluence = 0.5
+      let dx = vx * dt + 0.5 * ax * dt * dt
+      let dy = vy * dt + 0.5 * ay * dt * dt
+      const dist = Math.hypot(dx, dy)
+      if (dist > maxDist && dist > 1e-6) {
+        const k = maxDist / dist
+        dx *= k
+        dy *= k
+      }
+      if (dist > 0.45) {
+        out.push({
+          x: opts.nibX + dx,
+          y: opts.nibY + dy,
+          pressure: Math.max(0.12, opts.pressure * (idx === steps.length - 1 ? 0.8 : 0.9)),
+          t: opts.tipTimeMs + dt,
+        })
+      }
+    }
+    return out
+  }
+}
+
+/**
+ * Centripetal Catmull-Rom spline densifier (`alpha = 0.5`, Yuksel, Schaefer & Keyser, CAD 2011).
+ * Interpolates sparse 60–125 Hz desktop mouse/stylus chords without cusps or self-intersections.
+ */
+export function densifyCentripetalCatmullRom(
+  points: readonly CanvasInkPoint[],
+  minChordWorld = 5.5,
+  maxSubdivisions = 4,
+): CanvasInkPoint[] {
+  const n = points.length
+  if (n < 4) return points as CanvasInkPoint[]
+
+  const out: CanvasInkPoint[] = [points[0]]
+  for (let i = 0; i < n - 1; i++) {
+    const p1 = points[i]
+    const p2 = points[i + 1]
+    const chord = Math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+    if (chord <= minChordWorld) {
+      out.push(p2)
+      continue
+    }
+
+    const p0 = i > 0 ? points[i - 1] : [2 * p1[0] - p2[0], 2 * p1[1] - p2[1], p1[2] ?? 0.5]
+    const p3 = i + 2 < n ? points[i + 2] : [2 * p2[0] - p1[0], 2 * p2[1] - p1[1], p2[2] ?? 0.5]
+
+    const d01 = Math.max(1e-3, Math.sqrt(Math.hypot(p1[0] - p0[0], p1[1] - p0[1])))
+    const d12 = Math.max(1e-3, Math.sqrt(chord))
+    const d23 = Math.max(1e-3, Math.sqrt(Math.hypot(p3[0] - p2[0], p3[1] - p2[1])))
+
+    const t0 = 0
+    const t1 = t0 + d01
+    const t2 = t1 + d12
+    const t3 = t2 + d23
+
+    const subdivs = Math.min(maxSubdivisions, Math.max(2, Math.ceil(chord / minChordWorld)))
+    const pr1 = p1[2] ?? 0.5
+    const pr2 = p2[2] ?? 0.5
+    for (let s = 1; s < subdivs; s++) {
+      const u = s / subdivs
+      const t = t1 + (t2 - t1) * u
+
+      const a1x = ((t1 - t) / (t1 - t0)) * p0[0] + ((t - t0) / (t1 - t0)) * p1[0]
+      const a1y = ((t1 - t) / (t1 - t0)) * p0[1] + ((t - t0) / (t1 - t0)) * p1[1]
+      const a2x = ((t2 - t) / (t2 - t1)) * p1[0] + ((t - t1) / (t2 - t1)) * p2[0]
+      const a2y = ((t2 - t) / (t2 - t1)) * p1[1] + ((t - t1) / (t2 - t1)) * p2[1]
+      const a3x = ((t3 - t) / (t3 - t2)) * p2[0] + ((t - t2) / (t3 - t2)) * p3[0]
+      const a3y = ((t3 - t) / (t3 - t2)) * p2[1] + ((t - t2) / (t3 - t2)) * p3[1]
+
+      const b1x = ((t2 - t) / (t2 - t0)) * a1x + ((t - t0) / (t2 - t0)) * a2x
+      const b1y = ((t2 - t) / (t2 - t0)) * a1y + ((t - t0) / (t2 - t0)) * a2y
+      const b2x = ((t3 - t) / (t3 - t1)) * a2x + ((t - t1) / (t3 - t1)) * a3x
+      const b2y = ((t3 - t) / (t3 - t1)) * a2y + ((t - t1) / (t3 - t1)) * a3y
+
+      const cx = ((t2 - t) / (t2 - t1)) * b1x + ((t - t1) / (t2 - t1)) * b2x
+      const cy = ((t2 - t) / (t2 - t1)) * b1y + ((t - t1) / (t2 - t1)) * b2y
+      out.push([cx, cy, pr1 + (pr2 - pr1) * u])
+    }
+    out.push(p2)
+  }
+  return out
+}
+
 export interface TimedInkSample {
   x: number
   y: number
@@ -441,9 +780,14 @@ export interface RibbonGeometry {
  */
 export function buildStrokeRibbon(
   stroke: Pick<CanvasInkStroke, 'tool' | 'brush' | 'size' | 'points' | 'hasRealPressure' | 'straight'>,
-  opts?: { finished?: boolean; smoothScale?: number; speedScale?: number },
+  opts?: { finished?: boolean; smoothScale?: number; speedScale?: number; raw?: boolean },
 ): RibbonGeometry {
-  const pts = stroke.points
+  const rawMode = opts?.raw === true
+  const smoothScale = Math.max(0.15, opts?.smoothScale ?? 1.0)
+  const pts =
+    !rawMode && !stroke.straight && stroke.points.length >= 4
+      ? densifyCentripetalCatmullRom(stroke.points, 5.5 * smoothScale, 3)
+      : stroke.points
   const n = pts.length
   if (n === 0) {
     const empty = new Float32Array(0)
@@ -451,7 +795,6 @@ export function buildStrokeRibbon(
   }
 
   const finished = opts?.finished ?? true
-  const smoothScale = Math.max(0.15, opts?.smoothScale ?? 1.0)
   const speedScale = Math.max(0.1, opts?.speedScale ?? 1.0)
   const isHighlighter = stroke.tool === 'highlighter'
   const brushId: CanvasInkBrush = isHighlighter ? 'fineliner' : (stroke.brush ?? 'gel')
@@ -460,7 +803,7 @@ export function buildStrokeRibbon(
 
   if (n === 1) {
     const p0 = pts[0]
-    const pEff = cfg.pressureEnabled ? logisticEase(p0[2] ?? 0.5) : 1.0
+    const pEff = cfg.pressureEnabled ? (rawMode ? (p0[2] ?? 0.5) : logisticEase(p0[2] ?? 0.5)) : 1.0
     const hw = (baseWidth * (cfg.pressureMinFactor + (1 - cfg.pressureMinFactor) * pEff)) / 2.0
     return {
       pointCount: 1,
@@ -482,19 +825,17 @@ export function buildStrokeRibbon(
     if (i > 0) rawSteps[i] = Math.hypot(rawX[i] - rawX[i - 1], rawY[i] - rawY[i - 1])
   }
 
-  // Synthesize realistic timing from step distance when points are stored 3-tuples `[x, y, p]`
-  const shouldSmooth = !stroke.straight
+  const shouldSmooth = !stroke.straight && !rawMode
   const lambda = shouldSmooth ? SMOOTH_LEN * smoothScale : 0
   const sx = shouldSmooth ? emaByArc(rawX, rawSteps, lambda) : rawX
   const sy = shouldSmooth ? emaByArc(rawY, rawSteps, lambda) : rawY
-  // Pin final point to exact lift coordinate when finished so endpoints never pull short
   if (finished && shouldSmooth && n >= 2) {
     sx[n - 1] = rawX[n - 1]
     sy[n - 1] = rawY[n - 1]
   }
 
   const sp = shouldSmooth ? emaByArc(rawP, rawSteps, lambda) : new Float64Array(rawP)
-  if (cfg.holdEnds && !isHighlighter) holdEndPressure(sp)
+  if (cfg.holdEnds && !isHighlighter && !rawMode) holdEndPressure(sp)
 
   // Cumulative smoothed arc length & unit tangents
   const smoothSteps = new Float64Array(n)
@@ -579,10 +920,10 @@ export function buildStrokeRibbon(
     }
   }
 
-  // Optional speed-thinning channel (works on both pressure styluses and non-pressure finger/mouse)
+  // Optional speed-thinning channel (skipped in pure raw mode so raw hardware input stays untouched)
   const speedMult = new Float64Array(n)
   speedMult.fill(1.0)
-  if (cfg.speedStrength > 0 || (!stroke.hasRealPressure && cfg.pressureEnabled && !cfg.taperEnabled)) {
+  if (!rawMode && (cfg.speedStrength > 0 || (!stroke.hasRealPressure && cfg.pressureEnabled && !cfg.taperEnabled))) {
     const strength = cfg.speedStrength > 0 ? cfg.speedStrength : 0.42
     // Assume ~8ms per sample when timestamps aren't stored so step length directly reflects velocity
     const rawF = new Float64Array(n)
@@ -657,7 +998,12 @@ export function buildStrokeRibbon(
   const rightRail = new Float32Array(n * 2)
 
   for (let i = 0; i < n; i++) {
-    const pEff = cfg.pressureEnabled && stroke.hasRealPressure !== false ? logisticEase(sp[i]) : 1.0
+    const pEff =
+      cfg.pressureEnabled && stroke.hasRealPressure !== false
+        ? rawMode
+          ? sp[i]
+          : logisticEase(sp[i])
+        : 1.0
     const m = cfg.pressureMinFactor
     const wBase = baseWidth * (m + (1.0 - m) * pEff)
     const hw = Math.max(0.35, (wBase * dirTerm[i] * speedMult[i] * taperMult[i]) / 2.0)

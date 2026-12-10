@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  KalmanPointerPredictor,
   KinematicPredictor,
+  LazyStringFilter,
   OneEuroStabilizer,
   buildStrokeRibbon,
+  densifyCentripetalCatmullRom,
   detectScribbleErasedStrokeIds,
   fitSingleCubicSampled,
   simplifyInkStrokePoints,
@@ -181,5 +184,51 @@ describe('canvas-stroke-engine (1-Euro stabilizer, kinematic prediction, multi-b
     // 4-pass capital letter 'W' only has 4 passes (< MIN_PASSES 5) -> MUST NOT erase!
     const letterW = scribble.slice(0, 42)
     expect(detectScribbleErasedStrokeIds(letterW, 3.5, [target], 1.0)).toEqual([])
+  })
+
+  it('runs Chromium 3-state KalmanPointerPredictor, LazyStringFilter, Centripetal Catmull-Rom, and pure raw bypass', () => {
+    const kalman = new KalmanPointerPredictor()
+    kalman.reset(0, 0, 0)
+    for (let i = 1; i <= 6; i++) {
+      kalman.record(i * 16 + 0.3 * i * i, i * 4, i * 8)
+    }
+    const bridge = kalman.predictBridge({
+      steadyX: 98,
+      steadyY: 22,
+      nibX: 106.8,
+      nibY: 24,
+      pressure: 0.65,
+      tipTimeMs: 54,
+      horizonMs: 14,
+    })
+    expect(bridge.length).toBeGreaterThanOrEqual(2)
+    expect(bridge[bridge.length - 1].x).toBeGreaterThan(106.8)
+
+    // LazyStringFilter suppresses small mouse pixel stair-steps inside radius
+    const lazy = new LazyStringFilter(4.0)
+    lazy.start(50, 50)
+    expect(lazy.step(52, 51).moved).toBe(false)
+    const pulled = lazy.step(60, 50)
+    expect(pulled.moved).toBe(true)
+    expect(pulled.x).toBeCloseTo(56, 1)
+
+    // Centripetal Catmull-Rom densifies sparse 60Hz chords smoothly without cusps
+    const sparse: CanvasInkPoint[] = [
+      [0, 0, 0.4],
+      [25, 10, 0.5],
+      [50, 35, 0.7],
+      [80, 40, 0.6],
+    ]
+    const dense = densifyCentripetalCatmullRom(sparse, 6.0, 4)
+    expect(dense.length).toBeGreaterThan(sparse.length + 3)
+
+    // Raw mode preserves exact input coordinates 1:1 with zero Catmull-Rom or emaByArc alteration
+    const rawRibbon = buildStrokeRibbon(
+      { tool: 'pen', brush: 'gel', size: 4, points: sparse, hasRealPressure: true },
+      { finished: true, raw: true },
+    )
+    expect(rawRibbon.pointCount).toBe(sparse.length)
+    expect(rawRibbon.centerline[2]).toBeCloseTo(25, 4)
+    expect(rawRibbon.centerline[3]).toBeCloseTo(10, 4)
   })
 })

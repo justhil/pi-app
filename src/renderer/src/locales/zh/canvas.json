@@ -16,8 +16,8 @@
   },
   "panel": {
     "options": "画布选项",
-    "newSpatialBoard": "新建空间画板",
-    "spatialBoardTitle": "空间画板",
+    "newSpatialBoard": "新建画板",
+    "spatialBoardTitle": "画板",
     "mediaBoardTitle": "媒体画板 ({{count}})",
     "mountLocalMedia": "挂载本地媒体",
     "mountLocalMediaMenu": "挂载本地语音/视频/图片…",
@@ -34,7 +34,7 @@
     "hideProtocol": "隐藏工具协议",
     "showProtocol": "工具协议说明",
     "protocol": "工具协议",
-    "protocolTitle": "AI 画布工具接口",
+    "protocolTitle": "画布工具协议",
     "clearTemporary": "清空临时视图",
     "views": "画布视图",
     "pinNamed": "置顶 {{title}}",
@@ -51,12 +51,12 @@
     "collapse": "收起",
     "expand": "展开",
     "emptyTitle": "画布为空",
-    "emptyHint": "支持空间画板（自由排布图片、音视频、便签与图表）与交互原型 / 文档舞台，拖入本地文件或由 Agent 投射即可使用。",
+    "emptyHint": "支持手写、图片、音视频、便签与交互预览，可直接拖入本地文件。",
     "openCanvasFile": "打开 .canvas.json…",
     "popoutWindow": "弹出独立窗口",
     "popoutWindowTitle": "pi Desktop · 独立画布",
     "popoutActiveTitle": "画布已在独立窗口打开",
-    "popoutActiveHint": "可拖到副屏或数位屏全屏手写，所有批改与 AI 工具调用已自动路由到独立窗口。",
+    "popoutActiveHint": "当前画布正在独立窗口中显示与编辑。",
     "focusPopout": "聚焦独立窗口",
     "recallPopout": "召回主窗口",
     "alwaysOnTop": "置顶",
@@ -220,7 +220,7 @@
     "quoteTitle": "引用状态到对话",
     "compileFailed": "编译失败",
     "runtimeErrors": "沙箱报错 ({{count}})",
-    "sendToFix": "发给 AI 修复"
+    "sendToFix": "发送报错"
   },
   "image": {
     "quoted": "已引用图片上下文到输入框",

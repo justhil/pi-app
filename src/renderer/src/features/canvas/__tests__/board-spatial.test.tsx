@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useUIStore } from '@renderer/stores/ui-store'
 import type { CanvasBoardPayload, CanvasSurface } from '@shared/canvas-types'
 import {
   applyBoardPatch,
@@ -505,9 +506,74 @@ describe('AI Canvas spatial board & zero-copy media playback', () => {
     rerender(<SpatialBoardSurface surface={afterExpand} />)
     expect(container.querySelector('[data-expanded-card-stage="primary"]')).not.toBeNull()
 
-    // Click `缩回画板` -> collapses back to free board
-    fireEvent.click(screen.getByRole('button', { name: '缩回空间画板' }))
+    // Click `返回画板` -> collapses back to free board
+    fireEvent.click(screen.getByRole('button', { name: '返回画板' }))
     const afterCollapse = useCanvasStore.getState().surfaces.find((s) => s.id === 'proto-card')!
     expect((afterCollapse.payload as CanvasBoardPayload).expandedNodeId).toBeNull()
+  })
+
+  it('hides top-right status slug in idle & ordinary chat runs, supports HUD collapse/raw-input, and adapts foreground in dark theme', () => {
+    document.documentElement.classList.add('dark')
+    document.documentElement.style.setProperty('--bg-base', '#121316')
+    document.documentElement.style.setProperty('--text-primary', '#f1f5f9')
+
+    try {
+      const board = useCanvasStore.getState().presentSurface({
+        id: 'hud-theme-check',
+        kind: 'board',
+        title: '画板',
+        payload: {
+          filePath: '.pi-canvas/画板-hud-theme-check.canvas.json',
+          nodes: [],
+        },
+      })
+
+      // Simulate an ordinary non-canvas chat run (`activeTool = 'bash'`) -> top-right overlay MUST stay hidden!
+      useUIStore.setState((s) => ({
+        runState: { ...s.runState, status: 'running', activeTool: 'bash' },
+        streamingAssistantId: 'msg-1',
+      }))
+
+      const { container, unmount } = render(<SpatialBoardSurface surface={board} />)
+      expect(container.querySelector('[data-canvas-status-overlay="true"]')).toBeNull()
+      expect(screen.queryByText(/\.canvas\.json/)).toBeNull()
+
+      // Empty board text uses high-contrast dark-theme foreground (`#f1f5f9`), never stuck at `#18181b`
+      const emptyHintEl = screen.getByText('空白画板').parentElement as HTMLElement
+      expect(emptyHintEl.style.color.toLowerCase()).not.toBe('rgb(24, 24, 27)')
+
+      // When an actual `canvas_update` tool runs, the compact status pill appears cleanly
+      act(() => {
+        useUIStore.setState((s) => ({
+          runState: { ...s.runState, status: 'running', activeTool: 'canvas_update' },
+        }))
+      })
+      expect(screen.getByText('更新画板中…')).toBeInTheDocument()
+
+      // Toggle Raw Native Input in Pen brush drawer
+      fireEvent.click(screen.getByRole('button', { name: '画笔 (P)' }))
+      const rawBtn = screen.getByRole('button', { name: '原生输入' })
+      expect(rawBtn).toHaveAttribute('aria-pressed', 'false')
+      fireEvent.click(rawBtn)
+      expect(rawBtn).toHaveAttribute('aria-pressed', 'true')
+
+      // Collapse floating HUD to compact capsule and expand back
+      fireEvent.click(screen.getByRole('button', { name: '收起工具栏' }))
+      expect(screen.queryByRole('button', { name: '选择工具 (V)' })).toBeNull()
+      fireEvent.click(screen.getByTitle('展开工具栏'))
+      expect(screen.getByRole('button', { name: '选择工具 (V)' })).toBeInTheDocument()
+
+      unmount()
+    } finally {
+      document.documentElement.classList.remove('dark')
+      document.documentElement.style.removeProperty('--bg-base')
+      document.documentElement.style.removeProperty('--text-primary')
+      window.localStorage.removeItem('pi:canvas-hud-collapsed-v1')
+      window.localStorage.removeItem('pi:canvas-hud-pos-v1')
+      useUIStore.setState((s) => ({
+        runState: { ...s.runState, status: 'idle', activeTool: undefined },
+        streamingAssistantId: null,
+      }))
+    }
   })
 })

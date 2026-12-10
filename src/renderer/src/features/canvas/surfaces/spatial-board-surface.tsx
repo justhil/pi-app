@@ -27,12 +27,14 @@ import type {
   CanvasSurface,
 } from '@shared/canvas-types'
 import {
-  KinematicPredictor,
+  KalmanPointerPredictor,
+  LazyStringFilter,
   OneEuroStabilizer,
   detectScribbleErasedStrokeIds,
   simplifyInkStrokePoints,
   type StabilizeLevel,
 } from '@shared/canvas-stroke-engine'
+import { useUIStore } from '@renderer/stores/ui-store'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -655,6 +657,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     dashed: 2.5,
   })
   const [stabilizeLevel, setStabilizeLevel] = useState<StabilizeLevel>(1)
+  const [rawInputMode, setRawInputMode] = useState<boolean>(false)
   const [highlighterStraight, setHighlighterStraight] = useState<boolean>(false)
   const [shapeDashed, setShapeDashed] = useState<boolean>(false)
   const [scribbleErase, setScribbleErase] = useState<boolean>(false)
@@ -692,6 +695,15 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const [pressureStatus, setPressureStatus] = useState<'idle' | 'real' | 'simulated'>('idle')
   const [historyTick, setHistoryTick] = useState(0)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [canvasPromptPending, setCanvasPromptPending] = useState(false)
+  const mainRunStatus = useUIStore((s) => s.runState.status)
+  const mainStreamingId = useUIStore((s) => s.streamingAssistantId)
+
+  useEffect(() => {
+    if (!mainStreamingId && mainRunStatus !== 'running' && canvasPromptPending) {
+      setCanvasPromptPending(false)
+    }
+  }, [canvasPromptPending, mainRunStatus, mainStreamingId])
 
   const [dragFileOver, setDragFileOver] = useState(false)
   const [lightboxImage, setLightboxImage] = useState<{ src: string; title?: string; filePath?: string } | null>(null)
@@ -801,8 +813,10 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     rawPoints: CanvasInkPoint[]
     predictedTail?: CanvasInkPoint[]
     startTimeMs: number
+    lazyFilter: LazyStringFilter | null
     stabilizer: OneEuroStabilizer | null
-    predictor: KinematicPredictor
+    predictor: KalmanPointerPredictor
+    rawMode: boolean
     isLaser?: boolean
     straightHighlighter?: boolean
     temporaryEraser?: boolean
@@ -1035,28 +1049,87 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     return () => obs.disconnect()
   }, [])
 
-  // Resolve adaptive foreground color for 'ink' strokes based on board paper tone / theme
-  const resolvedForeground = useMemo(() => {
-    const tone = payload.background?.tone ?? 'default'
-    if (tone === 'slate') return '#f1f5f9'
-    if (tone === 'blueprint') return '#e0f2fe'
-    if (tone === 'paper') return '#1c1917'
-    if (typeof window !== 'undefined' && stageRef.current) {
-      const col = getComputedStyle(stageRef.current).color
-      if (col) return col
+  // Live multi-theme & custom OKLab theme observer (reacts immediately to light/dark switch & custom theme CSS injection)
+  const [themeEpoch, setThemeEpoch] = useState(0)
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
+    let raf: number | null = null
+    const bump = () => {
+      if (raf !== null) return
+      raf = window.requestAnimationFrame(() => {
+        raf = null
+        setThemeEpoch((n) => n + 1)
+      })
     }
-    return '#18181b'
-  }, [payload.background?.tone])
+    const rootObs = new MutationObserver(bump)
+    rootObs.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] })
+    const headObs = new MutationObserver(bump)
+    if (document.head) {
+      headObs.observe(document.head, { childList: true, subtree: true, characterData: true })
+    }
+    return () => {
+      rootObs.disconnect()
+      headObs.disconnect()
+      if (raf !== null) window.cancelAnimationFrame(raf)
+    }
+  }, [])
+
+  const themeTokens = useMemo(() => {
+    void themeEpoch
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
+      return { textPrimary: '#18181b', bgBase: '#ffffff', isDarkApp: false }
+    }
+    const root = document.documentElement
+    const cs = getComputedStyle(root)
+    const rawBg = cs.getPropertyValue('--bg-base').trim() || cs.backgroundColor || ''
+    const rawText = cs.getPropertyValue('--text-primary').trim() || cs.color || ''
+
+    const parseLum = (c: string): number | null => {
+      const hex = /^#([0-9a-f]{6}|[0-9a-f]{3})/i.exec(c)
+      if (hex) {
+        const h = hex[1].length === 3 ? hex[1].split('').map((ch) => ch + ch).join('') : hex[1]
+        const v = Number.parseInt(h, 16)
+        const r = (v >> 16) & 255
+        const g = (v >> 8) & 255
+        const b = v & 255
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+      }
+      const rgb = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(c)
+      if (rgb) {
+        return (0.2126 * Number(rgb[1]) + 0.7152 * Number(rgb[2]) + 0.0722 * Number(rgb[3])) / 255
+      }
+      return null
+    }
+
+    const bgLum = parseLum(rawBg)
+    const isDarkApp = bgLum !== null ? bgLum < 0.42 : root.classList.contains('dark')
+    const fallbackText = isDarkApp ? '#f1f5f9' : '#18181b'
+    const textLum = parseLum(rawText)
+    // Guard against uninitialized or low-contrast theme text token
+    const safeText =
+      rawText && (textLum === null || (isDarkApp ? textLum > 0.45 : textLum < 0.55)) ? rawText : fallbackText
+    return {
+      textPrimary: safeText,
+      bgBase: rawBg || (isDarkApp ? '#14161a' : '#ffffff'),
+      isDarkApp,
+    }
+  }, [themeEpoch])
 
   const isDarkSurface = useMemo(() => {
     const tone = payload.background?.tone ?? 'default'
     if (tone === 'slate' || tone === 'blueprint') return true
     if (tone === 'paper') return false
-    if (typeof document !== 'undefined') {
-      return document.documentElement.classList.contains('dark')
-    }
-    return false
-  }, [payload.background?.tone])
+    return themeTokens.isDarkApp
+  }, [payload.background?.tone, themeTokens.isDarkApp])
+
+  // Resolve adaptive foreground color for 'ink' strokes & stage text with guaranteed high contrast in every theme
+  const resolvedForeground = useMemo(() => {
+    const tone = payload.background?.tone ?? 'default'
+    if (tone === 'slate') return '#f1f5f9'
+    if (tone === 'blueprint') return '#e0f2fe'
+    if (tone === 'paper') return '#1c1917'
+    return themeTokens.textPrimary
+  }, [payload.background?.tone, themeTokens.textPrimary])
 
   // Render dry strokes onto the GPU-backed dry `<canvas>` (supports both free-board world coords and expanded-card 0..1000 coords)
   const renderDryInkCanvas = useCallback(
@@ -1629,7 +1702,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         sendImmediately,
       })
       if (res.ok) {
-        toast.success(sendImmediately ? '已将当前画布页（含笔迹截图）发送给 AI' : '已将当前画布页截图填入输入框')
+        if (sendImmediately) setCanvasPromptPending(true)
+        toast.success(sendImmediately ? '已发送至对话' : '已填入输入框')
       } else if (res.error === 'no_workspace') {
         toast.message('已填入输入框，请先选择一个项目或开启会话后发送')
       } else {
@@ -1658,7 +1732,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         sendImmediately,
       })
       if (res.ok) {
-        toast.success(sendImmediately ? '已将圈选区域发给 AI' : '已将圈选区域截图填入输入框')
+        if (sendImmediately) setCanvasPromptPending(true)
+        toast.success(sendImmediately ? '已发送至对话' : '已填入输入框')
         setLassoAskOpen(false)
         setLassoAskDraft('')
       } else if (res.error === 'no_workspace') {
@@ -1740,7 +1815,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
             ? '#181c22'
             : payload.background?.tone === 'paper'
               ? '#faf7f0'
-              : '#ffffff',
+              : themeTokens.bgBase,
     })
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
     const url = URL.createObjectURL(blob)
@@ -1750,7 +1825,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     a.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
     toast.success('已导出矢量 SVG')
-  }, [nodes, payload.background?.tone, resolvedForeground, showAiLayer, strokes, surface.id, surface.title])
+  }, [nodes, payload.background?.tone, resolvedForeground, showAiLayer, strokes, surface.id, surface.title, themeTokens.bgBase])
 
   const handleSaveAsFile = useCallback(async () => {
     try {
@@ -1910,12 +1985,19 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
     const speedScale = expandedNode ? 1 / Math.max(0.2, coordScale) : zoom / Math.max(1, dpr)
     const straightHl = isHl && highlighterStraight
+    const useRaw = rawInputMode && !isLaser && !isShape && !straightHl
+    const isMouseLike = !e.pointerType || e.pointerType === 'mouse'
+    const lazyFilter =
+      !useRaw && (tool === 'pen' || (isHl && !straightHl)) && !isLaser
+        ? LazyStringFilter.forLevel(stabilizeLevel, speedScale, isMouseLike)
+        : null
+    lazyFilter?.start(world.x, world.y)
     const stabilizer =
-      (tool === 'pen' || (isHl && !straightHl)) && !isLaser
+      !useRaw && (tool === 'pen' || (isHl && !straightHl)) && !isLaser
         ? OneEuroStabilizer.forLevel(stabilizeLevel, speedScale)
         : null
     stabilizer?.start(world.x, world.y, 0)
-    const predictor = new KinematicPredictor()
+    const predictor = new KalmanPointerPredictor()
     predictor.reset(world.x, world.y, 0)
 
     const stroke: CanvasInkStroke = {
@@ -1929,6 +2011,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       layer: 'ink',
       hasRealPressure: e.pointerType === 'pen' && p !== 0.5,
       ...(straightHl ? { straight: true } : {}),
+      ...(useRaw ? { rawInput: true } : {}),
       points: straightHl ? [firstPt, firstPt] : [firstPt],
       createdAt: Date.now(),
     }
@@ -1939,8 +2022,10 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       rawPoints: [firstPt],
       predictedTail: undefined,
       startTimeMs,
+      lazyFilter,
       stabilizer,
       predictor,
+      rawMode: useRaw,
       isLaser,
       straightHighlighter: straightHl,
     }
@@ -2296,7 +2381,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         let lastNibY = 0
         let lastP = 0.5
         let lastTipTime = 0
-        const minGateWorld = Math.min(0.6, 0.6 / Math.max(0.25, zoom))
+        const minGateWorld = state.rawMode ? 0.05 : Math.min(0.55, 0.55 / Math.max(0.25, zoom))
 
         for (const ev of list) {
           const w = screenToWorld(ev.clientX, ev.clientY)
@@ -2304,19 +2389,36 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           const tx = typeof ev.tiltX === 'number' ? Math.round(ev.tiltX) : 0
           const ty = typeof ev.tiltY === 'number' ? Math.round(ev.tiltY) : 0
           const elapsedMs = Math.max(0, (ev.timeStamp || performance.now()) - state.startTimeMs)
-          state.predictor.record(w.x, w.y, elapsedMs)
           lastNibX = w.x
           lastNibY = w.y
           lastP = p
 
-          let sx = w.x
-          let sy = w.y
+          if (state.rawMode) {
+            const prev = state.rawPoints[state.rawPoints.length - 1]
+            if (!prev || Math.abs(w.x - prev[0]) + Math.abs(w.y - prev[1]) >= minGateWorld) {
+              state.rawPoints.push(tx || ty ? [w.x, w.y, p, tx, ty] : [w.x, w.y, p])
+            }
+            continue
+          }
+
+          state.predictor.record(w.x, w.y, elapsedMs)
+          let fx = w.x
+          let fy = w.y
+          if (state.lazyFilter) {
+            const pulled = state.lazyFilter.step(fx, fy)
+            fx = pulled.x
+            fy = pulled.y
+          }
+          let sx = fx
+          let sy = fy
           if (state.stabilizer) {
-            const st = state.stabilizer.step(w.x, w.y, elapsedMs)
+            const st = state.stabilizer.step(fx, fy, elapsedMs)
             sx = round1(st.x)
             sy = round1(st.y)
             lastTipTime = st.tipTimeMs
           } else {
+            sx = round1(fx)
+            sy = round1(fy)
             lastTipTime = elapsedMs
           }
 
@@ -2325,63 +2427,67 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
             state.rawPoints.push(tx || ty ? [sx, sy, p, tx, ty] : [sx, sy, p])
           }
         }
-        // Keep laser trail crisp & bounded (sliding 42-point comet tail while moving)
+        // Keep laser trail crisp & bounded (sliding 48-point comet tail while moving)
         if (state.isLaser && state.rawPoints.length > 48) {
           state.rawPoints.splice(0, state.rawPoints.length - 48)
         }
         state.stroke.points = state.rawPoints
         state.stroke.hasRealPressure = detectRealPressure(state.rawPoints, state.pointerType)
 
-        // Build provisional zero-lag predicted tip: OS/Chromium `getPredictedEvents()` + stabilizer catch-up bridge
-        const steadyLast = state.rawPoints[state.rawPoints.length - 1]
-        const osPredicted =
-          typeof native.getPredictedEvents === 'function' ? native.getPredictedEvents() : []
-        const tail: CanvasInkPoint[] = []
-        const bridge = state.predictor.predictBridge({
-          steadyX: steadyLast[0],
-          steadyY: steadyLast[1],
-          nibX: lastNibX,
-          nibY: lastNibY,
-          pressure: lastP,
-          tipTimeMs: lastTipTime,
-          horizonMs: osPredicted.length > 0 ? 0 : 12,
-          maxLookaheadWorld: 18 / Math.max(0.35, zoom),
-        })
-        for (const bp of bridge) {
-          tail.push([round1(bp.x), round1(bp.y), round3(bp.pressure)])
-        }
-        if (osPredicted.length > 0) {
-          for (const pev of osPredicted.slice(0, 2)) {
-            const pw = screenToWorld(pev.clientX, pev.clientY)
-            if (Math.hypot(pw.x - lastNibX, pw.y - lastNibY) <= 22 / Math.max(0.35, zoom)) {
-              tail.push([round1(pw.x), round1(pw.y), round3(Math.max(0.12, lastP * 0.85))])
+        if (state.rawMode) {
+          state.predictedTail = undefined
+        } else {
+          // Build provisional zero-lag predicted tip: Chromium 3-state KalmanPredictor + OS `getPredictedEvents()`
+          const steadyLast = state.rawPoints[state.rawPoints.length - 1]
+          const osPredicted =
+            typeof native.getPredictedEvents === 'function' ? native.getPredictedEvents() : []
+          const tail: CanvasInkPoint[] = []
+          const bridge = state.predictor.predictBridge({
+            steadyX: steadyLast[0],
+            steadyY: steadyLast[1],
+            nibX: lastNibX,
+            nibY: lastNibY,
+            pressure: lastP,
+            tipTimeMs: lastTipTime,
+            horizonMs: osPredicted.length > 0 ? 4 : 14,
+            maxLookaheadWorld: 20 / Math.max(0.35, zoom),
+          })
+          for (const bp of bridge) {
+            tail.push([round1(bp.x), round1(bp.y), round3(bp.pressure)])
+          }
+          if (osPredicted.length > 0) {
+            for (const pev of osPredicted.slice(0, 2)) {
+              const pw = screenToWorld(pev.clientX, pev.clientY)
+              if (Math.hypot(pw.x - lastNibX, pw.y - lastNibY) <= 22 / Math.max(0.35, zoom)) {
+                tail.push([round1(pw.x), round1(pw.y), round3(Math.max(0.12, lastP * 0.85))])
+              }
             }
           }
-        }
-        state.predictedTail = tail.length > 0 ? tail : undefined
+          state.predictedTail = tail.length > 0 ? tail : undefined
 
-        // 280ms Hold-to-Snap geometric & cubic curve recognizer (for both pen & highlighter, skipped for laser)
-        if (!state.isLaser && state.rawPoints.length >= 8) {
-          const holdToleranceWorld = 5 / Math.max(0.25, zoom)
-          if (
-            !state.holdAnchor ||
-            Math.hypot(lastNibX - state.holdAnchor.x, lastNibY - state.holdAnchor.y) > holdToleranceWorld
-          ) {
-            state.holdAnchor = { x: lastNibX, y: lastNibY }
-            if (holdSnapTimerRef.current !== null) window.clearTimeout(holdSnapTimerRef.current)
-            holdSnapTimerRef.current = window.setTimeout(() => {
-              holdSnapTimerRef.current = null
-              const cur = activeInkRef.current
-              if (!cur || cur !== state || cur.snappedToShape || cur.isLaser) return
-              const recognized = recognizeFreehandShape(cur.rawPoints)
-              if (!recognized) return
-              const snapped = shapeToInkStroke(cur.stroke, recognized)
-              cur.stroke = snapped
-              cur.snappedToShape = true
-              cur.predictedTail = undefined
-              cur.rawPoints = snapped.points.slice()
-              renderWetStroke(cur.stroke)
-            }, 280)
+          // 280ms Hold-to-Snap geometric & cubic curve recognizer (disabled when rawInputMode is ON)
+          if (!state.isLaser && state.rawPoints.length >= 8) {
+            const holdToleranceWorld = 5 / Math.max(0.25, zoom)
+            if (
+              !state.holdAnchor ||
+              Math.hypot(lastNibX - state.holdAnchor.x, lastNibY - state.holdAnchor.y) > holdToleranceWorld
+            ) {
+              state.holdAnchor = { x: lastNibX, y: lastNibY }
+              if (holdSnapTimerRef.current !== null) window.clearTimeout(holdSnapTimerRef.current)
+              holdSnapTimerRef.current = window.setTimeout(() => {
+                holdSnapTimerRef.current = null
+                const cur = activeInkRef.current
+                if (!cur || cur !== state || cur.snappedToShape || cur.isLaser || cur.rawMode) return
+                const recognized = recognizeFreehandShape(cur.rawPoints)
+                if (!recognized) return
+                const snapped = shapeToInkStroke(cur.stroke, recognized)
+                cur.stroke = snapped
+                cur.snappedToShape = true
+                cur.predictedTail = undefined
+                cur.rawPoints = snapped.points.slice()
+                renderWetStroke(cur.stroke)
+              }, 280)
+            }
           }
         }
 
@@ -2602,8 +2708,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       activeInkRef.current = null
       state.predictedTail = undefined
 
-      // Land final physical nib coordinate cleanly if 1-Euro stabilizer was trailing slightly
-      if (e && !state.snappedToShape && !state.straightHighlighter && state.stabilizer?.moved) {
+      // Land final physical nib coordinate cleanly if stabilizer/string filter was trailing slightly
+      if (e && !state.rawMode && !state.snappedToShape && !state.straightHighlighter && (state.stabilizer?.moved || state.lazyFilter)) {
         const endW = screenToWorld(e.clientX, e.clientY)
         const endP = e.pressure > 0 ? round3(e.pressure) : 0.5
         state.rawPoints.push([endW.x, endW.y, endP])
@@ -2646,8 +2752,9 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         : detectRealPressure(state.rawPoints, state.pointerType)
       setPressureStatus(hasReal ? 'real' : 'simulated')
 
-      // Scribble-to-erase check (xnotes 5-pass sharp scribble over existing ink)
+      // Scribble-to-erase check (skipped when rawMode is active)
       if (
+        !state.rawMode &&
         scribbleErase &&
         !state.snappedToShape &&
         state.stroke.tool === 'pen' &&
@@ -2676,14 +2783,16 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
 
       const drawScale = expandedNode ? 1 : 1 / Math.max(0.25, zoom)
       const finalPoints =
-        !state.snappedToShape && !state.straightHighlighter && (state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter')
-          ? simplifyInkStrokePoints(state.rawPoints, {
-              brush: state.stroke.brush ?? 'gel',
-              size: state.stroke.size,
-              hasRealPressure: hasReal,
-              scale: drawScale,
-            })
-          : state.stroke.points
+        state.rawMode
+          ? state.rawPoints
+          : !state.snappedToShape && !state.straightHighlighter && (state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter')
+            ? simplifyInkStrokePoints(state.rawPoints, {
+                brush: state.stroke.brush ?? 'gel',
+                size: state.stroke.size,
+                hasRealPressure: hasReal,
+                scale: drawScale,
+              })
+            : state.stroke.points
       if (finalPoints.length >= 1) {
         const finalized = normalizeInkStroke({
           ...state.stroke,
@@ -3430,8 +3539,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                   }
                 }}
                 className={cn(
-                  'group/card absolute flex flex-col overflow-visible rounded-xl border bg-[var(--bg-base)] shadow-[var(--composer-shell-shadow)] transition-shadow',
-                  selected ? 'z-20 border-foreground/45 ring-2 ring-foreground/15' : cn('z-10', TONE_CARD_ACCENT[tone]),
+                  'group/card absolute flex flex-col overflow-visible rounded-xl border bg-[var(--bg-base)] text-[var(--text-primary)] shadow-[var(--composer-shell-shadow)] transition-shadow',
+                  selected ? 'z-20 border-[var(--text-primary)]/45 ring-2 ring-[var(--text-primary)]/15' : cn('z-10', TONE_CARD_ACCENT[tone]),
                 )}
               >
                 <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl">
@@ -3629,14 +3738,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                     ) : node.type === 'diagram' ? (
                       <div
                         data-canvas-scrollable="true"
-                        className="studio-thin-scroll flex h-full items-center justify-center overflow-auto bg-[var(--bg-1)]/35 p-2.5"
+                        className="studio-thin-scroll flex h-full items-center justify-center overflow-auto bg-[var(--bg-1)]/35 p-2.5 text-[var(--text-primary)]"
                         onPointerDown={(e) => {
                           if (e.button === 0 && !e.ctrlKey && !spacePressed && toolMode === 'select') e.stopPropagation()
                         }}
                       >
                         {node.diagramFormat === 'svg' ? (
                           <div
-                            className="h-full w-full [&_svg]:h-full [&_svg]:w-full [&_svg]:object-contain"
+                            className="h-full w-full text-[var(--text-primary)] [&_svg]:h-full [&_svg]:w-full [&_svg]:object-contain [&_svg]:text-current"
                             dangerouslySetInnerHTML={{ __html: sanitizeHtml(node.code || '') }}
                           />
                         ) : (
@@ -3814,30 +3923,29 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                 data-lasso-toolbar="true"
                 onPointerDown={(e) => e.stopPropagation()}
                 style={{ transform: `scale(${1 / zoom})`, transformOrigin: 'bottom left' }}
-                className="absolute -top-9 left-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-border/75 bg-background/96 px-1.5 py-1 text-[11px] text-foreground shadow-xl backdrop-blur-md"
+                className="absolute -top-9 left-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-[color:var(--border-base)] bg-[var(--bg-base)]/96 px-1.5 py-1 text-[11px] text-[var(--text-primary)] shadow-xl backdrop-blur-md"
               >
-                <span className="px-1 text-[10px] text-foreground-secondary">
-                  已圈选 {selectedIds.length}卡 / {selectedStrokeIds.length}笔
+                <span className="px-1 text-[10px] text-[var(--text-secondary)]">
+                  已选 {selectedIds.length + selectedStrokeIds.length} 项
                 </span>
                 <button
                   type="button"
                   onClick={() =>
                     void handleSendLassoRegionToAi(
-                      '请仔细查看我圈选的这部分画布区域（含底图与手写笔迹），批改/解答或针对性点评，并按需用 canvas_update 把批注回写到画布旁侧。',
+                      '查看圈选的画板区域（含底图与手写笔迹），检查推导或给出解答建议，并按需用 canvas_update 将批注写回空白处。',
                       true,
                     )
                   }
-                  className="inline-flex h-6 items-center gap-1 rounded-md bg-foreground px-2 text-[10.5px] font-medium text-background hover:opacity-90"
+                  className="inline-flex h-6 items-center gap-1 rounded-md bg-[var(--text-primary)] px-2 text-[10.5px] font-medium text-[var(--bg-base)] hover:opacity-90"
                 >
-                  <Sparkles className="h-3 w-3" />
-                  <span>发给 AI</span>
+                  <span>提问</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLassoAskOpen((v) => !v)}
-                  className="h-6 rounded-md border border-border/70 px-1.5 text-[10.5px] text-foreground-secondary hover:text-foreground"
+                  className="h-6 rounded-md border border-[color:var(--border-base)] px-1.5 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 >
-                  追问…
+                  输入…
                 </button>
                 <button
                   type="button"
@@ -3874,8 +3982,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                     autoFocus
                     value={lassoAskDraft}
                     onChange={(e) => setLassoAskDraft(e.target.value)}
-                    placeholder="对圈选区域提问，回车直发 AI…"
-                    className="h-6 min-w-0 flex-1 rounded border border-border/70 bg-[var(--bg-1)] px-2 text-[11px] text-foreground outline-none"
+                    placeholder="输入问题或说明，回车发送…"
+                    className="h-6 min-w-0 flex-1 rounded border border-[color:var(--border-base)] bg-[var(--bg-1)] px-2 text-[11px] text-[var(--text-primary)] outline-none"
                   />
                   <button
                     type="submit"
@@ -3903,11 +4011,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                 <button
                   type="button"
                   onClick={() => setExpandedNodeId(null)}
-                  aria-label="缩回空间画板"
-                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-border/70 bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-[var(--bg-hover)]"
+                  aria-label="返回画板"
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-[color:var(--border-base)] bg-[var(--bg-base)] px-2 text-[11px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
                 >
                   <ArrowLeft className="h-3 w-3" />
-                  <span>缩回画板</span>
+                  <span>返回画板</span>
                 </button>
                 <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
                   <NodeTypeGlyph type={expandedNode.type} />
@@ -4111,20 +4219,27 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           />
         ) : null}
 
-        {/* Empty board guidance */}
+        {/* Empty board guidance (contrasted against actual paper/theme surface) */}
         {nodes.length === 0 && strokes.length === 0 && (payload.pages?.length ?? 0) === 0 ? (
-          <div className="canvas-hide-on-capture pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-6 text-center">
-            <div className="text-[13px] font-medium text-foreground">空白画板</div>
-            <p className="max-w-[320px] text-[11.5px] leading-relaxed text-foreground-secondary">
+          <div
+            style={{ color: resolvedForeground }}
+            className="canvas-hide-on-capture pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-6 text-center"
+          >
+            <div className="text-[13px] font-medium opacity-90">空白画板</div>
+            <p className="max-w-[320px] text-[11.5px] leading-relaxed opacity-60">
               拖入或粘贴图片、按 P 书写、按 L 圈选提问；中键或双指平移缩放。
             </p>
           </div>
         ) : null}
 
-        {/* Non-intrusive top-right AI activity + `.canvas.json` save pill */}
-        <BoardTopStatusOverlay filePath={payload.filePath} saveState={saveState} />
+        {/* Quiet transient status overlay (hidden in default idle state) */}
+        <BoardTopStatusOverlay
+          filePath={payload.filePath}
+          saveState={saveState}
+          canvasPromptPending={canvasPromptPending}
+        />
 
-        {/* Floating engineering bottom HUD */}
+        {/* Draggable & collapsible floating tool dock */}
         <BoardFloatingHud
           surfaceId={surface.id}
           toolMode={toolMode}
@@ -4134,6 +4249,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           onInkBrushChange={setInkBrush}
           stabilizeLevel={stabilizeLevel}
           onStabilizeLevelChange={setStabilizeLevel}
+          rawInputMode={rawInputMode}
+          onRawInputModeChange={setRawInputMode}
           highlighterStraight={highlighterStraight}
           onHighlighterStraightChange={setHighlighterStraight}
           shapeDashed={shapeDashed}

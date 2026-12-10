@@ -24,10 +24,10 @@ describe('canvas follows the UI language', () => {
   })
 
   it.each([
-    ['en', 'The canvas is empty', 'New spatial board'],
-    ['ru', 'Холст пуст', 'Новая пространственная доска'],
-    ['zh', '画布为空', '新建空间画板'],
-    ['ja', 'キャンバスは空です', '新しい空間ボード'],
+    ['en', 'The canvas is empty', 'New board'],
+    ['ru', 'Холст пуст', 'Новая доска'],
+    ['zh', '画布为空', '新建画板'],
+    ['ja', 'キャンバスは空です', '新しいボード'],
   ] as const)('renders the streamlined empty canvas in %s', async (lng, emptyTitle, primaryButton) => {
     await i18n.changeLanguage(lng)
     render(<CanvasPanel />)

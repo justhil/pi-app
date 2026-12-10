@@ -35,6 +35,7 @@ export const CanvasStrokeSchema = z
     layer: CanvasInkLayerSchema.optional(),
     hasRealPressure: z.boolean().optional(),
     straight: z.boolean().optional(),
+    rawInput: z.boolean().optional(),
     points: z.array(z.array(z.number()).min(3).max(5)).max(16_384),
     bbox: CanvasStrokeBBoxSchema.optional(),
     createdAt: z.number().int().nonnegative().optional(),

@@ -14,6 +14,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,9 +27,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -54,9 +59,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -230,12 +239,25 @@ fun CanvasScreen(
         )
     }
     var stabilizeLevel by rememberSaveable { mutableIntStateOf(0) }
+    var rawInputMode by rememberSaveable { mutableStateOf(false) }
     var highlighterStraight by rememberSaveable { mutableStateOf(false) }
     var shapeDashed by rememberSaveable { mutableStateOf(false) }
     var eraserMode by rememberSaveable { mutableStateOf("stroke") }
     var eraserRadius by rememberSaveable { mutableStateOf(22f) }
     var scribbleErase by rememberSaveable { mutableStateOf(false) }
     var showSubDock by rememberSaveable { mutableStateOf(true) }
+    var dockCollapsed by rememberSaveable { mutableStateOf(false) }
+    var dockHasCustomPos by rememberSaveable { mutableStateOf(false) }
+    var dockRx by rememberSaveable { mutableFloatStateOf(0.5f) }
+    var dockRy by rememberSaveable { mutableFloatStateOf(0.92f) }
+    var dockSize by remember { mutableStateOf(IntSize.Zero) }
+    var canvasAskPending by remember { mutableStateOf(false) }
+
+    LaunchedEffect(aiRunning) {
+        if (!aiRunning && canvasAskPending) {
+            canvasAskPending = false
+        }
+    }
     var inkColorHex by rememberSaveable { mutableStateOf("ink") }
     var highlighterColorHex by rememberSaveable { mutableStateOf("#FACC15") }
     var highlighterSize by rememberSaveable { mutableStateOf(22f) }
@@ -863,6 +885,9 @@ fun CanvasScreen(
                 imageMime = "image/webp",
             )
             busyStatus = null
+            if (outcome !is dev.pi.remote.app.data.SendOutcome.Queued) {
+                canvasAskPending = true
+            }
             toastBanner = if (outcome is dev.pi.remote.app.data.SendOutcome.Queued) {
                 "离线暂存，重连后发送"
             } else {
@@ -944,7 +969,7 @@ fun CanvasScreen(
                 }
             }
 
-            if (aiRunning || busyStatus != null) {
+            if (busyStatus != null || (canvasAskPending && aiRunning)) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -1047,6 +1072,7 @@ fun CanvasScreen(
                     onSelectionChange = { selection = it },
                     inkBrush = inkBrush,
                     stabilizePreset = stabilizePreset,
+                    rawInputMode = rawInputMode,
                     highlighterStraight = highlighterStraight,
                     shapeDashed = shapeDashed,
                     eraserMode = eraserMode,
@@ -1144,13 +1170,39 @@ fun CanvasScreen(
                     modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
                 )
 
-                // Floating Bottom Engineering Tool Dock
+                // Draggable & Collapsible Floating Tool Dock (viewport-clamped across rotations)
+                val densityPx = LocalDensity.current.density
+                val marginPx = (10f * densityPx).roundToInt()
+                val dw = dockSize.width.coerceAtLeast((80f * densityPx).roundToInt())
+                val dh = dockSize.height.coerceAtLeast((44f * densityPx).roundToInt())
+                val sw = stageSize.width
+                val sh = stageSize.height
+                val openSubBelow = dockHasCustomPos && dockRy < 0.38f
+
+                val dockModifier = if (dockHasCustomPos && sw > dw + marginPx * 2 && sh > dh + marginPx * 2) {
+                    val cx = (dockRx * sw).roundToInt().coerceIn(marginPx + dw / 2, sw - marginPx - dw / 2)
+                    val cy = (dockRy * sh).roundToInt().coerceIn(marginPx + dh / 2, sh - marginPx - dh / 2)
+                    Modifier
+                        .widthIn(max = ((sw - marginPx * 2) / densityPx).dp)
+                        .onSizeChanged { dockSize = it }
+                        .offset { IntOffset(cx - dw / 2, cy - dh / 2) }
+                } else {
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                        .onSizeChanged { dockSize = it }
+                }
+
                 BottomCanvasToolDock(
                     activeTool = activeTool,
                     lastShapeTool = lastShapeTool,
+                    collapsed = dockCollapsed,
+                    openSubBelow = openSubBelow,
                     showSubDock = showSubDock,
                     inkBrush = inkBrush,
                     stabilizeLevel = stabilizeLevel,
+                    rawInputMode = rawInputMode,
                     highlighterStraight = highlighterStraight,
                     eraserMode = eraserMode,
                     eraserRadius = eraserRadius,
@@ -1159,6 +1211,25 @@ fun CanvasScreen(
                     strokeSize = currentWidth,
                     penOnlyDraw = penOnlyDraw,
                     canWrite = canWrite,
+                    onToggleCollapsed = { dockCollapsed = !dockCollapsed },
+                    onDragDelta = { dxPx, dyPx ->
+                        if (sw > 80 && sh > 80) {
+                            if (!dockHasCustomPos) {
+                                dockRx = 0.5f
+                                dockRy = ((sh - dh / 2f - 16f * densityPx) / sh).coerceIn(0.08f, 0.95f)
+                                dockHasCustomPos = true
+                            }
+                            val nextCx = (dockRx * sw + dxPx).coerceIn((marginPx + dw / 2).toFloat(), (sw - marginPx - dw / 2).coerceAtLeast(marginPx + dw / 2).toFloat())
+                            val nextCy = (dockRy * sh + dyPx).coerceIn((marginPx + dh / 2).toFloat(), (sh - marginPx - dh / 2).coerceAtLeast(marginPx + dh / 2).toFloat())
+                            dockRx = (nextCx / sw).coerceIn(0.02f, 0.98f)
+                            dockRy = (nextCy / sh).coerceIn(0.02f, 0.98f)
+                        }
+                    },
+                    onResetPosition = {
+                        dockHasCustomPos = false
+                        dockRx = 0.5f
+                        dockRy = 0.92f
+                    },
                     onSelectTool = { t ->
                         if (t != MobileCanvasTool.SELECT && t != MobileCanvasTool.LASSO && t != MobileCanvasTool.HAND) {
                             selection = null
@@ -1174,6 +1245,10 @@ fun CanvasScreen(
                     onOpenShapeMenu = { shapePickerOpen = true },
                     onSelectBrush = { inkBrush = it },
                     onSelectStabilize = { stabilizeLevel = it },
+                    onToggleRawInput = {
+                        rawInputMode = !rawInputMode
+                        toastBanner = if (rawInputMode) "原生输入：已关闭平滑、预测与自动规整" else "已恢复笔迹优化"
+                    },
                     onToggleHlStraight = { highlighterStraight = !highlighterStraight },
                     onSelectEraserMode = { eraserMode = it },
                     onSelectEraserRadius = { eraserRadius = it },
@@ -1190,10 +1265,7 @@ fun CanvasScreen(
                         toastBanner = if (nextPenOnly) "仅手写笔：手指平移与点选" else "已开启手指绘画"
                     },
                     onOpenInsert = { insertSheetOpen = true },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = dockModifier,
                 )
             }
         }
@@ -1874,9 +1946,12 @@ private fun SheetActionCard(
 private fun BottomCanvasToolDock(
     activeTool: MobileCanvasTool,
     lastShapeTool: MobileCanvasTool,
+    collapsed: Boolean,
+    openSubBelow: Boolean,
     showSubDock: Boolean,
     inkBrush: String,
     stabilizeLevel: Int,
+    rawInputMode: Boolean,
     highlighterStraight: Boolean,
     eraserMode: String,
     eraserRadius: Float,
@@ -1885,10 +1960,14 @@ private fun BottomCanvasToolDock(
     strokeSize: Float,
     penOnlyDraw: Boolean,
     canWrite: Boolean,
+    onToggleCollapsed: () -> Unit,
+    onDragDelta: (Float, Float) -> Unit,
+    onResetPosition: () -> Unit,
     onSelectTool: (MobileCanvasTool) -> Unit,
     onOpenShapeMenu: () -> Unit,
     onSelectBrush: (String) -> Unit,
     onSelectStabilize: (Int) -> Unit,
+    onToggleRawInput: () -> Unit,
     onToggleHlStraight: () -> Unit,
     onSelectEraserMode: (String) -> Unit,
     onSelectEraserRadius: (Float) -> Unit,
@@ -1899,14 +1978,19 @@ private fun BottomCanvasToolDock(
     onOpenInsert: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Pi.c.bg.copy(alpha = 0.96f))
-            .border(1.dp, Pi.c.line, RoundedCornerShape(14.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
+    val activeIcon = when (activeTool) {
+        MobileCanvasTool.SELECT -> PiIcons.Pointer
+        MobileCanvasTool.HAND -> PiIcons.Hand
+        MobileCanvasTool.HIGHLIGHTER -> PiIcons.Highlighter
+        MobileCanvasTool.LASER -> PiIcons.Sparkles
+        MobileCanvasTool.ERASER -> PiIcons.Eraser
+        MobileCanvasTool.LASSO -> PiIcons.Lasso
+        else -> if (activeTool.isGeometricShape) PiIcons.Shapes else PiIcons.Pencil
+    }
+
+    @Composable
+    fun SubDockContent() {
+        if (collapsed) return
         if (canWrite && showSubDock && activeTool == MobileCanvasTool.PEN) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1917,12 +2001,21 @@ private fun BottomCanvasToolDock(
                     SubDockChip(label = label, selected = inkBrush == id) { onSelectBrush(id) }
                 }
                 Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
-                Text("防抖", style = Pi.t.small.copy(color = Pi.c.fg3))
-                for (st in CanvasStrokeEngine.StabilizePreset.entries) {
-                    SubDockChip(label = st.label, selected = stabilizeLevel == st.level) {
-                        onSelectStabilize(st.level)
+                if (!rawInputMode) {
+                    Text("防抖", style = Pi.t.small.copy(color = Pi.c.fg3))
+                    for (st in CanvasStrokeEngine.StabilizePreset.entries) {
+                        SubDockChip(label = st.label, selected = stabilizeLevel == st.level) {
+                            onSelectStabilize(st.level)
+                        }
                     }
+                    Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
                 }
+                SubDockChip(
+                    label = "原生输入",
+                    selected = rawInputMode,
+                    activeTint = Pi.c.blue,
+                    onClick = onToggleRawInput,
+                )
             }
         }
 
@@ -1989,65 +2082,138 @@ private fun BottomCanvasToolDock(
                 if (activeTool == MobileCanvasTool.HIGHLIGHTER) {
                     Box(Modifier.width(1.dp).height(15.dp).background(Pi.c.line))
                     SubDockChip("直线", highlighterStraight, activeTint = Pi.c.blue) { onToggleHlStraight() }
+                    SubDockChip("原生输入", rawInputMode, activeTint = Pi.c.blue) { onToggleRawInput() }
                 }
             }
         }
+    }
 
-        // Primary Tools Row (`Select` · `Hand` · `Pen` · `Highlighter` · `Shape` · `Eraser` · `Lasso` · `Laser` · `StylusLock` · `+Insert`)
+    @Composable
+    fun PrimaryToolsRow() {
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            ToolDockButton(PiIcons.Pointer, "选择", activeTool == MobileCanvasTool.SELECT) {
-                onSelectTool(MobileCanvasTool.SELECT)
-            }
-            ToolDockButton(PiIcons.Hand, "平移", activeTool == MobileCanvasTool.HAND) {
-                onSelectTool(MobileCanvasTool.HAND)
-            }
-            if (canWrite) {
-                ToolDockButton(PiIcons.Pencil, "画笔", activeTool == MobileCanvasTool.PEN) {
-                    onSelectTool(MobileCanvasTool.PEN)
-                }
-                ToolDockButton(PiIcons.Highlighter, "荧光笔", activeTool == MobileCanvasTool.HIGHLIGHTER) {
-                    onSelectTool(MobileCanvasTool.HIGHLIGHTER)
-                }
-                ToolDockButton(
-                    icon = PiIcons.Shapes,
-                    label = "图形",
-                    selected = activeTool.isGeometricShape,
-                    onClick = {
-                        if (activeTool.isGeometricShape) onOpenShapeMenu() else onSelectTool(lastShapeTool)
+            // 6-dot tactile drag grip (drag to move dock anywhere; double-tap to reset to bottom-center)
+            Column(
+                modifier = Modifier
+                    .size(width = 20.dp, height = 36.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = { onResetPosition() })
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            onDragDelta(dragAmount.x, dragAmount.y)
+                        }
                     },
-                )
-                ToolDockButton(PiIcons.Eraser, "橡皮", activeTool == MobileCanvasTool.ERASER) {
-                    onSelectTool(MobileCanvasTool.ERASER)
+                verticalArrangement = Arrangement.spacedBy(3.5.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                repeat(3) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.5.dp)) {
+                        Box(Modifier.size(2.5.dp).clip(CircleShape).background(Pi.c.fg3))
+                        Box(Modifier.size(2.5.dp).clip(CircleShape).background(Pi.c.fg3))
+                    }
                 }
-                ToolDockButton(PiIcons.Lasso, "套索", activeTool == MobileCanvasTool.LASSO) {
-                    onSelectTool(MobileCanvasTool.LASSO)
-                }
-                ToolDockButton(
-                    icon = PiIcons.Sparkles,
-                    label = "激光",
-                    selected = activeTool == MobileCanvasTool.LASER,
-                    selectedBg = Pi.c.bad,
-                ) {
-                    onSelectTool(MobileCanvasTool.LASER)
-                }
-                Box(Modifier.width(1.dp).height(18.dp).background(Pi.c.line))
-                ToolDockButton(
-                    icon = PiIcons.Lock,
-                    label = stringResource(R.string.canvas_pen_only),
-                    selected = penOnlyDraw,
-                    onClick = onTogglePenOnly,
-                )
-                ToolDockButton(
-                    icon = PiIcons.Plus,
-                    label = stringResource(R.string.canvas_add_page),
-                    selected = false,
-                    onClick = onOpenInsert,
-                )
             }
+
+            if (collapsed) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Pi.c.surface)
+                        .clickable(onClick = onToggleCollapsed)
+                        .padding(horizontal = 9.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PiIcon(activeIcon, if (activeTool == MobileCanvasTool.LASER) Pi.c.bad else Pi.c.fg, 17.dp, contentDescription = "展开工具栏")
+                    if (activeTool.isFreehandInk) {
+                        val dotCol = if (inkColorHex == "ink") Pi.c.fg else runCatching { Color(android.graphics.Color.parseColor(inkColorHex)) }.getOrDefault(Pi.c.fg)
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(dotCol))
+                    }
+                    PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 14.dp)
+                }
+            } else {
+                ToolDockButton(PiIcons.Pointer, "选择", activeTool == MobileCanvasTool.SELECT) {
+                    onSelectTool(MobileCanvasTool.SELECT)
+                }
+                ToolDockButton(PiIcons.Hand, "平移", activeTool == MobileCanvasTool.HAND) {
+                    onSelectTool(MobileCanvasTool.HAND)
+                }
+                if (canWrite) {
+                    ToolDockButton(PiIcons.Pencil, "画笔", activeTool == MobileCanvasTool.PEN) {
+                        onSelectTool(MobileCanvasTool.PEN)
+                    }
+                    ToolDockButton(PiIcons.Highlighter, "荧光笔", activeTool == MobileCanvasTool.HIGHLIGHTER) {
+                        onSelectTool(MobileCanvasTool.HIGHLIGHTER)
+                    }
+                    ToolDockButton(
+                        icon = PiIcons.Shapes,
+                        label = "图形",
+                        selected = activeTool.isGeometricShape,
+                        onClick = {
+                            if (activeTool.isGeometricShape) onOpenShapeMenu() else onSelectTool(lastShapeTool)
+                        },
+                    )
+                    ToolDockButton(PiIcons.Eraser, "橡皮", activeTool == MobileCanvasTool.ERASER) {
+                        onSelectTool(MobileCanvasTool.ERASER)
+                    }
+                    ToolDockButton(PiIcons.Lasso, "套索", activeTool == MobileCanvasTool.LASSO) {
+                        onSelectTool(MobileCanvasTool.LASSO)
+                    }
+                    ToolDockButton(
+                        icon = PiIcons.Sparkles,
+                        label = "激光",
+                        selected = activeTool == MobileCanvasTool.LASER,
+                        selectedBg = Pi.c.bad,
+                    ) {
+                        onSelectTool(MobileCanvasTool.LASER)
+                    }
+                    Box(Modifier.width(1.dp).height(18.dp).background(Pi.c.line))
+                    ToolDockButton(
+                        icon = PiIcons.Lock,
+                        label = stringResource(R.string.canvas_pen_only),
+                        selected = penOnlyDraw,
+                        onClick = onTogglePenOnly,
+                    )
+                    ToolDockButton(
+                        icon = PiIcons.Plus,
+                        label = stringResource(R.string.canvas_add_page),
+                        selected = false,
+                        onClick = onOpenInsert,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(width = 28.dp, height = 38.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleCollapsed),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PiIcon(PiIcons.ChevronLeft, Pi.c.fg3, 15.dp, contentDescription = "收起工具栏")
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Pi.c.bg.copy(alpha = 0.96f))
+            .border(1.dp, Pi.c.line, RoundedCornerShape(14.dp))
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (openSubBelow) {
+            PrimaryToolsRow()
+            SubDockContent()
+        } else {
+            SubDockContent()
+            PrimaryToolsRow()
         }
     }
 }
