@@ -5,8 +5,10 @@ import type {
   CanvasBoardBackground,
   CanvasBoardBackgroundPattern,
   CanvasBoardPaperTone,
+  CanvasInkBrush,
   CanvasInkTool,
 } from '@shared/canvas-types'
+import { STABILIZE_PRESETS, type StabilizeLevel } from '@shared/canvas-stroke-engine'
 import {
   AlertTriangle,
   ArrowRight,
@@ -48,16 +50,18 @@ export type BoardToolId =
   | 'lasso'
   | 'pen'
   | 'highlighter'
+  | 'laser'
   | 'line'
   | 'arrow'
   | 'rect'
   | 'ellipse'
   | 'eraser'
 
-export function isInkDrawingTool(tool: BoardToolId): tool is CanvasInkTool {
+export function isInkDrawingTool(tool: BoardToolId): tool is CanvasInkTool | 'laser' {
   return (
     tool === 'pen' ||
     tool === 'highlighter' ||
+    tool === 'laser' ||
     tool === 'line' ||
     tool === 'arrow' ||
     tool === 'rect' ||
@@ -140,6 +144,24 @@ function StylusOnlyGlyph({ className }: { className?: string }) {
   )
 }
 
+function LaserPointerGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      <circle cx="11.2" cy="4.8" r="2.1" />
+      <path d="M11.2 1.5v1.1M14.5 4.8h-1.1M13.5 2.5l-.8.8M3 13l6.5-6.5" />
+    </svg>
+  )
+}
+
+const PEN_BRUSH_OPTIONS: readonly { id: Exclude<CanvasInkBrush, 'laser'>; label: string; hint: string }[] = [
+  { id: 'gel', label: '压感', hint: '标准压感钢笔（Logistic 压感曲线 + 圆润收笔）' },
+  { id: 'fountain', label: '斜尖', hint: '35° 扁尖书法钢笔（按运笔方向角自然粗细变化）' },
+  { id: 'speed', label: '走珠', hint: '速写走珠笔（运笔越快线条越锋利，无压感设备亦有笔锋）' },
+  { id: 'taper', label: '毛笔', hint: '秀丽毛笔（起笔饱满、收笔顺滑出锋）' },
+  { id: 'fineliner', label: '针管', hint: '等宽工程针管笔（恒定线宽，适合坐标轴与框图）' },
+  { id: 'dashed', label: '虚线', hint: '虚线辅助线笔（支持手绘与停顿自动拉直几何辅助线）' },
+]
+
 function PaperPatternGlyph({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" className={className} aria-hidden>
@@ -177,6 +199,16 @@ export interface BoardHudProps {
   onToolModeChange: (tool: BoardToolId) => void
 
   // Brush & Eraser config
+  inkBrush: Exclude<CanvasInkBrush, 'laser'>
+  onInkBrushChange: (brush: Exclude<CanvasInkBrush, 'laser'>) => void
+  stabilizeLevel: StabilizeLevel
+  onStabilizeLevelChange: (level: StabilizeLevel) => void
+  highlighterStraight: boolean
+  onHighlighterStraightChange: (straight: boolean) => void
+  shapeDashed: boolean
+  onShapeDashedChange: (dashed: boolean) => void
+  scribbleErase: boolean
+  onScribbleEraseChange: (enabled: boolean) => void
   inkColor: string
   onInkColorChange: (color: string) => void
   inkSize: number
@@ -275,10 +307,32 @@ export function BoardFloatingHud(props: BoardHudProps) {
     >
       {/* Secondary contextual popover above main dock */}
       {openDrawer === 'brush' ? (
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-background/96 px-3 py-2 text-[11px] text-foreground shadow-xl backdrop-blur-md">
-          <span className="font-medium text-foreground-secondary">
-            {props.toolMode === 'highlighter' ? '荧光笔' : '钢笔'}
-          </span>
+        <div className="pointer-events-auto flex max-w-[min(820px,calc(100vw-24px))] flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-background/96 px-3 py-2 text-[11px] text-foreground shadow-xl backdrop-blur-md">
+          {props.toolMode === 'pen' ? (
+            <>
+              <div className="inline-flex items-center rounded-lg border border-border/60 bg-[var(--bg-1)] p-0.5">
+                {PEN_BRUSH_OPTIONS.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    title={b.hint}
+                    onClick={() => props.onInkBrushChange(b.id)}
+                    className={cn(
+                      'rounded-md px-2 py-0.5 text-[10.5px] transition-colors',
+                      props.inkBrush === b.id
+                        ? 'bg-background font-medium text-foreground shadow-xs'
+                        : 'text-foreground-secondary hover:text-foreground',
+                    )}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+              <div className="h-4 w-px bg-border/60" />
+            </>
+          ) : (
+            <span className="font-medium text-foreground-secondary">荧光笔</span>
+          )}
           <div className="flex items-center gap-1">
             {(props.toolMode === 'highlighter' ? HIGHLIGHTER_COLOR_PRESETS : INK_COLOR_PRESETS).map((c) => {
               const active =
@@ -346,6 +400,42 @@ export function BoardFloatingHud(props: BoardHudProps) {
             />
           </div>
           <div className="h-4 w-px bg-border/60" />
+          {props.toolMode === 'highlighter' ? (
+            <button
+              type="button"
+              onClick={() => props.onHighlighterStraightChange(!props.highlighterStraight)}
+              title="开启后荧光笔拖拽直接拉成水平/直线高亮条（手绘停顿 0.3s 亦可自动拉直或规整为高亮框）"
+              className={cn(
+                'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[10.5px] transition-colors',
+                props.highlighterStraight
+                  ? 'border-foreground/45 bg-foreground/[0.1] font-medium text-foreground'
+                  : 'border-border/60 text-foreground-secondary hover:text-foreground',
+              )}
+            >
+              <span>直线高亮</span>
+            </button>
+          ) : (
+            <div className="inline-flex items-center gap-1" title="1-Euro 速度自适应防抖（慢速滤除微颤，快速连笔自动跟手）">
+              <span className="text-[10px] text-foreground-secondary">防抖</span>
+              <div className="inline-flex rounded-md border border-border/60 bg-[var(--bg-1)] p-0.5">
+                {STABILIZE_PRESETS.map((st) => (
+                  <button
+                    key={st.level}
+                    type="button"
+                    onClick={() => props.onStabilizeLevelChange(st.level)}
+                    className={cn(
+                      'rounded px-1.5 py-0.5 text-[10px] transition-colors',
+                      props.stabilizeLevel === st.level
+                        ? 'bg-background font-medium text-foreground shadow-xs'
+                        : 'text-foreground-secondary hover:text-foreground',
+                    )}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => props.onPenOnlyDrawChange(!props.penOnlyDraw)}
@@ -402,6 +492,19 @@ export function BoardFloatingHud(props: BoardHudProps) {
               <span>{item.label}</span>
             </button>
           ))}
+          <div className="mx-1 h-4 w-px bg-border/60" />
+          <button
+            type="button"
+            onClick={() => props.onShapeDashedChange(!props.shapeDashed)}
+            className={cn(
+              'inline-flex h-6 items-center rounded-md border px-2 text-[10.5px]',
+              props.shapeDashed
+                ? 'border-foreground/45 bg-foreground/[0.1] font-medium text-foreground'
+                : 'border-border/60 text-foreground-secondary hover:text-foreground',
+            )}
+          >
+            虚线
+          </button>
           <div className="mx-1 h-4 w-px bg-border/60" />
           <div className="flex items-center gap-1">
             {INK_COLOR_PRESETS.map((c) => (
@@ -467,6 +570,18 @@ export function BoardFloatingHud(props: BoardHudProps) {
               </button>
             ))}
           </div>
+          <label
+            title="开启后：使用画笔在已有字迹上来回快速折返涂抹（>=5 折），自动识别并连同涂抹笔迹一并擦除"
+            className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] text-foreground-secondary"
+          >
+            <input
+              type="checkbox"
+              checked={props.scribbleErase}
+              onChange={(e) => props.onScribbleEraseChange(e.target.checked)}
+              className="h-3 w-3 accent-foreground"
+            />
+            <span>涂抹擦除</span>
+          </label>
           <label className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] text-foreground-secondary">
             <input
               type="checkbox"
@@ -782,6 +897,24 @@ export function BoardFloatingHud(props: BoardHudProps) {
             className="absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full border border-background"
             style={{ background: props.highlighterColor }}
           />
+        </button>
+        <button
+          type="button"
+          aria-label="激光教鞭 (K)"
+          aria-pressed={props.toolMode === 'laser'}
+          title="瞬态激光教鞭 (K · 松手自动渐隐消散，实时同步对端，不污染画布记录)"
+          onClick={() => {
+            props.onToolModeChange('laser')
+            setOpenDrawer(null)
+          }}
+          className={cn(
+            'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
+            props.toolMode === 'laser'
+              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+              : 'hover:bg-foreground/[0.05] hover:text-foreground',
+          )}
+        >
+          <LaserPointerGlyph className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"

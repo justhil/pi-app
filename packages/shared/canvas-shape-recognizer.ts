@@ -16,13 +16,14 @@
  */
 
 import type { CanvasInkPoint, CanvasInkStroke, CanvasInkTool } from './canvas-types'
+import { fitSingleCubicSampled } from './canvas-stroke-engine'
 
 export interface Pt2D {
   x: number
   y: number
 }
 
-export type RecognizedShapeKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'polyline'
+export type RecognizedShapeKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'polyline' | 'curve'
 
 export interface RecognizedCanvasShape {
   kind: RecognizedShapeKind
@@ -444,14 +445,44 @@ export function recognizeFreehandShape(rawPoints: readonly CanvasInkPoint[]): Re
     }
   }
 
+  // 4. Single clean mathematical cubic Bézier arc (e.g. parabola, arch, smooth connector curve; Schneider 1990)
+  if (openCorners.length <= 1) {
+    const fitted = fitSingleCubicSampled(resampled, Math.max(3.5, diag * 0.045), 32)
+    if (fitted && fitted.length >= 4) {
+      return {
+        kind: 'curve',
+        tool: 'pen',
+        start: { x: round1(fitted[0].x), y: round1(fitted[0].y) },
+        end: { x: round1(fitted[fitted.length - 1].x), y: round1(fitted[fitted.length - 1].y) },
+        vertices: fitted.map((p) => ({ x: round1(p.x), y: round1(p.y) })),
+      }
+    }
+  }
+
   return null
 }
 
-/** Convert a recognized shape into a normalized `CanvasInkStroke` preserving style & authorship. */
+/** Convert a recognized shape into a normalized `CanvasInkStroke` preserving brush style & authorship. */
 export function shapeToInkStroke(
-  baseStroke: Pick<CanvasInkStroke, 'id' | 'color' | 'size' | 'opacity' | 'author' | 'layer' | 'createdAt'>,
+  baseStroke: Pick<CanvasInkStroke, 'id' | 'color' | 'size' | 'opacity' | 'author' | 'layer' | 'createdAt'> &
+    Partial<Pick<CanvasInkStroke, 'tool' | 'brush'>>,
   shape: RecognizedCanvasShape,
 ): CanvasInkStroke {
+  // Highlighter hold-to-snap (`xnotes` `HighlighterShape.kt`): trace the snapped line/box/curve as crisp highlighter ink!
+  if (baseStroke.tool === 'highlighter') {
+    return traceHighlighterShape(baseStroke, shape)
+  }
+
+  if (shape.kind === 'curve' && shape.vertices && shape.vertices.length >= 2) {
+    return {
+      ...baseStroke,
+      tool: 'pen',
+      hasRealPressure: true,
+      straight: true,
+      points: shape.vertices.map((v): CanvasInkPoint => [round1(v.x), round1(v.y), 0.52]),
+    }
+  }
+
   if (shape.kind === 'polyline' && shape.vertices && shape.vertices.length >= 2) {
     const pts: CanvasInkPoint[] = []
     for (let i = 0; i < shape.vertices.length; i++) {
@@ -471,6 +502,7 @@ export function shapeToInkStroke(
       ...baseStroke,
       tool: 'pen',
       hasRealPressure: true,
+      straight: true,
       points: pts,
     }
   }
@@ -479,9 +511,54 @@ export function shapeToInkStroke(
     ...baseStroke,
     tool: shape.tool,
     hasRealPressure: false,
+    straight: true,
     points: [
       [round1(shape.start.x), round1(shape.start.y), 0.5],
       [round1(shape.end.x), round1(shape.end.y), 0.5],
     ],
+  }
+}
+
+export function traceHighlighterShape(
+  baseStroke: Pick<CanvasInkStroke, 'id' | 'brush' | 'color' | 'size' | 'opacity' | 'author' | 'layer' | 'createdAt'>,
+  shape: RecognizedCanvasShape,
+): CanvasInkStroke {
+  let pts: CanvasInkPoint[]
+  if (shape.kind === 'rect') {
+    const x0 = Math.min(shape.start.x, shape.end.x)
+    const y0 = Math.min(shape.start.y, shape.end.y)
+    const x1 = Math.max(shape.start.x, shape.end.x)
+    const y1 = Math.max(shape.start.y, shape.end.y)
+    pts = [
+      [round1(x0), round1(y0), 0.7],
+      [round1(x1), round1(y0), 0.7],
+      [round1(x1), round1(y1), 0.7],
+      [round1(x0), round1(y1), 0.7],
+      [round1(x0), round1(y0), 0.7],
+    ]
+  } else if (shape.kind === 'ellipse') {
+    const cx = (shape.start.x + shape.end.x) / 2
+    const cy = (shape.start.y + shape.end.y) / 2
+    const rx = Math.abs(shape.end.x - shape.start.x) / 2
+    const ry = Math.abs(shape.end.y - shape.start.y) / 2
+    pts = []
+    for (let i = 0; i <= 36; i++) {
+      const a = (i / 36) * Math.PI * 2
+      pts.push([round1(cx + Math.cos(a) * rx), round1(cy + Math.sin(a) * ry), 0.7])
+    }
+  } else if (shape.vertices && shape.vertices.length >= 2) {
+    pts = shape.vertices.map((v): CanvasInkPoint => [round1(v.x), round1(v.y), 0.7])
+  } else {
+    pts = [
+      [round1(shape.start.x), round1(shape.start.y), 0.7],
+      [round1(shape.end.x), round1(shape.end.y), 0.7],
+    ]
+  }
+  return {
+    ...baseStroke,
+    tool: 'highlighter',
+    hasRealPressure: true,
+    straight: true,
+    points: pts,
   }
 }

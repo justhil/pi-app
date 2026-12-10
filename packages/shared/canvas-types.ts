@@ -97,12 +97,15 @@ export type CanvasInkPoint =
   | [number, number, number, number, number]
 
 export type CanvasInkTool = 'pen' | 'highlighter' | 'line' | 'arrow' | 'rect' | 'ellipse'
+export type CanvasInkBrush = 'gel' | 'fountain' | 'speed' | 'taper' | 'fineliner' | 'dashed' | 'laser'
 export type CanvasInkAuthor = 'user' | 'ai'
 export type CanvasInkLayer = 'ink' | 'grading'
 
 export interface CanvasInkStroke {
   id: string
   tool: CanvasInkTool
+  /** Orthogonal brush physics/style preset (defaults to 'gel' for pen; 'dashed' works on shapes too). */
+  brush?: CanvasInkBrush
   /** Stroke color (CSS color or 'ink' meaning adaptive foreground). */
   color: string
   /** Base stroke diameter in world px. */
@@ -114,6 +117,8 @@ export interface CanvasInkStroke {
   layer?: CanvasInkLayer
   /** True when captured from real stylus pressure (skip velocity pressure simulation). */
   hasRealPressure?: boolean
+  /** True when committed as a pre-fitted or straight polyline (skip corner low-pass smoothing). */
+  straight?: boolean
   /** World-space points: for pen/highlighter freehand polyline; for shapes [start, end]. */
   points: CanvasInkPoint[]
   /** Cached bounding box in world coordinates for fast hit-testing and AI spatial reporting. */
@@ -581,11 +586,13 @@ export interface CanvasEphemeralStrokeFrame {
   actorId: string
   strokeId: string
   tool: CanvasInkTool
+  brush?: CanvasInkBrush
   color: string
   size: number
   opacity?: number
   author?: CanvasInkAuthor
   layer?: CanvasInkLayer
+  straight?: boolean
   points: CanvasInkPoint[]
   ended?: boolean
   at: number

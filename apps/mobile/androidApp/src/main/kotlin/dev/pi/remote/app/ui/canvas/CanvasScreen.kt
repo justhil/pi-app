@@ -74,6 +74,7 @@ import dev.pi.remote.app.ui.QuietSwitch
 import dev.pi.remote.app.ui.Segmented
 import dev.pi.remote.app.ui.Spinner
 import dev.pi.remote.canvas.CanvasBoardReducer
+import dev.pi.remote.canvas.CanvasStrokeEngine
 import dev.pi.remote.net.HostConnection
 import dev.pi.remote.net.LinkTier
 import dev.pi.remote.protocol.CanvasBoardBg
@@ -105,8 +106,26 @@ private val INK_COLOR_PRESETS = listOf(
     "#9333EA" to Color(0xFF9333EA),
 )
 
-private val PEN_WIDTH_PRESETS = listOf(2.4f, 3.8f, 6.5f)
+private val HIGHLIGHTER_COLOR_PRESETS = listOf(
+    "#FACC15" to Color(0xFFFACC15),
+    "#4ADE80" to Color(0xFF4ADE80),
+    "#38BDF8" to Color(0xFF38BDF8),
+    "#FB7185" to Color(0xFFFB7185),
+    "#C084FC" to Color(0xFFC084FC),
+)
+
+private val MOBILE_PEN_BRUSHES = listOf(
+    "gel" to "压感",
+    "fountain" to "斜尖",
+    "speed" to "走珠",
+    "taper" to "毛笔",
+    "fineliner" to "针管",
+    "dashed" to "虚线",
+)
+
+private val PEN_WIDTH_PRESETS = listOf(2.4f, 3.8f, 6.2f)
 private val HIGHLIGHTER_WIDTH_PRESETS = listOf(14f, 22f, 32f)
+private val ERASER_RADIUS_PRESETS = listOf(14f, 22f, 36f)
 
 @Composable
 fun CanvasScreen(
@@ -141,8 +160,26 @@ fun CanvasScreen(
     var fittedBoardId by remember { mutableStateOf<String?>(null) }
     var activeTool by rememberSaveable { mutableStateOf(MobileCanvasTool.PEN) }
     var lastShapeTool by rememberSaveable { mutableStateOf(MobileCanvasTool.RECT) }
+    var inkBrush by rememberSaveable { mutableStateOf("gel") }
+    val brushWidths = remember {
+        mutableStateMapOf(
+            "gel" to 3.8f,
+            "fountain" to 5.6f,
+            "speed" to 4.2f,
+            "taper" to 5.2f,
+            "fineliner" to 2.4f,
+            "dashed" to 2.6f,
+        )
+    }
+    var stabilizeLevel by rememberSaveable { mutableIntStateOf(1) }
+    var highlighterStraight by rememberSaveable { mutableStateOf(false) }
+    var shapeDashed by rememberSaveable { mutableStateOf(false) }
+    var eraserMode by rememberSaveable { mutableStateOf("stroke") }
+    var eraserRadius by rememberSaveable { mutableStateOf(22f) }
+    var scribbleErase by rememberSaveable { mutableStateOf(false) }
+    var showSubDock by rememberSaveable { mutableStateOf(true) }
     var inkColorHex by rememberSaveable { mutableStateOf("ink") }
-    var penSize by rememberSaveable { mutableStateOf(3.8f) }
+    var highlighterColorHex by rememberSaveable { mutableStateOf("#FACC15") }
     var highlighterSize by rememberSaveable { mutableStateOf(22f) }
     var penOnlyDraw by rememberSaveable { mutableStateOf(false) }
     var showGradingLayer by remember { mutableStateOf(true) }
@@ -763,13 +800,23 @@ fun CanvasScreen(
                     onPickPdf = { pickPdf.launch(arrayOf("application/pdf")) },
                 )
             } else {
+                val penSize = brushWidths[inkBrush] ?: 3.8f
                 val currentWidth = if (activeTool == MobileCanvasTool.HIGHLIGHTER) highlighterSize else penSize
+                val currentColor = if (activeTool == MobileCanvasTool.HIGHLIGHTER) highlighterColorHex else inkColorHex
+                val stabilizePreset = CanvasStrokeEngine.StabilizePreset.fromLevel(stabilizeLevel)
                 NativeInkStage(
                     board = board,
                     viewport = viewport,
                     onViewportChange = { viewport = it },
                     activeTool = activeTool,
-                    inkColorHex = inkColorHex,
+                    inkBrush = inkBrush,
+                    stabilizePreset = stabilizePreset,
+                    highlighterStraight = highlighterStraight,
+                    shapeDashed = shapeDashed,
+                    eraserMode = eraserMode,
+                    eraserRadius = eraserRadius,
+                    scribbleErase = scribbleErase,
+                    inkColorHex = currentColor,
                     strokeSize = currentWidth,
                     penOnlyDraw = penOnlyDraw,
                     showGradingLayer = showGradingLayer,
@@ -783,6 +830,11 @@ fun CanvasScreen(
                         val removedStrokes = board.strokes.filter { it.id in ids }
                         if (removedStrokes.isNotEmpty()) {
                             recordEditAndPatch(added = emptyList(), removed = removedStrokes)
+                        }
+                    },
+                    onPartialEraseCommit = { addedFragments, removedOriginals ->
+                        if (addedFragments.isNotEmpty() || removedOriginals.isNotEmpty()) {
+                            recordEditAndPatch(added = addedFragments, removed = removedOriginals)
                         }
                     },
                     onTranslateStrokes = { ids, dx, dy ->
@@ -811,18 +863,38 @@ fun CanvasScreen(
                 BottomCanvasToolDock(
                     activeTool = activeTool,
                     lastShapeTool = lastShapeTool,
-                    inkColorHex = inkColorHex,
+                    showSubDock = showSubDock,
+                    inkBrush = inkBrush,
+                    stabilizeLevel = stabilizeLevel,
+                    highlighterStraight = highlighterStraight,
+                    eraserMode = eraserMode,
+                    eraserRadius = eraserRadius,
+                    scribbleErase = scribbleErase,
+                    inkColorHex = currentColor,
                     strokeSize = currentWidth,
                     penOnlyDraw = penOnlyDraw,
                     canWrite = canWrite,
                     onSelectTool = { t ->
-                        if (t.isGeometricShape) lastShapeTool = t
-                        activeTool = t
+                        if (t == activeTool && (t.isFreehandInk || t == MobileCanvasTool.ERASER)) {
+                            showSubDock = !showSubDock
+                        } else {
+                            if (t.isGeometricShape) lastShapeTool = t
+                            activeTool = t
+                            if (t.isFreehandInk || t == MobileCanvasTool.ERASER) showSubDock = true
+                        }
                     },
                     onOpenShapeMenu = { shapePickerOpen = true },
-                    onSelectColor = { inkColorHex = it },
+                    onSelectBrush = { inkBrush = it },
+                    onSelectStabilize = { stabilizeLevel = it },
+                    onToggleHlStraight = { highlighterStraight = !highlighterStraight },
+                    onSelectEraserMode = { eraserMode = it },
+                    onSelectEraserRadius = { eraserRadius = it },
+                    onToggleScribbleErase = { scribbleErase = !scribbleErase },
+                    onSelectColor = { hex ->
+                        if (activeTool == MobileCanvasTool.HIGHLIGHTER) highlighterColorHex = hex else inkColorHex = hex
+                    },
                     onSelectWidth = { w ->
-                        if (activeTool == MobileCanvasTool.HIGHLIGHTER) highlighterSize = w else penSize = w
+                        if (activeTool == MobileCanvasTool.HIGHLIGHTER) highlighterSize = w else brushWidths[inkBrush] = w
                     },
                     onTogglePenOnly = { penOnlyDraw = !penOnlyDraw },
                     onAddPage = ::addBlankPageToCurrentBoard,
@@ -1016,7 +1088,14 @@ fun CanvasScreen(
     if (shapePickerOpen) {
         PiSheet(onDismiss = { shapePickerOpen = false }) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("几何图形（手绘笔停顿 0.3s 亦可自动规整）", style = Pi.t.meta.copy(color = Pi.c.fg3))
+                Text("几何图形（手绘笔停顿 0.3s 亦可规整直线/多边形/圆/曲线）", style = Pi.t.meta.copy(color = Pi.c.fg3))
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("虚线辅助线样式", style = Pi.t.body.copy(color = Pi.c.fg), modifier = Modifier.weight(1f))
+                    QuietSwitch(shapeDashed, { shapeDashed = it }, "虚线辅助线样式")
+                }
                 val items = listOf(
                     MobileCanvasTool.LINE to "直线（自动水平/垂直吸附）",
                     MobileCanvasTool.ARROW to "单向箭头",
@@ -1193,12 +1272,25 @@ private fun SheetActionCard(
 private fun BottomCanvasToolDock(
     activeTool: MobileCanvasTool,
     lastShapeTool: MobileCanvasTool,
+    showSubDock: Boolean,
+    inkBrush: String,
+    stabilizeLevel: Int,
+    highlighterStraight: Boolean,
+    eraserMode: String,
+    eraserRadius: Float,
+    scribbleErase: Boolean,
     inkColorHex: String,
     strokeSize: Float,
     penOnlyDraw: Boolean,
     canWrite: Boolean,
     onSelectTool: (MobileCanvasTool) -> Unit,
     onOpenShapeMenu: () -> Unit,
+    onSelectBrush: (String) -> Unit,
+    onSelectStabilize: (Int) -> Unit,
+    onToggleHlStraight: () -> Unit,
+    onSelectEraserMode: (String) -> Unit,
+    onSelectEraserRadius: (Float) -> Unit,
+    onToggleScribbleErase: () -> Unit,
     onSelectColor: (String) -> Unit,
     onSelectWidth: (Float) -> Unit,
     onTogglePenOnly: () -> Unit,
@@ -1211,21 +1303,61 @@ private fun BottomCanvasToolDock(
             .background(Pi.c.bg.copy(alpha = 0.96f))
             .border(1.dp, Pi.c.line, RoundedCornerShape(14.dp))
             .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        // Row 1: Color swatches + Width presets (shown for ink / shape tools)
-        if (canWrite && (activeTool.isFreehandInk || activeTool.isGeometricShape)) {
+        // Sub-Row A: Brush profile + 1-Euro Stabilizer (when Pen is active & sub-dock expanded)
+        if (canWrite && showSubDock && activeTool == MobileCanvasTool.PEN) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for ((id, label) in MOBILE_PEN_BRUSHES) {
+                    SubDockChip(label = label, selected = inkBrush == id) { onSelectBrush(id) }
+                }
+                Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
+                Text("防抖", style = Pi.t.small.copy(color = Pi.c.fg3))
+                for (st in CanvasStrokeEngine.StabilizePreset.entries) {
+                    SubDockChip(label = st.label, selected = stabilizeLevel == st.level) {
+                        onSelectStabilize(st.level)
+                    }
+                }
+            }
+        }
+
+        // Sub-Row B: Eraser Mode (`整笔` vs `局部`) + Radius + `涂抹擦`
+        if (canWrite && showSubDock && activeTool == MobileCanvasTool.ERASER) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                SubDockChip("整笔擦", eraserMode == "stroke") { onSelectEraserMode("stroke") }
+                SubDockChip("局部擦", eraserMode == "area") { onSelectEraserMode("area") }
+                Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
+                for (r in ERASER_RADIUS_PRESETS) {
+                    val isSel = kotlin.math.abs(eraserRadius - r) < 1f
+                    SubDockChip("${r.toInt()}px", isSel) { onSelectEraserRadius(r) }
+                }
+                Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
+                SubDockChip("涂抹擦", scribbleErase, activeTint = Pi.c.blue) { onToggleScribbleErase() }
+            }
+        }
+
+        // Sub-Row C: Color swatches + Width presets (+ Straight Highlighter toggle)
+        if (canWrite && showSubDock && (activeTool.isFreehandInk || activeTool.isGeometricShape)) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                for ((hex, swatchColor) in INK_COLOR_PRESETS) {
+                val palette = if (activeTool == MobileCanvasTool.HIGHLIGHTER) HIGHLIGHTER_COLOR_PRESETS else INK_COLOR_PRESETS
+                for ((hex, swatchColor) in palette) {
                     val resolvedSwatch = if (hex == "ink") Pi.c.fg else swatchColor
                     val selected = inkColorHex.equals(hex, ignoreCase = true)
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(21.dp)
                             .clip(CircleShape)
                             .background(resolvedSwatch)
                             .border(
@@ -1237,27 +1369,32 @@ private fun BottomCanvasToolDock(
                     )
                 }
 
-                Box(Modifier.width(1.dp).height(16.dp).background(Pi.c.line))
+                Box(Modifier.width(1.dp).height(15.dp).background(Pi.c.line))
 
                 val widths = if (activeTool == MobileCanvasTool.HIGHLIGHTER) HIGHLIGHTER_WIDTH_PRESETS else PEN_WIDTH_PRESETS
                 for (w in widths) {
-                    val isSel = kotlin.math.abs(strokeSize - w) < 0.4f
+                    val isSel = kotlin.math.abs(strokeSize - w) < 0.45f
                     Box(
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(25.dp)
                             .clip(RoundedCornerShape(7.dp))
                             .background(if (isSel) Pi.c.surface else Color.Transparent)
                             .clickable { onSelectWidth(w) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        val dotDp = (if (activeTool == MobileCanvasTool.HIGHLIGHTER) w / 2.6f else w * 1.45f).coerceIn(4f, 14f).dp
+                        val dotDp = (if (activeTool == MobileCanvasTool.HIGHLIGHTER) w / 2.6f else w * 1.45f).coerceIn(4f, 13f).dp
                         Box(Modifier.size(dotDp).clip(CircleShape).background(if (isSel) Pi.c.fg else Pi.c.fg3))
                     }
+                }
+
+                if (activeTool == MobileCanvasTool.HIGHLIGHTER) {
+                    Box(Modifier.width(1.dp).height(15.dp).background(Pi.c.line))
+                    SubDockChip("直线", highlighterStraight, activeTint = Pi.c.blue) { onToggleHlStraight() }
                 }
             }
         }
 
-        // Row 2: Primary Tools (`Hand` · `Pen` · `Highlighter` · `Shape` · `Eraser` · `Lasso` · `PenOnly` · `+Page`)
+        // Primary Tools Row (`Hand` · `Pen` · `Highlighter` · `Laser` · `Shape` · `Eraser` · `Lasso` · `PenOnly` · `+Page`)
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
@@ -1272,6 +1409,14 @@ private fun BottomCanvasToolDock(
                 }
                 ToolDockButton(PiIcons.Highlighter, "荧光笔", activeTool == MobileCanvasTool.HIGHLIGHTER) {
                     onSelectTool(MobileCanvasTool.HIGHLIGHTER)
+                }
+                ToolDockButton(
+                    icon = PiIcons.Sparkles,
+                    label = "激光教鞭",
+                    selected = activeTool == MobileCanvasTool.LASER,
+                    selectedBg = Pi.c.bad,
+                ) {
+                    onSelectTool(MobileCanvasTool.LASER)
                 }
                 ToolDockButton(
                     icon = PiIcons.Shapes,
@@ -1306,17 +1451,43 @@ private fun BottomCanvasToolDock(
 }
 
 @Composable
+private fun SubDockChip(
+    label: String,
+    selected: Boolean,
+    activeTint: Color? = null,
+    onClick: () -> Unit,
+) {
+    val bg = if (selected) (activeTint?.copy(alpha = 0.14f) ?: Pi.c.surface) else Color.Transparent
+    val fg = if (selected) (activeTint ?: Pi.c.fg) else Pi.c.fg3
+    Text(
+        text = label,
+        style = Pi.t.small.copy(color = fg),
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .border(
+                width = if (selected) 0.8.dp else 0.dp,
+                color = if (selected) (activeTint ?: Pi.c.line) else Color.Transparent,
+                shape = RoundedCornerShape(6.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
 private fun ToolDockButton(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    selectedBg: Color? = null,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
             .size(38.dp)
             .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) Pi.c.fg else Color.Transparent)
+            .background(if (selected) (selectedBg ?: Pi.c.fg) else Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

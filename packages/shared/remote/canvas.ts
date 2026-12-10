@@ -5,6 +5,7 @@ import { CursorSchema } from './timeline'
 export const CANVAS_ASSET_MAX_BYTES = 16 * 1024 * 1024
 
 export const CanvasInkToolSchema = z.enum(['pen', 'highlighter', 'line', 'arrow', 'rect', 'ellipse'])
+export const CanvasInkBrushSchema = z.enum(['gel', 'fountain', 'speed', 'taper', 'fineliner', 'dashed', 'laser'])
 export const CanvasInkAuthorSchema = z.enum(['user', 'ai'])
 export const CanvasInkLayerSchema = z.enum(['ink', 'grading'])
 export const CanvasPatchActorSchema = z.enum(['ai', 'desktop', 'popout', 'mobile'])
@@ -26,12 +27,14 @@ export const CanvasStrokeSchema = z
   .object({
     id: z.string().min(1).max(256),
     tool: CanvasInkToolSchema,
+    brush: CanvasInkBrushSchema.optional(),
     color: z.string().min(1).max(64),
     size: z.number().min(0.5).max(120),
     opacity: z.number().min(0).max(1).optional(),
     author: CanvasInkAuthorSchema.optional(),
     layer: CanvasInkLayerSchema.optional(),
     hasRealPressure: z.boolean().optional(),
+    straight: z.boolean().optional(),
     points: z.array(z.array(z.number()).min(3).max(5)).max(16_384),
     bbox: CanvasStrokeBBoxSchema.optional(),
     createdAt: z.number().int().nonnegative().optional(),
@@ -219,11 +222,13 @@ export const CanvasEphemeralFrameSchema = z
     actorId: z.string().min(1).max(128),
     strokeId: z.string().min(1).max(256),
     tool: CanvasInkToolSchema,
+    brush: CanvasInkBrushSchema.optional(),
     color: z.string().min(1).max(64),
     size: z.number().min(0.5).max(120),
     opacity: z.number().min(0).max(1).optional(),
     author: CanvasInkAuthorSchema.optional(),
     layer: CanvasInkLayerSchema.optional(),
+    straight: z.boolean().optional(),
     points: z.array(z.array(z.number()).min(3).max(5)).max(2048),
     ended: z.boolean().optional(),
     at: z.number().int().nonnegative(),

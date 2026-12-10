@@ -460,12 +460,14 @@ const methodSamples: Samples = {
           {
             id: 'st-user-1',
             tool: 'pen',
+            brush: 'fountain',
             color: 'ink',
             size: 3.5,
             opacity: 0.95,
             author: 'user',
             layer: 'ink',
             hasRealPressure: true,
+            straight: false,
             points: [
               [64.5, 310.2, 0.42],
               [128.4, 312.6, 0.68],

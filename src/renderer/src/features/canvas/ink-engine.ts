@@ -73,44 +73,87 @@ export function drawInkStrokeToContext(
   stroke: CanvasInkStroke,
   resolvedForeground: string,
   pathCache?: Map<string, Path2D>,
+  opts?: { isDarkSurface?: boolean; predictedTail?: readonly CanvasInkPoint[] },
 ): void {
   if (!stroke.points.length) return
-  const color = resolveInkColor(stroke.color, resolvedForeground)
+  const isLaser = stroke.brush === 'laser'
+  const color = isLaser ? '#f43f5e' : resolveInkColor(stroke.color, resolvedForeground)
   const opacity = stroke.opacity ?? (stroke.tool === 'highlighter' ? 0.34 : 1)
 
   ctx.save()
   ctx.globalAlpha = opacity
   if (stroke.tool === 'highlighter') {
-    ctx.globalCompositeOperation = 'multiply'
+    ctx.globalCompositeOperation = opts?.isDarkSurface ? 'screen' : 'multiply'
+  }
+
+  // Laser pointer ephemeral trail: luminous red halo + white-hot core
+  if (isLaser) {
+    const allPts = opts?.predictedTail?.length ? [...stroke.points, ...opts.predictedTail] : stroke.points
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    ctx.moveTo(allPts[0][0], allPts[0][1])
+    for (let i = 1; i < allPts.length; i++) ctx.lineTo(allPts[i][0], allPts[i][1])
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.32)'
+    ctx.lineWidth = Math.max(8, stroke.size * 2.6)
+    ctx.stroke()
+    ctx.strokeStyle = '#e11d48'
+    ctx.lineWidth = Math.max(3, stroke.size)
+    ctx.stroke()
+    ctx.strokeStyle = 'rgba(255, 241, 242, 0.9)'
+    ctx.lineWidth = Math.max(1.2, stroke.size * 0.38)
+    ctx.stroke()
+    ctx.restore()
+    return
   }
 
   if (stroke.tool === 'pen' || stroke.tool === 'highlighter') {
-    const cacheKey = `${stroke.id}:${stroke.points.length}:${stroke.size}:${stroke.hasRealPressure ? 1 : 0}`
-    let path2d = pathCache?.get(cacheKey)
+    if (stroke.brush === 'dashed') {
+      const allPts = opts?.predictedTail?.length ? [...stroke.points, ...opts.predictedTail] : stroke.points
+      ctx.strokeStyle = color
+      ctx.lineWidth = Math.max(1.2, stroke.size)
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.setLineDash([Math.max(7, stroke.size * 2.8), Math.max(5.5, stroke.size * 2.1)])
+      ctx.beginPath()
+      ctx.moveTo(allPts[0][0], allPts[0][1])
+      for (let i = 1; i < allPts.length; i++) ctx.lineTo(allPts[i][0], allPts[i][1])
+      ctx.stroke()
+      ctx.restore()
+      return
+    }
+
+    const hasPredicted = Boolean(opts?.predictedTail && opts.predictedTail.length > 0)
+    const renderTarget: CanvasInkStroke = hasPredicted
+      ? { ...stroke, points: [...stroke.points, ...opts!.predictedTail!] }
+      : stroke
+    const cacheKey = hasPredicted
+      ? ''
+      : `${stroke.id}:${stroke.brush ?? 'gel'}:${stroke.points.length}:${stroke.size}:${stroke.hasRealPressure ? 1 : 0}:${stroke.straight ? 1 : 0}`
+    let path2d = cacheKey ? pathCache?.get(cacheKey) : undefined
     if (!path2d) {
-      const d = buildFreehandPathData(stroke)
+      const d = buildFreehandPathData(renderTarget)
       if (!d) {
         ctx.restore()
         return
       }
       if (typeof Path2D !== 'undefined') {
         path2d = new Path2D(d)
-        pathCache?.set(cacheKey, path2d)
+        if (cacheKey) pathCache?.set(cacheKey, path2d)
       }
     }
     ctx.fillStyle = color
     if (path2d) {
       ctx.fill(path2d)
     } else {
-      // Fallback for headless test environments without Path2D
       ctx.strokeStyle = color
       ctx.lineWidth = stroke.size
       ctx.lineCap = 'round'
       ctx.lineJoin = 'round'
       ctx.beginPath()
-      ctx.moveTo(stroke.points[0][0], stroke.points[0][1])
-      for (let i = 1; i < stroke.points.length; i++) {
-        ctx.lineTo(stroke.points[i][0], stroke.points[i][1])
+      ctx.moveTo(renderTarget.points[0][0], renderTarget.points[0][1])
+      for (let i = 1; i < renderTarget.points.length; i++) {
+        ctx.lineTo(renderTarget.points[i][0], renderTarget.points[i][1])
       }
       ctx.stroke()
     }
@@ -126,6 +169,9 @@ export function drawInkStrokeToContext(
   ctx.lineWidth = Math.max(1.5, stroke.size)
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
+  if (stroke.brush === 'dashed') {
+    ctx.setLineDash([Math.max(7, stroke.size * 2.8), Math.max(5.5, stroke.size * 2.1)])
+  }
 
   if (stroke.tool === 'line' || stroke.tool === 'arrow') {
     ctx.beginPath()
@@ -134,6 +180,7 @@ export function drawInkStrokeToContext(
     ctx.stroke()
 
     if (stroke.tool === 'arrow') {
+      ctx.setLineDash([])
       const angle = Math.atan2(end[1] - start[1], end[0] - start[0])
       const headLen = Math.max(10, stroke.size * 3.4)
       const spread = Math.PI / 6.5
@@ -229,6 +276,44 @@ function strokeHitByPoint(stroke: CanvasInkStroke, x: number, y: number, radius:
   return false
 }
 
+function segmentsProperlyCross(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): boolean {
+  const ccw = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) =>
+    (qx - px) * (ry - py) - (qy - py) * (rx - px)
+  const d1 = ccw(ax, ay, bx, by, cx, cy)
+  const d2 = ccw(ax, ay, bx, by, dx, dy)
+  const d3 = ccw(cx, cy, dx, dy, ax, ay)
+  const d4 = ccw(cx, cy, dx, dy, bx, by)
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+}
+
+function strokeHitBySweptPath(
+  stroke: CanvasInkStroke,
+  eraserPoints: readonly { x: number; y: number }[],
+  radius: number,
+): boolean {
+  if (eraserPoints.some((ep) => strokeHitByPoint(stroke, ep.x, ep.y, radius))) return true
+  if (eraserPoints.length < 2 || stroke.points.length < 2) return false
+  for (let i = 1; i < eraserPoints.length; i++) {
+    const e0 = eraserPoints[i - 1]
+    const e1 = eraserPoints[i]
+    for (let j = 1; j < stroke.points.length; j++) {
+      const p0 = stroke.points[j - 1]
+      const p1 = stroke.points[j]
+      if (segmentsProperlyCross(e0.x, e0.y, e1.x, e1.y, p0[0], p0[1], p1[0], p1[1])) return true
+    }
+  }
+  return false
+}
+
 /**
  * Apply either whole-stroke erasure (`mode: 'stroke'`) or vector partial brush erasure (`mode: 'brush'`).
  * In `'brush'` mode, freehand strokes intersecting the eraser circle are cleanly split into remaining vector segments
@@ -254,7 +339,7 @@ export function eraseStrokesAlongPath(
       continue
     }
 
-    const hit = eraserPoints.some((ep) => strokeHitByPoint(stroke, ep.x, ep.y, radius))
+    const hit = strokeHitBySweptPath(stroke, eraserPoints, radius)
     if (!hit) {
       next.push(stroke)
       continue

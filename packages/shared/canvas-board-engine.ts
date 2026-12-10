@@ -1,4 +1,5 @@
 import { getStroke, type StrokeOptions } from 'perfect-freehand'
+import { buildStrokeRibbon } from './canvas-stroke-engine'
 import type {
   CanvasBoardBackground,
   CanvasBoardEdge,
@@ -266,8 +267,63 @@ export function getSvgPathFromOutline(outline: readonly number[][]): string {
   return d.join(' ')
 }
 
+export function buildRibbonOutlineSvgPath(stroke: CanvasInkStroke): string {
+  const rib = buildStrokeRibbon(stroke, { finished: true })
+  const n = rib.pointCount
+  if (n === 0) return ''
+  if (n === 1) {
+    const cx = round1(rib.centerline[0])
+    const cy = round1(rib.centerline[1])
+    const r = Math.max(0.5, round1(rib.halfWidths[0]))
+    return `M ${round1(cx - r)} ${cy} A ${r} ${r} 0 1 0 ${round1(cx + r)} ${cy} A ${r} ${r} 0 1 0 ${round1(cx - r)} ${cy} Z`
+  }
+
+  const parts: string[] = [`M ${round1(rib.leftRail[0])} ${round1(rib.leftRail[1])}`]
+  for (let i = 1; i < n; i++) {
+    const lx0 = rib.leftRail[2 * (i - 1)]
+    const ly0 = rib.leftRail[2 * (i - 1) + 1]
+    const lx1 = rib.leftRail[2 * i]
+    const ly1 = rib.leftRail[2 * i + 1]
+    parts.push(`Q ${round1(lx0)} ${round1(ly0)} ${round1((lx0 + lx1) * 0.5)} ${round1((ly0 + ly1) * 0.5)}`)
+  }
+  const lastLIdx = 2 * (n - 1)
+  const lastLx = round1(rib.leftRail[lastLIdx])
+  const lastLy = round1(rib.leftRail[lastLIdx + 1])
+  const lastRx = round1(rib.rightRail[lastLIdx])
+  const lastRy = round1(rib.rightRail[lastLIdx + 1])
+  const tailR = Math.max(0.4, round1(rib.halfWidths[n - 1]))
+  parts.push(`L ${lastLx} ${lastLy}`)
+  if (stroke.tool !== 'highlighter') {
+    parts.push(`A ${tailR} ${tailR} 0 0 1 ${lastRx} ${lastRy}`)
+  } else {
+    parts.push(`L ${lastRx} ${lastRy}`)
+  }
+
+  for (let i = n - 2; i >= 0; i--) {
+    const rx0 = rib.rightRail[2 * (i + 1)]
+    const ry0 = rib.rightRail[2 * (i + 1) + 1]
+    const rx1 = rib.rightRail[2 * i]
+    const ry1 = rib.rightRail[2 * i + 1]
+    parts.push(`Q ${round1(rx0)} ${round1(ry0)} ${round1((rx0 + rx1) * 0.5)} ${round1((ry0 + ry1) * 0.5)}`)
+  }
+  const firstRx = round1(rib.rightRail[0])
+  const firstRy = round1(rib.rightRail[1])
+  const firstLx = round1(rib.leftRail[0])
+  const firstLy = round1(rib.leftRail[0 + 1])
+  const headR = Math.max(0.4, round1(rib.halfWidths[0]))
+  parts.push(`L ${firstRx} ${firstRy}`)
+  if (stroke.tool !== 'highlighter') {
+    parts.push(`A ${headR} ${headR} 0 0 1 ${firstLx} ${firstLy}`)
+  }
+  parts.push('Z')
+  return parts.join(' ')
+}
+
 export function buildFreehandPathData(stroke: CanvasInkStroke): string {
   if (stroke.points.length === 0) return ''
+  if (stroke.brush && stroke.brush !== 'gel') {
+    return buildRibbonOutlineSvgPath(stroke)
+  }
   const pts = stroke.points.map((pt) => [pt[0], pt[1], pt[2] ?? 0.5] as [number, number, number])
   const outline = getStroke(pts, buildPerfectFreehandOptions(stroke))
   return getSvgPathFromOutline(outline)
@@ -1521,7 +1577,15 @@ export function buildBoardExportSvg(input: {
   const renderStrokeSvg = (s: CanvasInkStroke): string => {
     const color = esc(resolveInkColor(s.color, fg))
     const opacity = s.opacity ?? (s.tool === 'highlighter' ? 0.34 : 1)
+    const dashAttr =
+      s.brush === 'dashed'
+        ? ` stroke-dasharray="${round1(Math.max(7, s.size * 2.8))} ${round1(Math.max(5.5, s.size * 2.1))}"`
+        : ''
     if (s.tool === 'pen' || s.tool === 'highlighter') {
+      if (s.brush === 'dashed' && s.points.length >= 2) {
+        const poly = s.points.map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${round1(pt[0])} ${round1(pt[1])}`).join(' ')
+        return `<path d="${poly}" fill="none" stroke="${color}" stroke-width="${s.size}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${opacity}"${dashAttr}/>`
+      }
       const d = buildFreehandPathData(s)
       if (!d) return ''
       return `<path d="${d}" fill="${color}" fill-opacity="${opacity}"${s.tool === 'highlighter' ? ' style="mix-blend-mode:multiply"' : ''}/>`
@@ -1541,16 +1605,16 @@ export function buildBoardExportSvg(input: {
         const y2 = round1(b[1] - headLen * Math.sin(angle + spread))
         arrowHead = `<path d="M ${x1} ${y1} L ${b[0]} ${b[1]} L ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${s.size}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${opacity}"/>`
       }
-      return `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${color}" stroke-width="${s.size}" stroke-linecap="round" stroke-opacity="${opacity}"/>${arrowHead}`
+      return `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${color}" stroke-width="${s.size}" stroke-linecap="round" stroke-opacity="${opacity}"${dashAttr}/>${arrowHead}`
     }
     if (s.tool === 'rect') {
-      return `<rect x="${Math.min(a[0], b[0])}" y="${Math.min(a[1], b[1])}" width="${Math.abs(b[0] - a[0])}" height="${Math.abs(b[1] - a[1])}" rx="6" fill="none" stroke="${color}" stroke-width="${s.size}" stroke-opacity="${opacity}"/>`
+      return `<rect x="${Math.min(a[0], b[0])}" y="${Math.min(a[1], b[1])}" width="${Math.abs(b[0] - a[0])}" height="${Math.abs(b[1] - a[1])}" rx="6" fill="none" stroke="${color}" stroke-width="${s.size}" stroke-opacity="${opacity}"${dashAttr}/>`
     }
     const cx = (a[0] + b[0]) / 2
     const cy = (a[1] + b[1]) / 2
     const rx = Math.max(1, Math.abs(b[0] - a[0]) / 2)
     const ry = Math.max(1, Math.abs(b[1] - a[1]) / 2)
-    return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="${color}" stroke-width="${s.size}" stroke-opacity="${opacity}"/>`
+    return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="${color}" stroke-width="${s.size}" stroke-opacity="${opacity}"${dashAttr}/>`
   }
 
   const nodeEls = input.nodes.map((n) => {

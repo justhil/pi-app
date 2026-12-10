@@ -19,12 +19,20 @@ import type {
   CanvasBoardPayload,
   CanvasBoardTone,
   CanvasBoardViewportState,
+  CanvasInkBrush,
   CanvasInkPoint,
   CanvasInkStroke,
   CanvasMediaMarker,
   CanvasNodeRuntimeMeta,
   CanvasSurface,
 } from '@shared/canvas-types'
+import {
+  KinematicPredictor,
+  OneEuroStabilizer,
+  detectScribbleErasedStrokeIds,
+  simplifyInkStrokePoints,
+  type StabilizeLevel,
+} from '@shared/canvas-stroke-engine'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -573,8 +581,30 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const [toolMode, setToolMode] = useState<BoardToolId>('select')
 
   // Brush, eraser & touch preferences
+  const [inkBrush, setInkBrushState] = useState<Exclude<CanvasInkBrush, 'laser'>>('gel')
+  const [brushSizes, setBrushSizes] = useState<Record<Exclude<CanvasInkBrush, 'laser'>, number>>({
+    gel: 3.5,
+    fountain: 5.5,
+    speed: 4.0,
+    taper: 5.0,
+    fineliner: 2.5,
+    dashed: 2.5,
+  })
+  const [stabilizeLevel, setStabilizeLevel] = useState<StabilizeLevel>(1)
+  const [highlighterStraight, setHighlighterStraight] = useState<boolean>(false)
+  const [shapeDashed, setShapeDashed] = useState<boolean>(false)
+  const [scribbleErase, setScribbleErase] = useState<boolean>(false)
   const [inkColor, setInkColor] = useState<string>('ink')
-  const [inkSize, setInkSize] = useState<number>(3.5)
+  const inkSize = brushSizes[inkBrush] ?? 3.5
+  const setInkSize = useCallback(
+    (nextSize: number) => {
+      setBrushSizes((prev) => ({ ...prev, [inkBrush]: nextSize }))
+    },
+    [inkBrush],
+  )
+  const setInkBrush = useCallback((nextBrush: Exclude<CanvasInkBrush, 'laser'>) => {
+    setInkBrushState(nextBrush)
+  }, [])
   const [highlighterColor, setHighlighterColor] = useState<string>('#facc15')
   const [highlighterSize, setHighlighterSize] = useState<number>(22)
   const [eraserMode, setEraserMode] = useState<'stroke' | 'brush'>('stroke')
@@ -700,10 +730,18 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     pointerType: string
     stroke: CanvasInkStroke
     rawPoints: CanvasInkPoint[]
+    predictedTail?: CanvasInkPoint[]
+    startTimeMs: number
+    stabilizer: OneEuroStabilizer | null
+    predictor: KinematicPredictor
+    isLaser?: boolean
+    straightHighlighter?: boolean
     temporaryEraser?: boolean
     snappedToShape?: boolean
     holdAnchor?: { x: number; y: number }
   } | null>(null)
+  const fadingLasersRef = useRef<{ stroke: CanvasInkStroke; endedAt: number }[]>([])
+  const laserRafRef = useRef<number | null>(null)
   const holdSnapTimerRef = useRef<number | null>(null)
   const lastEphemeralSentAtRef = useRef<number>(0)
   const activeEraserRef = useRef<{
@@ -941,6 +979,16 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     return '#18181b'
   }, [payload.background?.tone])
 
+  const isDarkSurface = useMemo(() => {
+    const tone = payload.background?.tone ?? 'default'
+    if (tone === 'slate' || tone === 'blueprint') return true
+    if (tone === 'paper') return false
+    if (typeof document !== 'undefined') {
+      return document.documentElement.classList.contains('dark')
+    }
+    return false
+  }, [payload.background?.tone])
+
   // Render dry strokes onto the GPU-backed dry `<canvas>` (supports both free-board world coords and expanded-card 0..1000 coords)
   const renderDryInkCanvas = useCallback(
     (strokeList: readonly CanvasInkStroke[]) => {
@@ -1004,12 +1052,13 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           ctx.scale(lassoScalePreview.sx, lassoScalePreview.sy)
           ctx.translate(-lassoScalePreview.ox, -lassoScalePreview.oy)
         }
-        drawInkStrokeToContext(ctx, stroke, resolvedForeground, pathCacheRef.current)
+        drawInkStrokeToContext(ctx, stroke, resolvedForeground, pathCacheRef.current, { isDarkSurface })
         ctx.restore()
       }
     },
     [
       expandedNode,
+      isDarkSurface,
       lassoScalePreview,
       moveDelta.dx,
       moveDelta.dy,
@@ -1056,9 +1105,12 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       if (!ctx) return
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, targetW, targetH)
+      const now = Date.now()
+      fadingLasersRef.current = fadingLasersRef.current.filter((it) => now - it.endedAt < 700)
+      const fadingLasers = fadingLasersRef.current
       const remoteFrames = expandedNode ? [] : Object.values(remoteEphemeralMap ?? {})
       const hasLocal = Boolean(stroke && stroke.points.length > 0)
-      if (!hasLocal && remoteFrames.length === 0) return
+      if (!hasLocal && remoteFrames.length === 0 && fadingLasers.length === 0) return
       if (expandedNode) {
         ctx.setTransform((w / CARD_INK_NORM_SCALE) * dpr, 0, 0, (h / CARD_INK_NORM_SCALE) * dpr, 0, 0)
       } else {
@@ -1072,22 +1124,40 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           {
             id: rf.strokeId,
             tool: rf.tool,
+            brush: rf.brush,
             color: rf.color,
             size: rf.size,
             opacity: rf.opacity,
             author: rf.author,
             layer: rf.layer,
             hasRealPressure: true,
+            straight: rf.straight,
             points: rf.points,
           },
           resolvedForeground,
+          undefined,
+          { isDarkSurface },
+        )
+      }
+      for (const fl of fadingLasers) {
+        const age = Math.max(0, Math.min(1, (now - fl.endedAt) / 700))
+        const fadeOpacity = (1 - age) * (1 - age)
+        drawInkStrokeToContext(
+          ctx,
+          { ...fl.stroke, opacity: fadeOpacity },
+          resolvedForeground,
+          undefined,
+          { isDarkSurface },
         )
       }
       if (hasLocal && stroke) {
-        drawInkStrokeToContext(ctx, stroke, resolvedForeground)
+        drawInkStrokeToContext(ctx, stroke, resolvedForeground, undefined, {
+          isDarkSurface,
+          predictedTail: activeInkRef.current?.predictedTail,
+        })
       }
     },
-    [expandedNode, pan.x, pan.y, remoteEphemeralMap, resolvedForeground, showAiLayer, stageSize.h, stageSize.w, zoom],
+    [expandedNode, isDarkSurface, pan.x, pan.y, remoteEphemeralMap, resolvedForeground, showAiLayer, stageSize.h, stageSize.w, zoom],
   )
 
   useEffect(() => {
@@ -1721,30 +1791,74 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     stageRef.current?.setPointerCapture?.(e.pointerId)
   }
 
-  const beginInkStroke = (e: ReactPointerEvent<HTMLDivElement>, tool: CanvasInkStroke['tool']) => {
+  const scheduleLaserFadeTick = useCallback(() => {
+    if (laserRafRef.current !== null || typeof window === 'undefined') return
+    const tick = () => {
+      laserRafRef.current = null
+      renderWetStroke(activeInkRef.current?.stroke ?? null)
+      if (fadingLasersRef.current.length > 0) {
+        laserRafRef.current = window.requestAnimationFrame(tick)
+      }
+    }
+    laserRafRef.current = window.requestAnimationFrame(tick)
+  }, [renderWetStroke])
+
+  useEffect(() => {
+    return () => {
+      if (laserRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(laserRafRef.current)
+      }
+    }
+  }, [])
+
+  const beginInkStroke = (e: ReactPointerEvent<HTMLDivElement>, tool: BoardToolId) => {
     userAdjustedViewportRef.current = true
     const world = screenToWorld(e.clientX, e.clientY)
     const p = e.pressure > 0 ? round3(e.pressure) : 0.5
     const tx = typeof e.tiltX === 'number' ? Math.round(e.tiltX) : 0
     const ty = typeof e.tiltY === 'number' ? Math.round(e.tiltY) : 0
     const firstPt: CanvasInkPoint = tx || ty ? [world.x, world.y, p, tx, ty] : [world.x, world.y, p]
+    const isLaser = tool === 'laser'
     const isHl = tool === 'highlighter'
-    const baseSize = isHl ? highlighterSize : inkSize
+    const isShape = tool === 'line' || tool === 'arrow' || tool === 'rect' || tool === 'ellipse'
+    const wireTool: CanvasInkStroke['tool'] = isLaser ? 'pen' : (tool as CanvasInkStroke['tool'])
+    const wireBrush: CanvasInkBrush | undefined = isLaser
+      ? 'laser'
+      : tool === 'pen'
+        ? inkBrush
+        : isShape && shapeDashed
+          ? 'dashed'
+          : undefined
+    const baseSize = isLaser ? 4.2 : isHl ? highlighterSize : inkSize
     const hostRect = expandedNode ? (expandedBodyRef.current ?? stageRef.current)?.getBoundingClientRect() : null
     const coordScale =
       expandedNode && hostRect && hostRect.width > 0
         ? CARD_INK_NORM_SCALE / hostRect.width
         : 1
+    const startTimeMs = e.nativeEvent.timeStamp || performance.now()
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+    const speedScale = expandedNode ? 1 / Math.max(0.2, coordScale) : zoom / Math.max(1, dpr)
+    const straightHl = isHl && highlighterStraight
+    const stabilizer =
+      (tool === 'pen' || (isHl && !straightHl)) && !isLaser
+        ? OneEuroStabilizer.forLevel(stabilizeLevel, speedScale)
+        : null
+    stabilizer?.start(world.x, world.y, 0)
+    const predictor = new KinematicPredictor()
+    predictor.reset(world.x, world.y, 0)
+
     const stroke: CanvasInkStroke = {
       id: `stroke-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      tool,
-      color: isHl ? highlighterColor : inkColor,
+      tool: wireTool,
+      ...(wireBrush ? { brush: wireBrush } : {}),
+      color: isLaser ? '#e11d48' : isHl ? highlighterColor : inkColor,
       size: round1(baseSize * coordScale),
-      opacity: isHl ? 0.34 : 1,
+      opacity: isHl ? (isDarkSurface ? 0.42 : 0.34) : 1,
       author: 'user',
       layer: 'ink',
       hasRealPressure: e.pointerType === 'pen' && p !== 0.5,
-      points: [firstPt],
+      ...(straightHl ? { straight: true } : {}),
+      points: straightHl ? [firstPt, firstPt] : [firstPt],
       createdAt: Date.now(),
     }
     activeInkRef.current = {
@@ -1752,6 +1866,12 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       pointerType: e.pointerType || 'mouse',
       stroke,
       rawPoints: [firstPt],
+      predictedTail: undefined,
+      startTimeMs,
+      stabilizer,
+      predictor,
+      isLaser,
+      straightHighlighter: straightHl,
     }
     if (e.pointerType === 'touch') {
       arbiterRef.current.markTouchStrokeStarted()
@@ -2078,46 +2198,115 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     // Live high-frequency wet ink stroke capture (coalesced 240Hz events + OS delegated ink)
     if (activeInkRef.current && e.pointerId === activeInkRef.current.pointerId) {
       const state = activeInkRef.current
-      const native = e.nativeEvent as PointerEvent & { getCoalescedEvents?: () => PointerEvent[] }
+      const native = e.nativeEvent as PointerEvent & {
+        getCoalescedEvents?: () => PointerEvent[]
+        getPredictedEvents?: () => PointerEvent[]
+      }
       const samples =
         typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [native]
       const list = samples.length > 0 ? samples : [native]
 
-      if (!state.snappedToShape && (state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter')) {
+      if (state.straightHighlighter) {
+        const start = state.rawPoints[0]
+        const w = screenToWorld(e.clientX, e.clientY)
+        const snapped = e.shiftKey
+          ? (() => {
+              const dx = w.x - start[0]
+              const dy = w.y - start[1]
+              return Math.abs(dx) >= Math.abs(dy) ? { x: w.x, y: start[1] } : { x: start[0], y: w.y }
+            })()
+          : w
+        state.stroke.points = [start, [round1(snapped.x), round1(snapped.y), 0.7]]
+        state.predictedTail = undefined
+      } else if (!state.snappedToShape && (state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter')) {
+        let lastNibX = 0
+        let lastNibY = 0
+        let lastP = 0.5
+        let lastTipTime = 0
+        const minGateWorld = Math.min(0.6, 0.6 / Math.max(0.25, zoom))
+
         for (const ev of list) {
           const w = screenToWorld(ev.clientX, ev.clientY)
           const p = ev.pressure > 0 ? round3(ev.pressure) : 0.5
           const tx = typeof ev.tiltX === 'number' ? Math.round(ev.tiltX) : 0
           const ty = typeof ev.tiltY === 'number' ? Math.round(ev.tiltY) : 0
-          state.rawPoints.push(tx || ty ? [w.x, w.y, p, tx, ty] : [w.x, w.y, p])
+          const elapsedMs = Math.max(0, (ev.timeStamp || performance.now()) - state.startTimeMs)
+          state.predictor.record(w.x, w.y, elapsedMs)
+          lastNibX = w.x
+          lastNibY = w.y
+          lastP = p
+
+          let sx = w.x
+          let sy = w.y
+          if (state.stabilizer) {
+            const st = state.stabilizer.step(w.x, w.y, elapsedMs)
+            sx = round1(st.x)
+            sy = round1(st.y)
+            lastTipTime = st.tipTimeMs
+          } else {
+            lastTipTime = elapsedMs
+          }
+
+          const prev = state.rawPoints[state.rawPoints.length - 1]
+          if (!prev || Math.abs(sx - prev[0]) + Math.abs(sy - prev[1]) >= minGateWorld) {
+            state.rawPoints.push(tx || ty ? [sx, sy, p, tx, ty] : [sx, sy, p])
+          }
+        }
+        // Keep laser trail crisp & bounded (sliding 42-point comet tail while moving)
+        if (state.isLaser && state.rawPoints.length > 48) {
+          state.rawPoints.splice(0, state.rawPoints.length - 48)
         }
         state.stroke.points = state.rawPoints
         state.stroke.hasRealPressure = detectRealPressure(state.rawPoints, state.pointerType)
 
-        // 280ms Hold-to-Snap geometric recognizer (xnotes-android MIT algorithm)
-        if (state.stroke.tool === 'pen' && state.rawPoints.length >= 8) {
-          const lastPt = state.rawPoints[state.rawPoints.length - 1]
+        // Build provisional zero-lag predicted tip: OS/Chromium `getPredictedEvents()` + stabilizer catch-up bridge
+        const steadyLast = state.rawPoints[state.rawPoints.length - 1]
+        const osPredicted =
+          typeof native.getPredictedEvents === 'function' ? native.getPredictedEvents() : []
+        const tail: CanvasInkPoint[] = []
+        const bridge = state.predictor.predictBridge({
+          steadyX: steadyLast[0],
+          steadyY: steadyLast[1],
+          nibX: lastNibX,
+          nibY: lastNibY,
+          pressure: lastP,
+          tipTimeMs: lastTipTime,
+          horizonMs: osPredicted.length > 0 ? 0 : 12,
+          maxLookaheadWorld: 18 / Math.max(0.35, zoom),
+        })
+        for (const bp of bridge) {
+          tail.push([round1(bp.x), round1(bp.y), round3(bp.pressure)])
+        }
+        if (osPredicted.length > 0) {
+          for (const pev of osPredicted.slice(0, 2)) {
+            const pw = screenToWorld(pev.clientX, pev.clientY)
+            if (Math.hypot(pw.x - lastNibX, pw.y - lastNibY) <= 22 / Math.max(0.35, zoom)) {
+              tail.push([round1(pw.x), round1(pw.y), round3(Math.max(0.12, lastP * 0.85))])
+            }
+          }
+        }
+        state.predictedTail = tail.length > 0 ? tail : undefined
+
+        // 280ms Hold-to-Snap geometric & cubic curve recognizer (for both pen & highlighter, skipped for laser)
+        if (!state.isLaser && state.rawPoints.length >= 8) {
           const holdToleranceWorld = 5 / Math.max(0.25, zoom)
           if (
             !state.holdAnchor ||
-            Math.hypot(lastPt[0] - state.holdAnchor.x, lastPt[1] - state.holdAnchor.y) > holdToleranceWorld
+            Math.hypot(lastNibX - state.holdAnchor.x, lastNibY - state.holdAnchor.y) > holdToleranceWorld
           ) {
-            state.holdAnchor = { x: lastPt[0], y: lastPt[1] }
+            state.holdAnchor = { x: lastNibX, y: lastNibY }
             if (holdSnapTimerRef.current !== null) window.clearTimeout(holdSnapTimerRef.current)
             holdSnapTimerRef.current = window.setTimeout(() => {
               holdSnapTimerRef.current = null
               const cur = activeInkRef.current
-              if (!cur || cur !== state || cur.snappedToShape) return
+              if (!cur || cur !== state || cur.snappedToShape || cur.isLaser) return
               const recognized = recognizeFreehandShape(cur.rawPoints)
               if (!recognized) return
               const snapped = shapeToInkStroke(cur.stroke, recognized)
               cur.stroke = snapped
               cur.snappedToShape = true
-              if (recognized.kind !== 'polyline') {
-                cur.rawPoints = snapped.points.slice()
-              } else {
-                cur.rawPoints = snapped.points.slice()
-              }
+              cur.predictedTail = undefined
+              cur.rawPoints = snapped.points.slice()
               renderWetStroke(cur.stroke)
             }, 280)
           }
@@ -2172,11 +2361,13 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
             actorId: isCanvasPopoutWindowMode() ? 'popout' : 'desktop',
             strokeId: state.stroke.id,
             tool: state.stroke.tool,
+            ...(state.stroke.brush ? { brush: state.stroke.brush } : {}),
             color: state.stroke.color,
             size: state.stroke.size,
             opacity: state.stroke.opacity,
             author: state.stroke.author,
             layer: state.stroke.layer,
+            ...(state.stroke.straight ? { straight: true } : {}),
             points:
               state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter'
                 ? compactInkPoints(state.stroke.points).slice(-256)
@@ -2336,7 +2527,15 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       }
       const state = activeInkRef.current
       activeInkRef.current = null
-      renderWetStroke(null)
+      state.predictedTail = undefined
+
+      // Land final physical nib coordinate cleanly if 1-Euro stabilizer was trailing slightly
+      if (e && !state.snappedToShape && !state.straightHighlighter && state.stabilizer?.moved) {
+        const endW = screenToWorld(e.clientX, e.clientY)
+        const endP = e.pressure > 0 ? round3(e.pressure) : 0.5
+        state.rawPoints.push([endW.x, endW.y, endP])
+      }
+
       if (!expandedNode && activePeerCount >= 2 && typeof window !== 'undefined' && window.piDesktop) {
         void ipcClient
           .invoke('canvas.hub.ephemeral', {
@@ -2344,6 +2543,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
             actorId: isCanvasPopoutWindowMode() ? 'popout' : 'desktop',
             strokeId: state.stroke.id,
             tool: state.stroke.tool,
+            ...(state.stroke.brush ? { brush: state.stroke.brush } : {}),
             color: state.stroke.color,
             size: state.stroke.size,
             points: [],
@@ -2352,13 +2552,64 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           })
           .catch(() => {})
       }
+
+      // Ephemeral laser pointer: smoothly fade out over 700ms without committing to persistent board or undo stack
+      if (state.isLaser) {
+        if (state.rawPoints.length >= 2) {
+          fadingLasersRef.current.push({
+            stroke: { ...state.stroke, points: state.rawPoints.slice() },
+            endedAt: Date.now(),
+          })
+          scheduleLaserFadeTick()
+        } else {
+          renderWetStroke(null)
+        }
+        return
+      }
+
+      renderWetStroke(null)
       const hasReal = state.snappedToShape
         ? Boolean(state.stroke.hasRealPressure)
         : detectRealPressure(state.rawPoints, state.pointerType)
       setPressureStatus(hasReal ? 'real' : 'simulated')
+
+      // Scribble-to-erase check (xnotes 5-pass sharp scribble over existing ink)
+      if (
+        scribbleErase &&
+        !state.snappedToShape &&
+        state.stroke.tool === 'pen' &&
+        state.rawPoints.length >= 12
+      ) {
+        const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+        const dpPerWorld = expandedNode ? 1 : zoom / Math.max(1, dpr)
+        const hitIds = detectScribbleErasedStrokeIds(
+          state.rawPoints,
+          state.stroke.size,
+          strokes,
+          dpPerWorld,
+          allowEraseAi,
+        )
+        if (hitIds.length > 0) {
+          pushHistory()
+          if (expandedNode) {
+            const hitSet = new Set(hitIds)
+            commitActiveStrokes(strokes.filter((s) => !hitSet.has(s.id)))
+          } else {
+            updateSurface(surface.id, { removeStrokeIds: hitIds })
+          }
+          return
+        }
+      }
+
+      const drawScale = expandedNode ? 1 : 1 / Math.max(0.25, zoom)
       const finalPoints =
-        !state.snappedToShape && (state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter')
-          ? compactInkPoints(state.rawPoints)
+        !state.snappedToShape && !state.straightHighlighter && (state.stroke.tool === 'pen' || state.stroke.tool === 'highlighter')
+          ? simplifyInkStrokePoints(state.rawPoints, {
+              brush: state.stroke.brush ?? 'gel',
+              size: state.stroke.size,
+              hasRealPressure: hasReal,
+              scale: drawScale,
+            })
           : state.stroke.points
       if (finalPoints.length >= 1) {
         const finalized = normalizeInkStroke({
@@ -2704,6 +2955,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     else if (k === 'l') setToolMode('lasso')
     else if (k === 'p') setToolMode('pen')
     else if (k === 'm') setToolMode('highlighter')
+    else if (k === 'k') setToolMode('laser')
     else if (k === 'r') setToolMode('rect')
     else if (k === 'o') setToolMode('ellipse')
     else if (k === 'a') setToolMode('arrow')
@@ -3780,6 +4032,16 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           toolMode={toolMode}
           spacePressed={spacePressed}
           onToolModeChange={setToolMode}
+          inkBrush={inkBrush}
+          onInkBrushChange={setInkBrush}
+          stabilizeLevel={stabilizeLevel}
+          onStabilizeLevelChange={setStabilizeLevel}
+          highlighterStraight={highlighterStraight}
+          onHighlighterStraightChange={setHighlighterStraight}
+          shapeDashed={shapeDashed}
+          onShapeDashedChange={setShapeDashed}
+          scribbleErase={scribbleErase}
+          onScribbleEraseChange={setScribbleErase}
           inkColor={inkColor}
           onInkColorChange={setInkColor}
           inkSize={inkSize}

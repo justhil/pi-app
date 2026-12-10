@@ -25,6 +25,8 @@ data class CanvasStroke(
     val points: List<List<Double>>,
     val bbox: CanvasStrokeBBox? = null,
     val createdAt: Long? = null,
+    val brush: String? = null,
+    val straight: Boolean? = null,
 )
 
 @Serializable
@@ -277,6 +279,8 @@ data class CanvasEphemeralFrame(
     val points: List<List<Double>>,
     val ended: Boolean? = null,
     val at: Long,
+    val brush: String? = null,
+    val straight: Boolean? = null,
 )
 
 @Serializable

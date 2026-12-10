@@ -2,6 +2,7 @@ package dev.pi.remote.app.ui.canvas
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -12,6 +13,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.withSave
 import androidx.ink.brush.Brush
+import androidx.ink.brush.BrushBehavior
+import androidx.ink.brush.BrushFamily
+import androidx.ink.brush.BrushPaint
+import androidx.ink.brush.BrushTip
+import androidx.ink.brush.EasingFunction
+import androidx.ink.brush.ExperimentalInkCustomBrushApi
 import androidx.ink.brush.InputToolType
 import androidx.ink.brush.StockBrushes
 import androidx.ink.brush.TextureBitmapStore
@@ -21,6 +28,7 @@ import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
 import dev.pi.remote.canvas.CanvasBoardReducer
+import dev.pi.remote.canvas.CanvasStrokeEngine
 import dev.pi.remote.protocol.CanvasBoardSnapshot
 import dev.pi.remote.protocol.CanvasNodeWire
 import dev.pi.remote.protocol.CanvasStroke
@@ -29,7 +37,6 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -37,18 +44,113 @@ import kotlin.math.sin
 
 /**
  * Bidirectional bridge between Pi's cross-platform `.canvas.json` vector stroke schema
- * and Google Jetpack `androidx.ink` 1.0.0 (`Brush`, `Stroke`, `MutableStrokeInputBatch`, `CanvasStrokeRenderer`),
- * plus high-DPI offscreen board/region PNG rasterization.
+ * and Google Jetpack `androidx.ink` 1.0.0 (`StockBrushes` + custom `BrushFamily` nibs for
+ * calligraphic fountain, velocity-thinning rollerball, and tapered brush pen), plus
+ * high-DPI offscreen board/region PNG/WebP rasterization.
  */
 object InkInterop {
 
     val NoOpTextureStore: TextureBitmapStore = TextureBitmapStore { null }
 
-    data class RenderedDryStroke(
-        val wire: CanvasStroke,
-        /** Populated for `pen` and `highlighter`; null for geometric shapes (`line`, `arrow`, `rect`, `ellipse`). */
-        val inkStroke: Stroke?,
-    )
+    @OptIn(ExperimentalInkCustomBrushApi::class)
+    private val fountainFamilyLazy: BrushFamily? by lazy {
+        runCatching {
+            val pressureMod = BrushBehavior.builder()
+                .setSource(BrushBehavior.Source.NORMALIZED_PRESSURE)
+                .setSourceValueRangeStart(0f)
+                .setSourceValueRangeEnd(1f)
+                .setTarget(BrushBehavior.Target.SIZE_MULTIPLIER)
+                .setTargetModifierRangeStart(0.58f)
+                .setTargetModifierRangeEnd(1.32f)
+                .setResponseCurve(EasingFunction.Predefined.EASE_IN_OUT)
+                .setResponseTimeMillis(16L)
+                .build()
+            val tip = BrushTip.builder()
+                .setScaleX(0.28f)
+                .setScaleY(1.0f)
+                .setCornerRounding(0.32f)
+                .setRotationDegrees(35f)
+                .setBehaviors(listOf(pressureMod, StockBrushes.predictionFadeOutBehavior))
+                .build()
+            BrushFamily(tip = tip, paint = BrushPaint(), clientBrushFamilyId = "pi-fountain-v1")
+        }.getOrNull()
+    }
+
+    @OptIn(ExperimentalInkCustomBrushApi::class)
+    private val speedFamilyLazy: BrushFamily? by lazy {
+        runCatching {
+            val speedThinning = BrushBehavior.builder()
+                .setSource(BrushBehavior.Source.SPEED_IN_MULTIPLES_OF_BRUSH_SIZE_PER_SECOND)
+                .setSourceValueRangeStart(0f)
+                .setSourceValueRangeEnd(36f)
+                .setTarget(BrushBehavior.Target.SIZE_MULTIPLIER)
+                .setTargetModifierRangeStart(1.08f)
+                .setTargetModifierRangeEnd(0.36f)
+                .setResponseCurve(EasingFunction.Predefined.EASE_OUT)
+                .setResponseTimeMillis(26L)
+                .build()
+            val pressureSubtle = BrushBehavior.builder()
+                .setSource(BrushBehavior.Source.NORMALIZED_PRESSURE)
+                .setSourceValueRangeStart(0f)
+                .setSourceValueRangeEnd(1f)
+                .setTarget(BrushBehavior.Target.SIZE_MULTIPLIER)
+                .setTargetModifierRangeStart(0.75f)
+                .setTargetModifierRangeEnd(1.18f)
+                .setResponseCurve(EasingFunction.Predefined.LINEAR)
+                .build()
+            val tip = BrushTip.builder()
+                .setScaleX(1.0f)
+                .setScaleY(1.0f)
+                .setCornerRounding(1.0f)
+                .setBehaviors(listOf(speedThinning, pressureSubtle, StockBrushes.predictionFadeOutBehavior))
+                .build()
+            BrushFamily(tip = tip, paint = BrushPaint(), clientBrushFamilyId = "pi-speed-v1")
+        }.getOrNull()
+    }
+
+    @OptIn(ExperimentalInkCustomBrushApi::class)
+    private val taperFamilyLazy: BrushFamily? by lazy {
+        runCatching {
+            val pressureExpressive = BrushBehavior.builder()
+                .setSource(BrushBehavior.Source.NORMALIZED_PRESSURE)
+                .setSourceValueRangeStart(0f)
+                .setSourceValueRangeEnd(1f)
+                .setTarget(BrushBehavior.Target.SIZE_MULTIPLIER)
+                .setTargetModifierRangeStart(0.38f)
+                .setTargetModifierRangeEnd(1.42f)
+                .setResponseCurve(EasingFunction.Predefined.EASE_IN_OUT)
+                .setResponseTimeMillis(14L)
+                .build()
+            val tailTaper = BrushBehavior.builder()
+                .setSource(BrushBehavior.Source.DISTANCE_REMAINING_IN_MULTIPLES_OF_BRUSH_SIZE)
+                .setSourceValueRangeStart(0f)
+                .setSourceValueRangeEnd(4.5f)
+                .setTarget(BrushBehavior.Target.SIZE_MULTIPLIER)
+                .setTargetModifierRangeStart(0.18f)
+                .setTargetModifierRangeEnd(1.0f)
+                .setResponseCurve(EasingFunction.Predefined.EASE_OUT)
+                .build()
+            val tip = BrushTip.builder()
+                .setScaleX(1.0f)
+                .setScaleY(1.0f)
+                .setCornerRounding(1.0f)
+                .setBehaviors(listOf(pressureExpressive, tailTaper, StockBrushes.predictionFadeOutBehavior))
+                .build()
+            BrushFamily(tip = tip, paint = BrushPaint(), clientBrushFamilyId = "pi-taper-v1")
+        }.getOrNull()
+    }
+
+    fun resolveBrushFamily(tool: String, brushId: String?): BrushFamily {
+        if (tool == "highlighter") return StockBrushes.highlighter()
+        return when (brushId) {
+            "fountain" -> fountainFamilyLazy ?: StockBrushes.pressurePen()
+            "speed" -> speedFamilyLazy ?: StockBrushes.pressurePen()
+            "taper" -> taperFamilyLazy ?: StockBrushes.pressurePen()
+            "fineliner" -> StockBrushes.marker()
+            "dashed" -> StockBrushes.dashedLine()
+            else -> StockBrushes.pressurePen()
+        }
+    }
 
     fun parseInkColor(raw: String, defaultInk: Color): Color {
         val trimmed = raw.trim()
@@ -60,6 +162,7 @@ object InkInterop {
 
     fun createInkBrush(
         tool: String,
+        brushId: String? = null,
         colorHex: String,
         size: Float,
         opacity: Float? = null,
@@ -71,7 +174,7 @@ object InkInterop {
         val effectiveColor = baseColor.copy(alpha = alpha.coerceIn(0.05f, 1f))
         val safeSize = size.coerceIn(1f, 80f)
         val epsilon = min(0.12f, safeSize * 0.25f).coerceAtLeast(0.01f)
-        val family = if (isHighlighter) StockBrushes.highlighter() else StockBrushes.pressurePen()
+        val family = resolveBrushFamily(tool, brushId)
         return Brush.createWithComposeColor(
             family = family,
             color = effectiveColor,
@@ -83,11 +186,13 @@ object InkInterop {
     /** Convert a wire `CanvasStroke` into an `androidx.ink.strokes.Stroke` (for freehand pen/highlighter). */
     fun wireToInkStroke(wire: CanvasStroke, defaultInk: Color): Stroke? {
         if (wire.tool != "pen" && wire.tool != "highlighter") return null
+        if (wire.brush == "laser") return null
         if (wire.points.isEmpty()) return null
 
         val brush = try {
             createInkBrush(
                 tool = wire.tool,
+                brushId = wire.brush,
                 colorHex = wire.color,
                 size = wire.size.toFloat(),
                 opacity = wire.opacity?.toFloat(),
@@ -96,7 +201,8 @@ object InkInterop {
         } catch (_: Throwable) {
             return null
         }
-        val hasReal = wire.hasRealPressure == true && wire.tool == "pen"
+        val hasReal = wire.hasRealPressure == true && wire.tool == "pen" &&
+            wire.brush != "fineliner" && wire.brush != "dashed"
         val batch = try {
             MutableStrokeInputBatch()
         } catch (_: Throwable) {
@@ -114,7 +220,6 @@ object InkInterop {
             var y = pt[1].toFloat()
             if (!x.isFinite() || !y.isFinite()) continue
             if (!lastX.isNaN() && x == lastX && y == lastY) {
-                // Ensure single-tap dots or duplicate samples don't violate x-y-t uniqueness
                 x += 0.05f
             }
             val pressure = if (hasReal) {
@@ -147,14 +252,16 @@ object InkInterop {
         }
     }
 
-    /** Extract decimated world-space `CanvasStroke` points from a finished `androidx.ink.strokes.Stroke`. */
+    /** Extract simplified world-space `CanvasStroke` points from a finished `androidx.ink.strokes.Stroke`. */
     fun inkStrokeToWire(
         id: String,
         stroke: Stroke,
         tool: String,
+        brushId: String? = null,
         colorHex: String,
         size: Double,
         opacity: Double?,
+        drawScale: Double = 1.0,
         createdAt: Long = System.currentTimeMillis(),
     ): CanvasStroke {
         val inputs = stroke.inputs
@@ -166,7 +273,17 @@ object InkInterop {
             val p = if (hasPressure && scratch.pressure in 0f..1f) scratch.pressure.toDouble() else 0.5
             raw.add(listOf(scratch.x.toDouble(), scratch.y.toDouble(), p))
         }
-        val compacted = CanvasBoardReducer.compactPoints(raw, if (tool == "highlighter") 0.8 else 0.6)
+        val simplified = if (tool == "highlighter") {
+            CanvasBoardReducer.compactPoints(raw, 0.8 * max(0.25, drawScale))
+        } else {
+            CanvasStrokeEngine.simplifyStrokePoints(
+                points = raw,
+                brush = brushId ?: "gel",
+                size = size,
+                hasRealPressure = hasPressure,
+                scale = drawScale,
+            )
+        }
         val wire = CanvasStroke(
             id = id,
             tool = tool,
@@ -176,10 +293,64 @@ object InkInterop {
             author = "user",
             layer = "ink",
             hasRealPressure = hasPressure,
-            points = compacted,
+            points = simplified,
             createdAt = createdAt,
+            brush = brushId,
         )
         return wire.copy(bbox = CanvasBoardReducer.computeStrokeBounds(wire))
+    }
+
+    /** Draw luminous transient laser pointer trail in world coordinates. */
+    fun drawLaserTrailWorld(canvas: Canvas, points: List<List<Double>>, baseSize: Double, fadeAlpha: Float = 1f) {
+        val pts = points.filter { it.size >= 2 }
+        if (pts.isEmpty()) return
+        val a = fadeAlpha.coerceIn(0f, 1f)
+        if (a <= 0.01f) return
+
+        if (pts.size == 1) {
+            val x = pts[0][0].toFloat()
+            val y = pts[0][1].toFloat()
+            canvas.drawCircle(x, y, (baseSize * 1.8).toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb((85 * a).roundToInt(), 244, 63, 94)
+            })
+            canvas.drawCircle(x, y, (baseSize * 0.7).toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb((235 * a).roundToInt(), 225, 29, 72)
+            })
+            return
+        }
+
+        val path = Path().apply {
+            moveTo(pts[0][0].toFloat(), pts[0][1].toFloat())
+            for (i in 1 until pts.size) {
+                val prev = pts[i - 1]
+                val curr = pts[i]
+                quadTo(
+                    prev[0].toFloat(),
+                    prev[1].toFloat(),
+                    ((prev[0] + curr[0]) * 0.5).toFloat(),
+                    ((prev[1] + curr[1]) * 0.5).toFloat(),
+                )
+            }
+            val last = pts.last()
+            lineTo(last[0].toFloat(), last[1].toFloat())
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        // Outer crimson halo
+        paint.strokeWidth = max(8f, (baseSize * 2.6).toFloat())
+        paint.color = android.graphics.Color.argb((78 * a).roundToInt(), 244, 63, 94)
+        canvas.drawPath(path, paint)
+        // Bright laser body
+        paint.strokeWidth = max(3f, baseSize.toFloat())
+        paint.color = android.graphics.Color.argb((235 * a).roundToInt(), 225, 29, 72)
+        canvas.drawPath(path, paint)
+        // White-hot filament core
+        paint.strokeWidth = max(1.2f, (baseSize * 0.38).toFloat())
+        paint.color = android.graphics.Color.argb((225 * a).roundToInt(), 255, 241, 242)
+        canvas.drawPath(path, paint)
     }
 
     /** Draw geometric non-freehand shapes (`line`, `arrow`, `rect`, `ellipse`) onto a native `android.graphics.Canvas` in world space. */
@@ -199,18 +370,26 @@ object InkInterop {
             runCatching { android.graphics.Color.parseColor(stroke.color) }.getOrDefault(defaultInkArgb)
         }
         val alpha = ((stroke.opacity ?: 1.0).coerceIn(0.05, 1.0) * 255.0).roundToInt()
+        val dashEffect = if (stroke.brush == "dashed") {
+            DashPathEffect(
+                floatArrayOf(max(7f, (stroke.size * 2.8).toFloat()), max(5.5f, (stroke.size * 2.1).toFloat())),
+                0f,
+            )
+        } else null
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = stroke.size.toFloat().coerceAtLeast(1f)
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             color = (baseColor and 0x00FFFFFF) or (alpha shl 24)
+            pathEffect = dashEffect
         }
 
         when (stroke.tool) {
             "line", "arrow" -> {
                 canvas.drawLine(x0, y0, x1, y1, paint)
                 if (stroke.tool == "arrow") {
+                    paint.pathEffect = null
                     val ang = atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())
                     val headLen = max(10.0, stroke.size * 3.4)
                     val spread = PI / 6.5
@@ -237,9 +416,13 @@ object InkInterop {
         }
     }
 
-    /** Smooth quadratic Bezier fallback when `libink.so` is absent (e.g. Windows/macOS JVM Robolectric tests). */
+    /** Variable-width ribbon & dashed fallback when `libink.so` is absent (e.g. desktop JVM Robolectric tests). */
     fun drawFallbackFreehandWorld(canvas: Canvas, stroke: CanvasStroke, defaultInkArgb: Int) {
         if (stroke.points.isEmpty()) return
+        if (stroke.brush == "laser") {
+            drawLaserTrailWorld(canvas, stroke.points, stroke.size, (stroke.opacity ?: 1.0).toFloat())
+            return
+        }
         val baseColor = if (stroke.color.isBlank() || stroke.color == "ink" || stroke.color == "currentColor") {
             defaultInkArgb
         } else {
@@ -247,33 +430,87 @@ object InkInterop {
         }
         val alphaPct = stroke.opacity ?: if (stroke.tool == "highlighter") 0.34 else 1.0
         val alpha = (alphaPct.coerceIn(0.05, 1.0) * 255.0).roundToInt()
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = stroke.size.toFloat().coerceAtLeast(1f)
-            strokeCap = if (stroke.tool == "highlighter") Paint.Cap.SQUARE else Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            color = (baseColor and 0x00FFFFFF) or (alpha shl 24)
-        }
+        val resolvedArgb = (baseColor and 0x00FFFFFF) or (alpha shl 24)
+
         val pts = stroke.points.filter { it.size >= 2 }
         if (pts.isEmpty()) return
         if (pts.size == 1) {
-            paint.style = Paint.Style.FILL
-            canvas.drawCircle(pts[0][0].toFloat(), pts[0][1].toFloat(), (stroke.size / 2.0).toFloat(), paint)
+            canvas.drawCircle(
+                pts[0][0].toFloat(),
+                pts[0][1].toFloat(),
+                (stroke.size / 2.0).toFloat(),
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = resolvedArgb },
+            )
             return
         }
-        val path = Path().apply {
-            moveTo(pts[0][0].toFloat(), pts[0][1].toFloat())
-            for (i in 1 until pts.size) {
-                val prev = pts[i - 1]
-                val curr = pts[i]
-                val mx = ((prev[0] + curr[0]) / 2.0).toFloat()
-                val my = ((prev[1] + curr[1]) / 2.0).toFloat()
-                quadTo(prev[0].toFloat(), prev[1].toFloat(), mx, my)
+
+        if (stroke.brush == "dashed" || stroke.tool == "highlighter") {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = stroke.size.toFloat().coerceAtLeast(1f)
+                strokeCap = if (stroke.tool == "highlighter") Paint.Cap.SQUARE else Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = resolvedArgb
+                if (stroke.brush == "dashed") {
+                    pathEffect = DashPathEffect(
+                        floatArrayOf(max(7f, (stroke.size * 2.8).toFloat()), max(5.5f, (stroke.size * 2.1).toFloat())),
+                        0f,
+                    )
+                }
             }
-            val last = pts.last()
-            lineTo(last[0].toFloat(), last[1].toFloat())
+            val path = Path().apply {
+                moveTo(pts[0][0].toFloat(), pts[0][1].toFloat())
+                for (i in 1 until pts.size) {
+                    val prev = pts[i - 1]
+                    val curr = pts[i]
+                    if (stroke.straight == true) {
+                        lineTo(curr[0].toFloat(), curr[1].toFloat())
+                    } else {
+                        quadTo(
+                            prev[0].toFloat(),
+                            prev[1].toFloat(),
+                            ((prev[0] + curr[0]) / 2.0).toFloat(),
+                            ((prev[1] + curr[1]) / 2.0).toFloat(),
+                        )
+                    }
+                }
+                lineTo(pts.last()[0].toFloat(), pts.last()[1].toFloat())
+            }
+            canvas.drawPath(path, paint)
+            return
         }
-        canvas.drawPath(path, paint)
+
+        // Render authentic variable-width ribbon via shared `CanvasStrokeEngine.buildStrokeRibbon`
+        val rib = CanvasStrokeEngine.buildStrokeRibbon(stroke, finished = true)
+        val n = rib.pointCount
+        if (n < 2) return
+        val ribbonPath = Path().apply {
+            moveTo(rib.leftRail[0], rib.leftRail[1])
+            for (i in 1 until n) {
+                val lx0 = rib.leftRail[2 * (i - 1)]
+                val ly0 = rib.leftRail[2 * (i - 1) + 1]
+                val lx1 = rib.leftRail[2 * i]
+                val ly1 = rib.leftRail[2 * i + 1]
+                quadTo(lx0, ly0, (lx0 + lx1) * 0.5f, (ly0 + ly1) * 0.5f)
+            }
+            lineTo(rib.leftRail[2 * (n - 1)], rib.leftRail[2 * (n - 1) + 1])
+            lineTo(rib.rightRail[2 * (n - 1)], rib.rightRail[2 * (n - 1) + 1])
+            for (i in n - 2 downTo 0) {
+                val rx0 = rib.rightRail[2 * (i + 1)]
+                val ry0 = rib.rightRail[2 * (i + 1) + 1]
+                val rx1 = rib.rightRail[2 * i]
+                val ry1 = rib.rightRail[2 * i + 1]
+                quadTo(rx0, ry0, (rx0 + rx1) * 0.5f, (ry0 + ry1) * 0.5f)
+            }
+            close()
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = resolvedArgb
+        }
+        canvas.drawPath(ribbonPath, fillPaint)
+        canvas.drawCircle(rib.centerline[0], rib.centerline[1], rib.halfWidths[0], fillPaint)
+        canvas.drawCircle(rib.centerline[2 * (n - 1)], rib.centerline[2 * (n - 1) + 1], rib.halfWidths[n - 1], fillPaint)
     }
 
     /** Compute tight world bounds covering all pages, cards, and visible strokes on a board. */
@@ -310,10 +547,6 @@ object InkInterop {
         return CanvasStrokeBBox(minX, minY, max(minX + 160.0, maxX), max(minY + 160.0, maxY))
     }
 
-    /**
-     * High-DPI offscreen PNG rasterizer for AI grading/vision (`Send to AI` + `canvas.captureRequest`).
-     * Always renders onto crisp white paper with dark ink so AI OCR/math vision reads handwriting at maximum contrast.
-     */
     @Suppress("DEPRECATION")
     private fun webpLossyFormat(): Bitmap.CompressFormat =
         if (android.os.Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
@@ -370,7 +603,6 @@ object InkInterop {
         canvas.withSave {
             concat(worldToBitmap)
 
-            // 1. Page frames (PDF sheets / exam photos)
             board.pages?.forEach { page ->
                 val rect = RectF(page.x.toFloat(), page.y.toFloat(), (page.x + page.w).toFloat(), (page.y + page.h).toFloat())
                 drawRoundRect(rect, 8f, 8f, borderPaint)
@@ -381,7 +613,6 @@ object InkInterop {
                 }
             }
 
-            // 2. Edges
             val nodesById = board.nodes.associateBy { it.id }
             val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
@@ -400,13 +631,11 @@ object InkInterop {
                 )
             }
 
-            // 3. Board cards
             board.nodes.forEach { node ->
                 drawCardInWorld(this, node, assetBitmaps, cardFillPaint, borderPaint, titlePaint, bodyPaint, bmpPaint)
             }
         }
 
-        // 4. Dry Ink & Vector Shapes (gracefully falls back to smooth quadratic curve path when running on desktop JVM Robolectric without libink.so)
         val renderer = try {
             CanvasStrokeRenderer.create(NoOpTextureStore)
         } catch (_: Throwable) {

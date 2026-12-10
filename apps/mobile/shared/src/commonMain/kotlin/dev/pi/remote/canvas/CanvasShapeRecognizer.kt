@@ -23,7 +23,7 @@ object CanvasShapeRecognizer {
 
     data class Pt(val x: Double, val y: Double)
 
-    enum class Kind { LINE, ARROW, RECT, ELLIPSE, POLYLINE }
+    enum class Kind { LINE, ARROW, RECT, ELLIPSE, POLYLINE, CURVE }
 
     data class RecognizedShape(
         val kind: Kind,
@@ -408,11 +408,22 @@ object CanvasShapeRecognizer {
             }
             return RecognizedShape(Kind.POLYLINE, "pen", rawVerts.first(), rawVerts.last(), rawVerts)
         }
+
+        // 4. Single mathematical cubic Bézier arc (`CubicFit.kt`, Schneider 1990)
+        if (openCorners.size <= 1) {
+            val fitted = CanvasStrokeEngine.fitSingleCubicSampled(resampled, max(3.5, diag * 0.045), 32)
+            if (fitted != null && fitted.size >= 4) {
+                val rounded = fitted.map { Pt(round1(it.x), round1(it.y)) }
+                return RecognizedShape(Kind.CURVE, "pen", rounded.first(), rounded.last(), rounded)
+            }
+        }
         return null
     }
 
     fun toCanvasStroke(
         id: String,
+        tool: String = "pen",
+        brush: String? = null,
         color: String,
         size: Double,
         opacity: Double? = null,
@@ -421,6 +432,26 @@ object CanvasShapeRecognizer {
         createdAt: Long? = null,
         shape: RecognizedShape,
     ): CanvasStroke {
+        if (tool == "highlighter") {
+            return traceHighlighterShape(id, brush, color, size, opacity, author, layer, createdAt, shape)
+        }
+        if (shape.kind == Kind.CURVE && !shape.vertices.isNullOrEmpty() && shape.vertices.size >= 2) {
+            val s = CanvasStroke(
+                id = id,
+                tool = "pen",
+                brush = brush,
+                color = color,
+                size = size,
+                opacity = opacity,
+                author = author,
+                layer = layer,
+                hasRealPressure = true,
+                straight = true,
+                points = shape.vertices.map { listOf(round1(it.x), round1(it.y), 0.52) },
+                createdAt = createdAt,
+            )
+            return s.copy(bbox = CanvasBoardReducer.computeStrokeBounds(s))
+        }
         if (shape.kind == Kind.POLYLINE && !shape.vertices.isNullOrEmpty() && shape.vertices.size >= 2) {
             val pts = ArrayList<List<Double>>()
             val verts = shape.vertices
@@ -440,12 +471,14 @@ object CanvasShapeRecognizer {
             val s = CanvasStroke(
                 id = id,
                 tool = "pen",
+                brush = brush,
                 color = color,
                 size = size,
                 opacity = opacity,
                 author = author,
                 layer = layer,
                 hasRealPressure = true,
+                straight = true,
                 points = pts,
                 createdAt = createdAt,
             )
@@ -455,16 +488,79 @@ object CanvasShapeRecognizer {
         val s = CanvasStroke(
             id = id,
             tool = shape.tool,
+            brush = brush,
             color = color,
             size = size,
             opacity = opacity,
             author = author,
             layer = layer,
             hasRealPressure = false,
+            straight = true,
             points = listOf(
                 listOf(round1(shape.start.x), round1(shape.start.y), 0.5),
                 listOf(round1(shape.end.x), round1(shape.end.y), 0.5),
             ),
+            createdAt = createdAt,
+        )
+        return s.copy(bbox = CanvasBoardReducer.computeStrokeBounds(s))
+    }
+
+    private fun traceHighlighterShape(
+        id: String,
+        brush: String?,
+        color: String,
+        size: Double,
+        opacity: Double?,
+        author: String,
+        layer: String,
+        createdAt: Long?,
+        shape: RecognizedShape,
+    ): CanvasStroke {
+        val pts: List<List<Double>> = when (shape.kind) {
+            Kind.RECT -> {
+                val x0 = min(shape.start.x, shape.end.x)
+                val y0 = min(shape.start.y, shape.end.y)
+                val x1 = max(shape.start.x, shape.end.x)
+                val y1 = max(shape.start.y, shape.end.y)
+                listOf(
+                    listOf(round1(x0), round1(y0), 0.7),
+                    listOf(round1(x1), round1(y0), 0.7),
+                    listOf(round1(x1), round1(y1), 0.7),
+                    listOf(round1(x0), round1(y1), 0.7),
+                    listOf(round1(x0), round1(y0), 0.7),
+                )
+            }
+            Kind.ELLIPSE -> {
+                val cx = (shape.start.x + shape.end.x) / 2.0
+                val cy = (shape.start.y + shape.end.y) / 2.0
+                val rx = abs(shape.end.x - shape.start.x) / 2.0
+                val ry = abs(shape.end.y - shape.start.y) / 2.0
+                List(37) { i ->
+                    val a = (i.toDouble() / 36.0) * 2.0 * PI
+                    listOf(round1(cx + kotlin.math.cos(a) * rx), round1(cy + kotlin.math.sin(a) * ry), 0.7)
+                }
+            }
+            else -> if (!shape.vertices.isNullOrEmpty() && shape.vertices.size >= 2) {
+                shape.vertices.map { listOf(round1(it.x), round1(it.y), 0.7) }
+            } else {
+                listOf(
+                    listOf(round1(shape.start.x), round1(shape.start.y), 0.7),
+                    listOf(round1(shape.end.x), round1(shape.end.y), 0.7),
+                )
+            }
+        }
+        val s = CanvasStroke(
+            id = id,
+            tool = "highlighter",
+            brush = brush,
+            color = color,
+            size = size,
+            opacity = opacity ?: 0.34,
+            author = author,
+            layer = layer,
+            hasRealPressure = true,
+            straight = true,
+            points = pts,
             createdAt = createdAt,
         )
         return s.copy(bbox = CanvasBoardReducer.computeStrokeBounds(s))
