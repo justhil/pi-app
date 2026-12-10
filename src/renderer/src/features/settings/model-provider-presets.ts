@@ -15,6 +15,7 @@ export type ProviderPresetId =
   | 'openrouter'
   | 'siliconflow'
   | 'groq'
+  | 'atlascloud'
   | 'ollama'
 
 export type ProviderPresetCategory = 'official' | 'relay' | 'local'
@@ -308,6 +309,21 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     },
   },
   {
+    id: 'atlascloud',
+    category: 'relay',
+    label: 'Atlas Cloud',
+    tagline: 'OpenAI-compatible aggregator',
+    taglineKey: 'settings:models.presetTaglines.openrouter',
+    aliases: ['atlas', 'aggregator'],
+    defaultKey: 'atlascloud-custom',
+    apiKeyPlaceholder: '$ATLASCLOUD_API_KEY',
+    accentClass: 'bg-teal-600',
+    config: {
+      baseUrl: 'https://api.atlascloud.ai/v1',
+      api: 'openai-completions',
+    },
+  },
+  {
     id: 'ollama',
     category: 'local',
     label: 'Ollama',
@@ -345,6 +361,7 @@ export function guessPresetForProvider(
   if (url.includes('11434') || url.includes('ollama')) return PROVIDER_PRESETS.find((p) => p.id === 'ollama')
   if (url.includes('openrouter')) return PROVIDER_PRESETS.find((p) => p.id === 'openrouter')
   if (url.includes('siliconflow')) return PROVIDER_PRESETS.find((p) => p.id === 'siliconflow')
+  if (url.includes('atlascloud')) return PROVIDER_PRESETS.find((p) => p.id === 'atlascloud')
   if (url.includes('moonshot')) return PROVIDER_PRESETS.find((p) => p.id === 'moonshot')
   if (url.includes('zhipu') || url.includes('bigmodel')) return PROVIDER_PRESETS.find((p) => p.id === 'zhipu')
   if (url.includes('dashscope') || url.includes('aliyuncs')) return PROVIDER_PRESETS.find((p) => p.id === 'qwen')
