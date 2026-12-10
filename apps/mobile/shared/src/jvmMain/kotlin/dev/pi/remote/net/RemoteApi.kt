@@ -40,6 +40,12 @@ import dev.pi.remote.protocol.CanvasPatchResult
 import dev.pi.remote.protocol.CanvasStroke
 import dev.pi.remote.protocol.CanvasUnwatchParams
 import dev.pi.remote.protocol.CanvasCaptureRespondParams
+import dev.pi.remote.protocol.LinkConfigureParams
+import dev.pi.remote.protocol.LinkConfigureResult
+import dev.pi.remote.protocol.TransferDownloadChunkParams
+import dev.pi.remote.protocol.TransferDownloadChunkResult
+import dev.pi.remote.protocol.TransferUploadChunkParams
+import dev.pi.remote.protocol.TransferUploadChunkResult
 import dev.pi.remote.protocol.CapabilityList
 import dev.pi.remote.protocol.CapabilitySetParams
 import dev.pi.remote.protocol.CapabilitySetResult
@@ -172,4 +178,14 @@ class RemoteApi(private val c: HostConnection) {
         c.typedCall("canvas.ephemeral", CanvasEphemeralFrame.serializer(), frame, Accepted.serializer(), timeoutMs = 5_000).accepted
     suspend fun canvasCaptureRespond(requestId: String, mime: String? = null, base64: String? = null) =
         c.typedCall("canvas.capture.respond", CanvasCaptureRespondParams.serializer(), CanvasCaptureRespondParams(requestId, mime, base64), Accepted.serializer(), timeoutMs = 30_000).accepted
+
+    // ── Adaptive Link & Resumable Chunked Transfers ──
+    suspend fun linkConfigure(tier: Int, rttMs: Int? = null, patchFlushMs: Int? = null) =
+        c.typedCall("link.configure", LinkConfigureParams.serializer(), LinkConfigureParams(tier, rttMs, patchFlushMs), LinkConfigureResult.serializer(), timeoutMs = 10_000)
+
+    suspend fun uploadChunk(params: TransferUploadChunkParams) =
+        c.typedCall("transfer.uploadChunk", TransferUploadChunkParams.serializer(), params, TransferUploadChunkResult.serializer(), timeoutMs = 45_000)
+
+    suspend fun downloadChunk(params: TransferDownloadChunkParams) =
+        c.typedCall("transfer.downloadChunk", TransferDownloadChunkParams.serializer(), params, TransferDownloadChunkResult.serializer(), timeoutMs = 45_000)
 }

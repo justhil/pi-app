@@ -9,10 +9,12 @@ import {
   generateKeyPair,
   hostFinishHs2,
   hostOpenHs1,
+  isHighEntropyBase64Frame,
   keyPairFromPrivate,
   open,
   seal,
 } from '../crypto'
+import { randomBytes } from 'node:crypto'
 import { base64UrlDecode, base64UrlEncode } from '../pairing'
 
 const reply = { deviceId: 'd_1', hostId: 'h_1', hostName: 'desk', epoch: 'e_1', role: 'operator' as const }
@@ -142,5 +144,27 @@ describe('secure channel', () => {
   it('base64url keys survive the wire', () => {
     const k = generateKeyPair()
     expect(base64UrlDecode(base64UrlEncode(k.pub))).toEqual(k.pub)
+  })
+
+  it('skips deflate for high-entropy Base64 binary payloads and supports non-blocking encryptAsync', async () => {
+    const { hostKeys, clientKeys } = handshake()
+    const client = SecureChannel.forClient(clientKeys)
+    const host = SecureChannel.forHost(hostKeys)
+
+    const binaryChunk = randomBytes(16 * 1024).toString('base64')
+    const imgFrameObj = { v: 1, k: 'req', id: 'c9', m: 'transfer.uploadChunk', p: { data: binaryChunk } }
+    const rawUtf8 = new TextEncoder().encode(JSON.stringify(imgFrameObj))
+    expect(isHighEntropyBase64Frame(rawUtf8)).toBe(true)
+
+    const encryptedBinary = client.encrypt(imgFrameObj)
+    // High-entropy Base64 payload skips wasteful zlib pass -> flags bit 0 stays 0
+    expect(encryptedBinary[0]).toBe(0)
+    expect(host.decrypt(encryptedBinary)).toEqual(imgFrameObj)
+
+    // Large repetitive text (>= 32 KB) offloads deflate via encryptAsync -> flags bit 0 is 1
+    const bigTextObj = { v: 1, k: 'res', id: 'c10', ok: true, p: { content: '异步高速压缩测试行\n'.repeat(3000) } }
+    const asyncFrame = await host.encryptAsync(bigTextObj)
+    expect(asyncFrame[0]).toBe(1)
+    expect(client.decrypt(asyncFrame)).toEqual(bigTextObj)
   })
 })

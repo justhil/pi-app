@@ -78,6 +78,14 @@ class CryptoVectorsTest {
         assertTrue(b.decrypt(f2).contains("xxxx"))
         val bad = f1.copyOf().also { it[5] = (it[5].toInt() xor 1).toByte() }
         assertFailsWith<Exception> { SecureChannel.forHost(keys).decrypt(bad) }
+
+        // High-entropy Base64 binary frame skips deflate automatically (flags == 0)
+        val rnd = ByteArray(12 * 1024).also { java.security.SecureRandom().nextBytes(it) }
+        val b64 = java.util.Base64.getEncoder().encodeToString(rnd)
+        val imgJson = """{"v":1,"k":"req","id":"99","m":"transfer.uploadChunk","p":{"data":"$b64"}}"""
+        val fImg = a.encrypt(imgJson)
+        assertEquals(0, fImg[0].toInt())
+        assertEquals(imgJson, b.decrypt(fImg))
     }
 
     @Test

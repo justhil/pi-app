@@ -6,7 +6,8 @@ import {
   generateKeyPairSync,
   hkdfSync,
 } from 'node:crypto'
-import { deflateRawSync, inflateRawSync } from 'node:zlib'
+import { constants as zlibConstants, deflateRaw as deflateRawCb, deflateRawSync, inflateRawSync } from 'node:zlib'
+import { promisify } from 'node:util'
 import { base64UrlDecode, base64UrlEncode } from './pairing'
 import {
   Hs1PayloadSchema,
@@ -30,7 +31,35 @@ import {
 
 export const HKDF_SALT = new TextEncoder().encode('pi-remote/v1')
 export const DEFLATE_THRESHOLD = 1024
+export const ASYNC_DEFLATE_THRESHOLD = 32 * 1024
 export const MAX_FRAME_PLAINTEXT = 16 * 1024 * 1024
+
+const deflateRawAsync = promisify(deflateRawCb)
+
+/**
+ * O(1) 256-byte middle-window probe that detects already-compressed binary payloads encoded as
+ * Base64 inside JSON (PNG/JPEG/WebP/PDF chunks). Running deflate on uniform 64-symbol Base64
+ * wastes tens of milliseconds of CPU for ~0% size reduction.
+ */
+export function isHighEntropyBase64Frame(body: Uint8Array): boolean {
+  if (body.length < 4096) return false
+  const sampleLen = 256
+  const start = (body.length - sampleLen) >> 1
+  const seen = new Uint8Array(256)
+  let distinct = 0
+  let base64Chars = 0
+  for (let i = 0; i < sampleLen; i++) {
+    const b = body[start + i]
+    if (!seen[b]) {
+      seen[b] = 1
+      distinct++
+    }
+    const isAlphaNum = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
+    const isB64Punct = b === 43 || b === 47 || b === 61 || b === 45 || b === 95
+    if (isAlphaNum || isB64Punct) base64Chars++
+  }
+  return base64Chars >= 248 && distinct >= 52
+}
 
 const PKCS8_PREFIX = Uint8Array.from(Buffer.from('302e020100300506032b656e04220420', 'hex'))
 const SPKI_PREFIX = Uint8Array.from(Buffer.from('302a300506032b656e032100', 'hex'))
@@ -204,12 +233,48 @@ export class SecureChannel {
     return new SecureChannel(keys.c2s, keys.s2c)
   }
 
-  encrypt(message: unknown): Uint8Array {
+  encrypt(message: unknown, opts?: { skipCompression?: boolean }): Uint8Array {
     let body = utf8.encode(JSON.stringify(message))
     let flags = 0
-    if (body.length > DEFLATE_THRESHOLD) {
-      body = new Uint8Array(deflateRawSync(body))
-      flags |= 1
+    if (body.length > DEFLATE_THRESHOLD && !opts?.skipCompression && !isHighEntropyBase64Frame(body)) {
+      const deflated = new Uint8Array(deflateRawSync(body, { level: zlibConstants.Z_BEST_SPEED }))
+      if (deflated.length < body.length * 0.95) {
+        body = deflated
+        flags |= 1
+      }
+    }
+    const header = Uint8Array.of(flags)
+    return concat(header, seal(this.sendKey, counterNonce(this.sendCounter++), body, header))
+  }
+
+  /**
+   * Non-blocking encryption for large outbound frames on the Node event loop: offloads deflate
+   * of >= 32 KB compressible payloads to libuv's threadpool while preserving strict nonce ordering
+   * by reserving `sendCounter` only when sealing synchronously after compression completes.
+   */
+  async encryptAsync(message: unknown, opts?: { skipCompression?: boolean }): Promise<Uint8Array> {
+    const rawBody = utf8.encode(JSON.stringify(message))
+    if (rawBody.length < ASYNC_DEFLATE_THRESHOLD || opts?.skipCompression || isHighEntropyBase64Frame(rawBody)) {
+      return this.encryptFromBytes(rawBody, opts?.skipCompression)
+    }
+    const deflatedBuf = await deflateRawAsync(rawBody, { level: zlibConstants.Z_BEST_SPEED })
+    const deflated = new Uint8Array(deflatedBuf.buffer, deflatedBuf.byteOffset, deflatedBuf.byteLength)
+    const useDeflated = deflated.length < rawBody.length * 0.95
+    const flags = useDeflated ? 1 : 0
+    const body = useDeflated ? deflated : rawBody
+    const header = Uint8Array.of(flags)
+    return concat(header, seal(this.sendKey, counterNonce(this.sendCounter++), body, header))
+  }
+
+  private encryptFromBytes(rawBody: Uint8Array, skipCompression?: boolean): Uint8Array {
+    let body = rawBody
+    let flags = 0
+    if (body.length > DEFLATE_THRESHOLD && !skipCompression && !isHighEntropyBase64Frame(body)) {
+      const deflated = new Uint8Array(deflateRawSync(body, { level: zlibConstants.Z_BEST_SPEED }))
+      if (deflated.length < body.length * 0.95) {
+        body = deflated
+        flags |= 1
+      }
     }
     const header = Uint8Array.of(flags)
     return concat(header, seal(this.sendKey, counterNonce(this.sendCounter++), body, header))

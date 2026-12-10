@@ -611,6 +611,46 @@ const methodSamples: Samples = {
     },
     result: { accepted: true },
   },
+  'link.configure': {
+    params: { tier: 2, rttMs: 148, patchFlushMs: 120 },
+    result: { tier: 2, patchFlushMs: 120 },
+  },
+  'transfer.uploadChunk': {
+    params: {
+      transferId: 'tx_a1b2c3d4e5f6',
+      target: 'canvasAsset',
+      sessionKey,
+      name: 'exam-page-1.webp',
+      mime: 'image/webp',
+      totalBytes: 68,
+      offset: 0,
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      final: true,
+    },
+    result: {
+      receivedBytes: 68,
+      done: true,
+      path: '.pi-canvas/assets/a1b2c3d4e5f60718-exam-page-1.webp',
+      sha256: 'a1b2c3d4e5f607189900aabbccddeeff00112233445566778899aabbccddeeff',
+      mime: 'image/webp',
+    },
+  },
+  'transfer.downloadChunk': {
+    params: {
+      target: 'canvasAsset',
+      sessionKey,
+      path: '.pi-canvas/assets/a1b2c3d4e5f60718-exam-page-1.webp',
+      offset: 0,
+      maxBytes: 65536,
+    },
+    result: {
+      totalBytes: 68,
+      offset: 0,
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      mime: 'image/webp',
+      eof: true,
+    },
+  },
 }
 
 type EventSamples = { [E in RemoteEvent]: z.infer<(typeof REMOTE_EVENTS)[E]>[] }

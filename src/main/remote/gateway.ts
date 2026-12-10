@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
+import type { Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { WebSocketServer } from 'ws'
 import { normalizeSessionFileKey } from '@shared/session-file-key'
@@ -13,6 +14,7 @@ import type { RemoteHostPort, RemoteTapSink } from './host-port'
 import { RemoteRpc } from './rpc'
 import { SessionHub } from './session-hub'
 import { setRemoteTapSink } from './tap'
+import { RemoteTransferStore } from './transfer-store'
 import { UiRouter } from './ui-router'
 
 export const REMOTE_FEATURES = [
@@ -27,6 +29,8 @@ export const REMOTE_FEATURES = [
   'usageSummary',
   'subagentTree',
   'canvas',
+  'adaptiveLink',
+  'chunkedTransfer',
 ]
 const HANDSHAKE_FAILS_PER_MIN = 20
 
@@ -103,6 +107,7 @@ export class RemoteGateway {
   readonly ui: UiRouter
   readonly hub: SessionHub
   readonly canvas: RemoteCanvasRouter
+  readonly transfers: RemoteTransferStore
   private readonly assets: AssetStore
   private readonly rpc: RemoteRpc
   private readonly conns = new Set<RemoteConnection>()
@@ -125,12 +130,14 @@ export class RemoteGateway {
       port.canvasHub ?? new CanvasHub({ persistToDisk: false, broadcastToElectron: () => {} }),
       this.hub,
     )
+    this.transfers = new RemoteTransferStore(port, this.hub, this.canvas, now)
     this.assets = new AssetStore(port)
     this.rpc = new RemoteRpc({
       port,
       hub: this.hub,
       ui: this.ui,
       canvas: this.canvas,
+      transfers: this.transfers,
       hostId: () => this.auth.config.hostId,
       assets: () => this.assets.infos(),
       features: REMOTE_FEATURES,
@@ -209,6 +216,7 @@ export class RemoteGateway {
     setRemoteTapSink(null)
     for (const c of [...this.conns]) c.close(1001, 'gateway stopped')
     this.conns.clear()
+    this.transfers.dispose()
     this.canvas.dispose()
     this.hub.dispose()
     this.auth.clearPairing()
@@ -253,6 +261,11 @@ export class RemoteGateway {
       socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n')
       return
     }
+    // Disable Nagle's algorithm (eliminates 40..200ms small-frame stalls under packet loss) and enable OS TCP keepalive
+    const netSock = socket as Socket
+    if (typeof netSock.setNoDelay === 'function') netSock.setNoDelay(true)
+    if (typeof netSock.setKeepAlive === 'function') netSock.setKeepAlive(true, 15_000)
+
     wss.handleUpgrade(req, socket, head, (ws) => {
       const conn = new RemoteConnection(ws, {
         auth: this.auth,

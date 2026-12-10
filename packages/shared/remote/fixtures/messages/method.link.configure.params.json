@@ -1,0 +1,8 @@
+{
+  "schema": "link.configure/params",
+  "value": {
+    "tier": 2,
+    "rttMs": 148,
+    "patchFlushMs": 120
+  }
+}

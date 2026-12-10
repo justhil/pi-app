@@ -40,6 +40,9 @@ export type PurgeMode = z.infer<typeof PurgeModeSchema>
 /** Raw attachment bytes per upload (phones downscale photos well below this). */
 export const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
 
+/** Raw chunk bytes per `transfer.uploadChunk` / `transfer.downloadChunk` frame (up to 512 KB). */
+export const TRANSFER_CHUNK_MAX_BYTES = 512 * 1024
+
 const empty = z.object({}).strict()
 const sessionKey = z.string().min(1)
 
@@ -592,6 +595,69 @@ export const REMOTE_METHODS = {
       })
       .strict(),
     z.object({ accepted: z.boolean() }).strict(),
+    'viewer',
+  ),
+  'link.configure': method(
+    z
+      .object({
+        tier: z.number().int().min(0).max(3),
+        rttMs: z.number().int().nonnegative().optional(),
+        patchFlushMs: z.number().int().min(10).max(1000).optional(),
+      })
+      .strict(),
+    z
+      .object({
+        tier: z.number().int().min(0).max(3),
+        patchFlushMs: z.number().int().min(10).max(1000),
+      })
+      .strict(),
+    'viewer',
+  ),
+  'transfer.uploadChunk': method(
+    z
+      .object({
+        transferId: z.string().min(6).max(128),
+        target: z.enum(['attachment', 'canvasAsset']),
+        sessionKey: z.string().min(1).optional(),
+        name: z.string().min(1).max(256),
+        mime: z.string().min(1).max(128),
+        totalBytes: z.number().int().positive().max(CANVAS_ASSET_MAX_BYTES),
+        offset: z.number().int().nonnegative().max(CANVAS_ASSET_MAX_BYTES),
+        data: z.string().max(Math.ceil(TRANSFER_CHUNK_MAX_BYTES / 3) * 4),
+        final: z.boolean(),
+        sha256: z.string().max(128).optional(),
+      })
+      .strict(),
+    z
+      .object({
+        receivedBytes: z.number().int().nonnegative(),
+        done: z.boolean(),
+        path: z.string().optional(),
+        sha256: z.string().optional(),
+        mime: z.string().optional(),
+      })
+      .strict(),
+    'operator',
+  ),
+  'transfer.downloadChunk': method(
+    z
+      .object({
+        target: z.enum(['attachment', 'canvasAsset']),
+        sessionKey: z.string().min(1).optional(),
+        path: z.string().min(1).max(4096),
+        offset: z.number().int().nonnegative(),
+        maxBytes: z.number().int().positive().max(TRANSFER_CHUNK_MAX_BYTES),
+      })
+      .strict(),
+    z
+      .object({
+        totalBytes: z.number().int().nonnegative(),
+        offset: z.number().int().nonnegative(),
+        data: z.string(),
+        mime: z.string(),
+        eof: z.boolean(),
+      })
+      .strict(),
     'viewer',
   ),
 } as const

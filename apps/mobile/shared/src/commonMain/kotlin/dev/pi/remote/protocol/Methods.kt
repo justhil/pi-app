@@ -215,6 +215,66 @@ data class PurgeStateResult(
 @Serializable data class UiCancelParams(val id: String)
 @Serializable data class Accepted(val accepted: Boolean)
 
+@Serializable
+data class PingTelemetry(
+    val tier: Int? = null,
+    val rttMs: Int? = null,
+)
+
+@Serializable
+data class LinkConfigureParams(
+    val tier: Int,
+    val rttMs: Int? = null,
+    val patchFlushMs: Int? = null,
+)
+
+@Serializable
+data class LinkConfigureResult(
+    val tier: Int,
+    val patchFlushMs: Int,
+)
+
+@Serializable
+data class TransferUploadChunkParams(
+    val transferId: String,
+    val target: String,
+    val sessionKey: String? = null,
+    val name: String,
+    val mime: String,
+    val totalBytes: Int,
+    val offset: Int,
+    val data: String,
+    val final: Boolean,
+    val sha256: String? = null,
+)
+
+@Serializable
+data class TransferUploadChunkResult(
+    val receivedBytes: Int,
+    val done: Boolean,
+    val path: String? = null,
+    val sha256: String? = null,
+    val mime: String? = null,
+)
+
+@Serializable
+data class TransferDownloadChunkParams(
+    val target: String,
+    val sessionKey: String? = null,
+    val path: String,
+    val offset: Int,
+    val maxBytes: Int,
+)
+
+@Serializable
+data class TransferDownloadChunkResult(
+    val totalBytes: Int,
+    val offset: Int,
+    val data: String,
+    val mime: String,
+    val eof: Boolean,
+)
+
 @Serializable data class SessionsUpdate(val sessions: List<SessionSummary>, val removed: List<String>? = null)
 @Serializable data class TurnPatchEvent(val sessionKey: String, val patches: List<TurnPatch>)
 @Serializable data class SettingsChanged(val key: String, val sessionKey: String? = null)
@@ -272,6 +332,9 @@ object RemoteMethods {
         "canvas.asset.get" to (CanvasAssetGetParams.serializer() to CanvasAssetGetResult.serializer()),
         "canvas.ephemeral" to (CanvasEphemeralFrame.serializer() to Accepted.serializer()),
         "canvas.capture.respond" to (CanvasCaptureRespondParams.serializer() to Accepted.serializer()),
+        "link.configure" to (LinkConfigureParams.serializer() to LinkConfigureResult.serializer()),
+        "transfer.uploadChunk" to (TransferUploadChunkParams.serializer() to TransferUploadChunkResult.serializer()),
+        "transfer.downloadChunk" to (TransferDownloadChunkParams.serializer() to TransferDownloadChunkResult.serializer()),
     )
 
     val events: Map<String, KSerializer<*>> = mapOf(

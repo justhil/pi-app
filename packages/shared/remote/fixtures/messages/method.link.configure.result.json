@@ -1,0 +1,7 @@
+{
+  "schema": "link.configure/result",
+  "value": {
+    "tier": 2,
+    "patchFlushMs": 120
+  }
+}

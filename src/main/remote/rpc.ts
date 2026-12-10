@@ -5,6 +5,7 @@ import type { RemoteCanvasRouter } from './canvas-router'
 import { RpcFail } from './errors'
 import type { RemoteHostPort } from './host-port'
 import type { HubClient, SessionHub } from './session-hub'
+import type { RemoteTransferStore } from './transfer-store'
 import type { UiRouter } from './ui-router'
 
 /** Folder listings beyond this are cut (the phone shows a search hint instead). */
@@ -14,6 +15,7 @@ const FILE_LIST_MAX = 1000
 export type RpcCaller = HubClient & {
   deviceId: string
   role: () => Role
+  configureLink?: (tier: number, rttMs?: number, patchFlushMs?: number) => { tier: number; patchFlushMs: number }
 }
 
 export type RpcContext = {
@@ -21,6 +23,7 @@ export type RpcContext = {
   hub: SessionHub
   ui: UiRouter
   canvas: RemoteCanvasRouter
+  transfers: RemoteTransferStore
   hostId: () => string
   assets: () => AssetInfo[]
   features: string[]
@@ -42,7 +45,7 @@ export class RemoteRpc {
   private readonly handlers: HandlerTable
 
   constructor(private readonly ctx: RpcContext) {
-    const { port, hub, ui, canvas } = ctx
+    const { port, hub, ui, canvas, transfers } = ctx
     this.handlers = {
       'host.hello': async (caller) => ({
         hostId: ctx.hostId(),
@@ -270,6 +273,13 @@ export class RemoteRpc {
       'canvas.asset.get': async (_c, p) => canvas.getAsset(p.sessionKey, p.path),
       'canvas.ephemeral': async (caller, p) => ({ accepted: canvas.publishEphemeral(caller, p) }),
       'canvas.capture.respond': async (_c, p) => ({ accepted: canvas.respondCapture(p.requestId, p.mime, p.data) }),
+      'link.configure': async (caller, p) =>
+        caller.configureLink?.(p.tier, p.rttMs, p.patchFlushMs) ?? {
+          tier: p.tier,
+          patchFlushMs: p.patchFlushMs ?? 60,
+        },
+      'transfer.uploadChunk': async (caller, p) => transfers.uploadChunk(caller.deviceId, p),
+      'transfer.downloadChunk': async (caller, p) => transfers.downloadChunk(caller.deviceId, p),
     }
   }
 

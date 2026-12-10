@@ -1,0 +1,10 @@
+{
+  "schema": "transfer.downloadChunk/result",
+  "value": {
+    "totalBytes": 68,
+    "offset": 0,
+    "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "mime": "image/webp",
+    "eof": true
+  }
+}

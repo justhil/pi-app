@@ -135,6 +135,10 @@ export class NodeRemoteClient {
     })
   }
 
+  sendEncryptedFrame(frame: Frame): void {
+    this.send(frame)
+  }
+
   /** Resolve with the first (past or future) event matching. */
   waitFor(match: (e: ReceivedEvent) => boolean, timeoutMs = 5000): Promise<ReceivedEvent> {
     const seen = this.events.find(match)

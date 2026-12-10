@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import type { Duplex } from 'node:stream'
 import type { RawData, WebSocket } from 'ws'
 import {
   makeErr,
@@ -11,7 +12,13 @@ import {
   type Role,
   type TurnPatch,
 } from '@shared/remote'
-import { HandshakeError, SecureChannel, hostFinishHs2, hostOpenHs1 } from '@shared/remote/crypto'
+import {
+  ASYNC_DEFLATE_THRESHOLD,
+  HandshakeError,
+  SecureChannel,
+  hostFinishHs2,
+  hostOpenHs1,
+} from '@shared/remote/crypto'
 import { base64UrlEncode } from '@shared/remote'
 import type { AuthStore } from './auth-store'
 import { RpcFail } from './errors'
@@ -21,8 +28,13 @@ import type { SessionHub } from './session-hub'
 
 export const HANDSHAKE_TIMEOUT_MS = 10_000
 export const IDLE_TIMEOUT_MS = 75_000
+export const SURVIVAL_IDLE_TIMEOUT_MS = 135_000
 export const PATCH_FLUSH_MS = 60
-const MAX_BUFFERED = 8 * 1024 * 1024
+export const SOFT_BACKPRESSURE_BYTES = 512 * 1024
+const MAX_BUFFERED = 24 * 1024 * 1024
+
+/** Default streaming flush cadence per adaptive link tier (0 = Turbo LAN 60fps .. 3 = Survival). */
+export const TIER_PATCH_FLUSH_MS: readonly [number, number, number, number] = [16, 45, 120, 260]
 
 export type ConnectionDeps = {
   auth: AuthStore
@@ -36,8 +48,8 @@ export type ConnectionDeps = {
 
 /**
  * One phone connection: plaintext `hs1`/`hs2` JSON text frames, then only encrypted binary
- * frames. Any decryption failure, protocol violation or slow consumer closes the socket;
- * the client reconnects and resumes from its cursor.
+ * frames. Adapts streaming cadence (`16ms..260ms`) and droppable ephemeral frames dynamically
+ * to client link tier and socket backpressure so weak networks degrade smoothly instead of disconnecting.
  */
 export class RemoteConnection implements RpcCaller {
   readonly id = `c_${base64UrlEncode(randomBytes(6))}`
@@ -48,6 +60,10 @@ export class RemoteConnection implements RpcCaller {
   private idleTimer: ReturnType<typeof setTimeout> | null = null
   private readonly patchBuffer = new Map<string, TurnPatch[]>()
   private flushTimer: ReturnType<typeof setTimeout> | null = null
+  private linkTier: 0 | 1 | 2 | 3 = 1
+  private patchFlushMs = PATCH_FLUSH_MS
+  private idleTimeoutMs = IDLE_TIMEOUT_MS
+  private sendChain: Promise<void> | null = null
 
   constructor(
     private readonly ws: WebSocket,
@@ -57,19 +73,43 @@ export class RemoteConnection implements RpcCaller {
     ws.on('message', (data, isBinary) => this.onMessage(data, isBinary))
     ws.on('close', () => this.cleanup())
     ws.on('error', () => this.close(1011, 'socket error'))
+
+    // Listen to underlying TCP drain so buffered streaming tokens flush promptly once congestion clears
+    const rawSocket = (ws as unknown as { _socket?: Duplex })._socket
+    rawSocket?.on('drain', () => {
+      if (!this.closed && this.patchBuffer.size > 0 && !this.flushTimer) {
+        this.flushPatches()
+      }
+    })
   }
 
   get ready(): boolean {
     return !!this.channel && !this.closed
   }
 
+  get congested(): boolean {
+    return this.ws.bufferedAmount > SOFT_BACKPRESSURE_BYTES
+  }
+
   role(): Role {
     return this.deps.auth.device(this.deviceId)?.role ?? 'viewer'
   }
 
+  configureLink(tier: number, _rttMs?: number, customFlushMs?: number): { tier: number; patchFlushMs: number } {
+    const clamped = Math.max(0, Math.min(3, Math.trunc(tier))) as 0 | 1 | 2 | 3
+    this.linkTier = clamped
+    this.patchFlushMs =
+      typeof customFlushMs === 'number' && customFlushMs >= 10 && customFlushMs <= 1000
+        ? Math.trunc(customFlushMs)
+        : TIER_PATCH_FLUSH_MS[clamped]
+    this.idleTimeoutMs = clamped >= 3 ? SURVIVAL_IDLE_TIMEOUT_MS : IDLE_TIMEOUT_MS
+    this.touch()
+    return { tier: this.linkTier, patchFlushMs: this.patchFlushMs }
+  }
+
   private touch(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer)
-    this.idleTimer = setTimeout(() => this.close(4001, 'idle'), IDLE_TIMEOUT_MS)
+    this.idleTimer = setTimeout(() => this.close(4001, 'idle'), this.idleTimeoutMs)
   }
 
   private onMessage(data: RawData, isBinary: boolean): void {
@@ -90,7 +130,12 @@ export class RemoteConnection implements RpcCaller {
     this.touch()
     const frame = parseFrame(raw)
     if (!frame) return this.close(4003, 'bad frame')
-    if (frame.k === 'ping') return this.send(makePong(frame.id))
+    if (frame.k === 'ping') {
+      if (frame.p?.tier !== undefined) {
+        this.configureLink(frame.p.tier, frame.p.rttMs)
+      }
+      return this.send(makePong(frame.id))
+    }
     if (frame.k !== 'req') return
     void this.deps.rpc.dispatch(this, frame.m, frame.p).then(
       (result) => this.send(makeOk(frame.id, result)),
@@ -156,11 +201,45 @@ export class RemoteConnection implements RpcCaller {
   private send(frame: object): void {
     if (!this.channel || this.closed) return
     if (this.ws.bufferedAmount > MAX_BUFFERED) return this.close(4005, 'slow consumer')
-    this.ws.send(this.channel.encrypt(frame), { binary: true })
+
+    // Fast synchronous path when no async compression is in flight and frame looks small
+    if (!this.sendChain) {
+      const jsonEst = JSON.stringify(frame)
+      if (jsonEst.length < ASYNC_DEFLATE_THRESHOLD) {
+        this.ws.send(this.channel.encrypt(frame), { binary: true })
+        return
+      }
+    }
+
+    // Serialized async path for >= 32 KB payloads so counter nonces stay strictly ordered without blocking Node's event loop
+    const ch = this.channel
+    const next = (this.sendChain ?? Promise.resolve())
+      .then(async () => {
+        if (this.closed || this.channel !== ch) return
+        if (this.ws.bufferedAmount > MAX_BUFFERED) {
+          this.close(4005, 'slow consumer')
+          return
+        }
+        const sealed = await ch.encryptAsync(frame)
+        if (!this.closed) {
+          this.ws.send(sealed, { binary: true })
+        }
+      })
+      .catch(() => {
+        if (!this.closed) this.close(1011, 'encode failed')
+      })
+    this.sendChain = next.finally(() => {
+      if (this.sendChain === next) this.sendChain = null
+    })
   }
 
   sendEvent(event: RemoteEvent, payload: unknown): void {
     if (event === 'turn.patch') return
+    // Under survival link (Tier 3) or socket send-buffer congestion, drop transient wet-ink previews
+    // so bandwidth is reserved 100% for heartbeats, prompts, and committed strokes/text.
+    if (event === 'canvas.ephemeral' && (this.linkTier >= 3 || this.congested)) {
+      return
+    }
     this.send(makeEvt(event, payload))
   }
 
@@ -171,16 +250,33 @@ export class RemoteConnection implements RpcCaller {
       const last = buf[buf.length - 1]
       // Coalesce streaming text: one append per (turn, ref) per flush window. The merged patch keeps
       // its first seq and covers through `seqTo`, so clients still see a gap-free sequence.
-      if (p.op === 'text.append' && last?.op === 'text.append' && last.turnId === p.turnId && last.ref === p.ref && (last.seqTo ?? last.seq) + 1 === p.seq) {
+      if (
+        p.op === 'text.append' &&
+        last?.op === 'text.append' &&
+        last.turnId === p.turnId &&
+        last.ref === p.ref &&
+        (last.seqTo ?? last.seq) + 1 === p.seq
+      ) {
         buf[buf.length - 1] = { ...last, seqTo: p.seq, delta: last.delta + p.delta }
-      } else buf.push(p)
+      } else {
+        buf.push(p)
+      }
     }
     this.patchBuffer.set(sessionKey, buf)
-    if (!this.flushTimer) this.flushTimer = setTimeout(() => this.flushPatches(), PATCH_FLUSH_MS)
+    if (!this.flushTimer) {
+      const delayMs = this.congested ? Math.max(this.patchFlushMs, 180) : this.patchFlushMs
+      this.flushTimer = setTimeout(() => this.flushPatches(), delayMs)
+    }
   }
 
   private flushPatches(): void {
     this.flushTimer = null
+    if (this.closed) return
+    // If socket buffer is heavily congested (> 2 MB), hold coalescing briefly until TCP drains
+    if (this.ws.bufferedAmount > SOFT_BACKPRESSURE_BYTES * 4) {
+      this.flushTimer = setTimeout(() => this.flushPatches(), 120)
+      return
+    }
     for (const [sessionKey, patches] of this.patchBuffer) {
       if (patches.length) this.send(makeEvt('turn.patch', { sessionKey, patches }))
     }
@@ -204,6 +300,7 @@ export class RemoteConnection implements RpcCaller {
     if (this.idleTimer) clearTimeout(this.idleTimer)
     if (this.flushTimer) clearTimeout(this.flushTimer)
     this.handshakeTimer = this.idleTimer = this.flushTimer = null
+    this.sendChain = null
     this.patchBuffer.clear()
     this.deps.hub.detach(this)
     this.deps.onClosed(this)

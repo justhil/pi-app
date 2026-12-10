@@ -1,0 +1,10 @@
+{
+  "schema": "transfer.downloadChunk/params",
+  "value": {
+    "target": "canvasAsset",
+    "sessionKey": "/home/u/.pi/agent/sessions/--work-pi-app--/2026-10-05T14-02-11_a1b2.jsonl",
+    "path": ".pi-canvas/assets/a1b2c3d4e5f60718-exam-page-1.webp",
+    "offset": 0,
+    "maxBytes": 65536
+  }
+}

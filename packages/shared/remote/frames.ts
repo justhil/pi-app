@@ -24,11 +24,19 @@ export type RpcError = z.infer<typeof RpcErrorSchema>
 
 const v = z.literal(PROTOCOL_VERSION)
 
+export const PingTelemetrySchema = z
+  .object({
+    tier: z.number().int().min(0).max(3).optional(),
+    rttMs: z.number().int().nonnegative().optional(),
+  })
+  .strict()
+export type PingTelemetry = z.infer<typeof PingTelemetrySchema>
+
 export const ReqFrameSchema = z.object({ v, k: z.literal('req'), id: z.string().min(1), m: z.string().min(1), p: z.unknown() }).strict()
 export const ResOkFrameSchema = z.object({ v, k: z.literal('res'), id: z.string().min(1), ok: z.literal(true), p: z.unknown() }).strict()
 export const ResErrFrameSchema = z.object({ v, k: z.literal('res'), id: z.string().min(1), ok: z.literal(false), err: RpcErrorSchema }).strict()
 export const EvtFrameSchema = z.object({ v, k: z.literal('evt'), m: z.string().min(1), p: z.unknown() }).strict()
-export const PingFrameSchema = z.object({ v, k: z.literal('ping'), id: z.string().min(1) }).strict()
+export const PingFrameSchema = z.object({ v, k: z.literal('ping'), id: z.string().min(1), p: PingTelemetrySchema.optional() }).strict()
 export const PongFrameSchema = z.object({ v, k: z.literal('pong'), id: z.string().min(1) }).strict()
 
 export const FrameSchema = z.union([ReqFrameSchema, ResOkFrameSchema, ResErrFrameSchema, EvtFrameSchema, PingFrameSchema, PongFrameSchema])
@@ -51,7 +59,8 @@ export const makeErr = (id: string, code: ErrorCode, message: string, retryable 
   err: { code, message, retryable },
 })
 export const makeEvt = (m: string, p: unknown): Frame => ({ v: PROTOCOL_VERSION, k: 'evt', m, p })
-export const makePing = (id: string): Frame => ({ v: PROTOCOL_VERSION, k: 'ping', id })
+export const makePing = (id: string, p?: PingTelemetry): Frame =>
+  p ? { v: PROTOCOL_VERSION, k: 'ping', id, p } : { v: PROTOCOL_VERSION, k: 'ping', id }
 export const makePong = (id: string): Frame => ({ v: PROTOCOL_VERSION, k: 'pong', id })
 
 /** Handshake messages travel as plaintext JSON text frames before the secure channel exists. */

@@ -124,35 +124,70 @@ class ClientHandshake(
 /**
  * Established channel. Frames are `[flags][ciphertext]` (bit0 = deflate-raw); nonces are
  * per-direction counters, so any dropped, replayed or reordered frame fails to decrypt.
+ * Uses independent `sendLock` and `recvLock` so full-duplex decryption of a large incoming
+ * payload never stalls outbound heartbeats or control messages.
  */
 class SecureChannel(private val sendKey: ByteArray, private val recvKey: ByteArray) {
+    private val sendLock = Any()
+    private val recvLock = Any()
     private var sendCounter = 0L
     private var recvCounter = 0L
 
     companion object {
         fun forClient(keys: SessionKeys) = SecureChannel(keys.c2s, keys.s2c)
         fun forHost(keys: SessionKeys) = SecureChannel(keys.s2c, keys.c2s)
+
+        /**
+         * O(1) 256-byte middle-window probe that detects already-compressed binary payloads
+         * encoded as Base64 inside JSON (PNG/JPEG/WebP/PDF chunks).
+         */
+        fun isHighEntropyBase64Frame(body: ByteArray): Boolean {
+            if (body.size < 4096) return false
+            val sampleLen = 256
+            val start = (body.size - sampleLen) ushr 1
+            val seen = BooleanArray(256)
+            var distinct = 0
+            var base64Chars = 0
+            for (i in 0 until sampleLen) {
+                val b = body[start + i].toInt() and 0xff
+                if (!seen[b]) {
+                    seen[b] = true
+                    distinct++
+                }
+                val isAlphaNum = (b in 65..90) || (b in 97..122) || (b in 48..57)
+                val isB64Punct = b == 43 || b == 47 || b == 61 || b == 45 || b == 95
+                if (isAlphaNum || isB64Punct) base64Chars++
+            }
+            return base64Chars >= 248 && distinct >= 52
+        }
     }
 
-    @Synchronized
-    fun encrypt(json: String): ByteArray {
-        var body = json.encodeToByteArray()
+    fun encrypt(json: String, skipCompression: Boolean = false): ByteArray {
+        val rawBody = json.encodeToByteArray()
+        var body = rawBody
         var flags = 0
-        if (body.size > DEFLATE_THRESHOLD) {
-            body = deflate(body)
-            flags = 1
+        if (rawBody.size > DEFLATE_THRESHOLD && !skipCompression && !isHighEntropyBase64Frame(rawBody)) {
+            val deflated = deflate(rawBody)
+            if (deflated.size < rawBody.size * 95 / 100) {
+                body = deflated
+                flags = 1
+            }
         }
         val header = byteArrayOf(flags.toByte())
-        return header + RemoteCrypto.seal(sendKey, RemoteCrypto.nonce(sendCounter++), body, header)
+        synchronized(sendLock) {
+            return header + RemoteCrypto.seal(sendKey, RemoteCrypto.nonce(sendCounter++), body, header)
+        }
     }
 
-    @Synchronized
     fun decrypt(frame: ByteArray): String {
         require(frame.size >= 17) { "frame too short" }
         val flags = frame[0].toInt() and 0xff
         require(flags and 1.inv() == 0) { "unknown frame flags" }
-        var body = RemoteCrypto.open(recvKey, RemoteCrypto.nonce(recvCounter), frame.copyOfRange(1, frame.size), frame.copyOfRange(0, 1))
-        recvCounter++
+        var body = synchronized(recvLock) {
+            val opened = RemoteCrypto.open(recvKey, RemoteCrypto.nonce(recvCounter), frame.copyOfRange(1, frame.size), frame.copyOfRange(0, 1))
+            recvCounter++
+            opened
+        }
         if (flags and 1 == 1) body = inflate(body)
         return body.decodeToString()
     }
@@ -160,7 +195,7 @@ class SecureChannel(private val sendKey: ByteArray, private val recvKey: ByteArr
     fun encrypt(element: JsonElement): ByteArray = encrypt(RemoteJson.encodeToString(JsonElement.serializer(), element))
 
     private fun deflate(input: ByteArray): ByteArray {
-        val d = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+        val d = Deflater(Deflater.BEST_SPEED, true)
         d.setInput(input)
         d.finish()
         val out = ByteArrayOutputStream(input.size / 2)
