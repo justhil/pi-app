@@ -385,6 +385,14 @@ class RemoteRepository(
             }
         }.onFailure { _notices.tryEmit(it.message ?: "list failed") }
         scope.launch {
+            drainCanvasOutbox()
+            _canvasEvents.tryEmit(RemoteCanvasEvent.Reconnected)
+        }
+        scope.launch { drainOutbox() }
+        // Defer non-essential background telemetry RPCs so weak-network reconnects dedicate 100% of pipe to active chat & canvas!
+        scope.launch {
+            delay(1800)
+            if (_linkQuality.value.tier == dev.pi.remote.net.LinkTier.SURVIVAL) return@launch
             runCatching { a.purge(null) }.getOrNull()?.let { p -> mutateMeta { it.copy(purge = p) } }
             runCatching { a.cacheWarming() }.getOrNull()?.let { w -> mutateMeta { it.copy(cacheWarming = w) } }
             runCatching { a.usageSummary(30) }.getOrNull()?.let { u ->
@@ -392,11 +400,6 @@ class RemoteRepository(
                 notifier?.refreshWidgets()
             }
         }
-        scope.launch {
-            drainCanvasOutbox()
-            _canvasEvents.tryEmit(RemoteCanvasEvent.Reconnected)
-        }
-        scope.launch { drainOutbox() }
         notifier?.refreshWidgets()
     }
 
@@ -428,22 +431,7 @@ class RemoteRepository(
             }
             "turn.patch" -> {
                 val evt = RemoteJson.decodeFromJsonElement(TurnPatchEvent.serializer(), e.payload)
-                val current = _timelines.value[evt.sessionKey] ?: return
-                if (evt.patches.any { it is TimelineReset }) {
-                    scope.launch { reopen(evt.sessionKey, fresh = true) }
-                    return
-                }
-                val settled = evt.patches.any { it is TurnSettle }
-                when (val r = TurnStore.applyAll(current, evt.patches)) {
-                    is ApplyResult.Applied -> {
-                        putTimeline(r.timeline)
-                        persistTimeline(evt.sessionKey, immediate = settled)
-                    }
-                    is ApplyResult.Gap -> {
-                        putTimeline(r.timeline)
-                        scope.launch { reopen(evt.sessionKey) }
-                    }
-                }
+                enqueueTurnPatches(evt.sessionKey, evt.patches)
             }
             "ui.request" -> {
                 val req = RemoteJson.decodeFromJsonElement(UiRequest.serializer(), e.payload)
@@ -496,6 +484,72 @@ class RemoteRepository(
 
     private val saveJobs = ConcurrentHashMap<String, Job>()
     private val draftJobs = ConcurrentHashMap<String, Job>()
+    private val pendingPatchQueues = ConcurrentHashMap<String, ArrayList<dev.pi.remote.protocol.TurnPatch>>()
+    private val patchDrainJobs = ConcurrentHashMap<String, Job>()
+    private val patchLock = Any()
+
+    /**
+     * Adaptive micro-batch stream coalescer + off-main-thread Markdown AST pre-warmer:
+     * - Collapses TCP burst packets arriving back-to-back after weak-network stalls into 1 single Compose frame
+     * - Pre-warms newly settled Markdown blocks on `Dispatchers.Default` BEFORE emitting to `_timelines`,
+     *   eliminating main-thread Markdown AST parse stutter during 60fps streaming!
+     */
+    private fun enqueueTurnPatches(sessionKey: String, incoming: List<dev.pi.remote.protocol.TurnPatch>) {
+        if (incoming.isEmpty()) return
+        if (incoming.any { it is TimelineReset }) {
+            synchronized(patchLock) {
+                pendingPatchQueues.remove(sessionKey)
+                patchDrainJobs.remove(sessionKey)?.cancel()
+            }
+            scope.launch { reopen(sessionKey, fresh = true) }
+            return
+        }
+        val flushImmediately = incoming.any { it is TurnSettle }
+        synchronized(patchLock) {
+            val q = pendingPatchQueues.getOrPut(sessionKey) { ArrayList(incoming.size + 4) }
+            q.addAll(incoming)
+            if (flushImmediately) {
+                patchDrainJobs.remove(sessionKey)?.cancel()
+            } else if (patchDrainJobs[sessionKey]?.isActive == true) {
+                return
+            }
+            val job = scope.launch(Dispatchers.Default) {
+                if (!flushImmediately) {
+                    val windowMs = when (_linkQuality.value.tier) {
+                        dev.pi.remote.net.LinkTier.TURBO -> 10L
+                        dev.pi.remote.net.LinkTier.GOOD -> 16L
+                        dev.pi.remote.net.LinkTier.CONSTRAINED -> 28L
+                        dev.pi.remote.net.LinkTier.SURVIVAL -> 42L
+                    }
+                    delay(windowMs)
+                }
+                val batch: List<dev.pi.remote.protocol.TurnPatch>
+                synchronized(patchLock) {
+                    patchDrainJobs.remove(sessionKey)
+                    val qNow = pendingPatchQueues.remove(sessionKey)
+                    batch = qNow?.toList().orEmpty()
+                }
+                if (batch.isEmpty()) return@launch
+                val current = _timelines.value[sessionKey] ?: return@launch
+                val settled = batch.any { it is TurnSettle }
+                when (val r = TurnStore.applyAll(current, batch)) {
+                    is ApplyResult.Applied -> {
+                        // Pre-warm settled Markdown blocks off the UI thread so main-thread composition hits LruCache in O(1)!
+                        r.timeline.turns.lastOrNull()?.answer?.takeIf { it.isNotBlank() }?.let { ans ->
+                            runCatching { dev.pi.remote.app.ui.rich.MarkdownCache.prewarm(ans) }
+                        }
+                        putTimeline(r.timeline)
+                        persistTimeline(sessionKey, immediate = settled)
+                    }
+                    is ApplyResult.Gap -> {
+                        putTimeline(r.timeline)
+                        reopen(sessionKey)
+                    }
+                }
+            }
+            patchDrainJobs[sessionKey] = job
+        }
+    }
 
     private fun persistTimeline(key: String, immediate: Boolean = false) {
         val host = _active.value ?: return
@@ -1042,6 +1096,12 @@ class RemoteRepository(
 
     // ── Local-First Per-Session Canvas Snapshot Cache ──
 
+    /** Synchronous 0ms memory peek for Frame-0 instant `NativeInkStage` mounting. */
+    fun peekLocalCanvasBoardsSync(sessionKey: String): List<CanvasBoardSnapshot> {
+        val hostId = _active.value?.hostId ?: return emptyList()
+        return cache.peekCanvasBoardsMemory(hostId, sessionKey)
+    }
+
     suspend fun loadLocalCanvasBoards(sessionKey: String): List<CanvasBoardSnapshot> {
         val hostId = _active.value?.hostId ?: return emptyList()
         return withContext(Dispatchers.IO) { cache.loadCanvasBoards(hostId, sessionKey) }
@@ -1049,6 +1109,8 @@ class RemoteRepository(
 
     fun saveLocalCanvasBoard(sessionKey: String, board: CanvasBoardSnapshot) {
         val hostId = _active.value?.hostId ?: return
+        // Update hot memory map synchronously on the caller thread so re-entering Canvas is always 0ms!
+        cache.updateCanvasBoardMemoryOnly(hostId, sessionKey, board)
         scope.launch(Dispatchers.IO) {
             runCatching { cache.saveCanvasBoard(hostId, sessionKey, board) }
         }

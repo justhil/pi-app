@@ -181,7 +181,10 @@ describe('sessions', () => {
     let expected = patches[0].seq
     for (const p of patches) {
       expect(p.seq).toBe(expected)
-      expected = (p.op === 'text.append' && p.seqTo !== undefined ? p.seqTo : p.seq) + 1
+      expected =
+        ((p.op === 'text.append' || p.op === 'step.upsert') && p.seqTo !== undefined
+          ? p.seqTo
+          : p.seq) + 1
     }
   })
 

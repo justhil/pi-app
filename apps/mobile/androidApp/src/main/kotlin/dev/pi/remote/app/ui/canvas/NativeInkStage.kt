@@ -167,7 +167,12 @@ fun NativeInkStage(
     shapeDashed: Boolean = false,
     eraserMode: String = "stroke",
     eraserRadius: Float = 22f,
+    allowEraseAi: Boolean = false,
     scribbleErase: Boolean = false,
+    twoFingerUndoEnabled: Boolean = true,
+    holdShapeSnapEnabled: Boolean = true,
+    stylusBridge: StylusHardwareBridge? = null,
+    onActiveGestureChanged: (Boolean) -> Unit = {},
     ephemeralIntervalMs: Long = 33L,
     inkColorHex: String,
     strokeSize: Float,
@@ -212,6 +217,11 @@ fun NativeInkStage(
 
     var liveAreaEraserStrokes by remember(board.id) { mutableStateOf<List<CanvasStroke>?>(null) }
     var liveStrokeErasedIds by remember(board.id) { mutableStateOf<Set<String>>(emptySet()) }
+    // Direct Draw-phase invalidation counter + lock-free live stroke list so erasing redraws on the EXACT SAME 144Hz VSync frame!
+    var eraseDrawVersion by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val liveVisibleStrokesRef = remember(board.id) {
+        java.util.concurrent.atomic.AtomicReference<List<Pair<CanvasStroke, Stroke?>>?>(null)
+    }
     val effectiveStrokesSource = liveAreaEraserStrokes ?: board.strokes
 
     val localPinnedInkMeshes = remember(board.id, isDarkSurface) { HashMap<String, Stroke>() }
@@ -294,7 +304,12 @@ fun NativeInkStage(
     val latestShapeDashed by rememberUpdatedState(shapeDashed)
     val latestEraserMode by rememberUpdatedState(eraserMode)
     val latestEraserRadius by rememberUpdatedState(eraserRadius)
+    val latestAllowEraseAi by rememberUpdatedState(allowEraseAi)
     val latestScribbleErase by rememberUpdatedState(scribbleErase)
+    val latestTwoFingerUndo by rememberUpdatedState(twoFingerUndoEnabled)
+    val latestHoldShapeSnap by rememberUpdatedState(holdShapeSnapEnabled)
+    val latestStylusBridge by rememberUpdatedState(stylusBridge)
+    val latestOnActiveGesture by rememberUpdatedState(onActiveGestureChanged)
     val latestEphemInterval by rememberUpdatedState(ephemeralIntervalMs)
     val latestColor by rememberUpdatedState(inkColorHex)
     val latestSize by rememberUpdatedState(strokeSize)
@@ -359,8 +374,11 @@ fun NativeInkStage(
                 onStageSizeChanged(sz)
             },
     ) {
-        // ── Layer 1: Dry World Canvas (reads viewportState ONLY in Draw phase -> 0 recompositions at 144Hz!) ──
+        // ── Layer 1: Dry World Canvas (reads viewportState & eraseDrawVersion directly in Draw phase -> 0-frame lag at 144Hz!) ──
         Canvas(Modifier.fillMaxSize()) {
+            // Observe eraseDrawVersion directly inside DrawScope so RenderNode invalidates immediately on every erased stroke!
+            val drawVersion = eraseDrawVersion
+            if (drawVersion < 0) return@Canvas
             val nc = drawContext.canvas.nativeCanvas
             val vp = viewportState.value
             val worldToScreen = vp.toWorldToScreenMatrix(scratchWorldToScreen)
@@ -431,8 +449,9 @@ fun NativeInkStage(
                 return worldToScreen
             }
 
+            val activeStrokesForDraw = liveVisibleStrokesRef.get() ?: visibleStrokes
             scratchVisibleHighlighters.clear()
-            for (pair in visibleStrokes) {
+            for (pair in activeStrokesForDraw) {
                 val (wire, ink) = pair
                 val inSel = wire.id in selectedStrokes
                 if (!inSel) {
@@ -720,7 +739,13 @@ fun NativeInkStage(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                val inkView = InProgressStrokesView(ctx)
+                val inkView = InProgressStrokesView(ctx).apply {
+                    // CRITICAL LATENCY FIX: pre-warm OpenGL ES front-buffer render thread & EGL shaders on mount
+                    // so the user's VERY FIRST stroke has 0ms startup delay instead of a 300-500ms GL cold-start freeze!
+                    handoffDebounceTimeMs = 60L
+                    runCatching { eagerInit() }
+                    post { runCatching { eagerInit() } }
+                }
                 inkViewRef = inkView
                 val predictor = MotionEventPredictor.newInstance(inkView)
                 val mainHandler = Handler(Looper.getMainLooper())
@@ -816,6 +841,7 @@ fun NativeInkStage(
 
                 // Detect stylus hover (before nib even touches glass!) so finger immediately switches to pan/manipulate
                 inkView.setOnGenericMotionListener { _, hoverEv ->
+                    latestStylusBridge?.onStylusHoverMotion(hoverEv)
                     val fromStylusSource = (hoverEv.source and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
                     val hasStylusTool = (0 until hoverEv.pointerCount).any { idx ->
                         val tt = hoverEv.getToolType(idx)
@@ -889,6 +915,7 @@ fun NativeInkStage(
                     val prev = prevEraseWorld ?: curr
                     prevEraseWorld = curr
                     val safeZoom = viewportState.value.zoom.coerceAtLeast(0.25f)
+                    val allowAi = latestAllowEraseAi
 
                     if (latestEraserMode == "area") {
                         eraserCursorWorld = wx to wy
@@ -901,7 +928,7 @@ fun NativeInkStage(
                             bx = curr.x.toDouble(),
                             by = curr.y.toDouble(),
                             radius = worldRadius,
-                            allowEraseAi = false,
+                            allowEraseAi = allowAi,
                             idSeed = "${areaSessionSeed}_${areaOriginalRemoved.size}",
                         )
                         if (diff.changed) {
@@ -912,42 +939,65 @@ fun NativeInkStage(
                                     areaOriginalRemoved.putIfAbsent(rem.id, rem)
                                 }
                             }
-                            liveAreaEraserStrokes = currentList.filterNot { it.id in removedSet } + diff.addedFragments
+                            val nextList = currentList.filterNot { it.id in removedSet } + diff.addedFragments
+                            liveAreaEraserStrokes = nextList
+                            // Synchronously rebuild Draw-phase stroke list & invalidate RenderNode immediately (0-frame lag!)
+                            val livePairs = ArrayList<Pair<CanvasStroke, Stroke?>>(nextList.size)
+                            for (s in nextList) {
+                                if (!showGradingLayer && (s.author == "ai" || s.layer == "grading")) continue
+                                val pair = localPinnedInkMeshes[s.id]?.let { s to it }
+                                    ?: dryStrokeCache[s.id]?.takeIf { it.first == s }
+                                    ?: (s to InkInterop.wireToInkStroke(s, latestDefaultInk)).also { dryStrokeCache[s.id] = it }
+                                livePairs.add(pair)
+                            }
+                            liveVisibleStrokesRef.set(livePairs)
+                            eraseDrawVersion++
                         }
                         return
                     }
 
-                    // Whole-stroke eraser: razor-sharp pointer swipe (NO big brush circle!) + fading swipe trail + atomic Undo on lift!
+                    // Whole-stroke eraser: razor-sharp pointer swipe (NO big brush circle!) + fading swipe trail + immediate 0-frame removal!
                     val nextTrail = if (activeEraserTrail.size >= 18) activeEraserTrail.takeLast(17) + (wx to wy) else activeEraserTrail + (wx to wy)
                     activeEraserTrail = nextTrail
-                    val swipeDp = if (activePointerIsStylus) 3.5f else 5.5f
+                    val swipeDp = if (activePointerIsStylus) 3.8f else 6.0f
                     val swipeRadiusWorld = ((swipeDp * density) / safeZoom).toDouble()
 
-                    val seg = MutableSegment(prev, curr)
+                    // Guard against zero-length segment on initial ACTION_DOWN tap (`prev == curr`) so single-tap erase ALWAYS hits!
+                    val segDx = curr.x - prev.x
+                    val segDy = curr.y - prev.y
+                    val segA = if (hypot(segDx, segDy) < 0.25f) MutableVec(curr.x - 0.5f, curr.y) else prev
+                    val segB = if (hypot(segDx, segDy) < 0.25f) MutableVec(curr.x + 0.5f, curr.y) else curr
+                    val seg = MutableSegment(segA, segB)
                     val box = MutableParallelogram().populateFromSegmentAndPadding(seg, swipeRadiusWorld.toFloat())
+                    val candidates = liveVisibleStrokesRef.get() ?: latestVisibleStrokes
                     var hitAny = false
-                    for ((wire, ink) in latestVisibleStrokes) {
+                    for ((wire, ink) in candidates) {
                         if (wire.id in erasedIdsInGesture) continue
-                        if (wire.author == "ai" || wire.layer == "grading") continue
-                        val hit = if (ink != null) {
-                            ink.shape.intersects(box, AffineTransform.IDENTITY)
-                        } else {
-                            CanvasStrokeEngine.strokeTouchesSegment(
-                                wire,
-                                prev.x.toDouble(),
-                                prev.y.toDouble(),
-                                curr.x.toDouble(),
-                                curr.y.toDouble(),
-                                swipeRadiusWorld,
-                            )
-                        }
-                        if (hit) {
+                        if (!allowAi && (wire.author == "ai" || wire.layer == "grading")) continue
+                        val hitMesh = ink?.shape?.intersects(box, AffineTransform.IDENTITY) == true
+                        val hitGeom = CanvasStrokeEngine.strokeTouchesSegment(
+                            wire,
+                            prev.x.toDouble(),
+                            prev.y.toDouble(),
+                            curr.x.toDouble(),
+                            curr.y.toDouble(),
+                            swipeRadiusWorld,
+                        )
+                        if (hitMesh || hitGeom) {
                             erasedIdsInGesture.add(wire.id)
+                            localPinnedInkMeshes.remove(wire.id)
                             hitAny = true
                         }
                     }
                     if (hitAny) {
+                        // Synchronously hide erased strokes in Draw-phase ref & bump eraseDrawVersion for instant same-frame disappearance!
+                        liveVisibleStrokesRef.set(candidates.filterNot { it.first.id in erasedIdsInGesture })
                         liveStrokeErasedIds = HashSet(erasedIdsInGesture)
+                        eraseDrawVersion++
+                        val bridge = latestStylusBridge
+                        if (activePointerIsStylus && bridge != null && bridge.prefs.hapticsEnabled.value) {
+                            bridge.haptics.pulseImpact(1 /* CLICK */, bridge.prefs.hapticLevel.value, 1, null)
+                        }
                     }
                 }
 
@@ -969,12 +1019,14 @@ fun NativeInkStage(
                 }
 
                 inkView.setOnTouchListener { v, event ->
+                    latestStylusBridge?.onStylusTouchMotion(event)
                     predictor.record(event)
                     val action = event.actionMasked
                     val vp = viewportState.value
 
                     when (action) {
                         MotionEvent.ACTION_DOWN -> {
+                            latestOnActiveGesture(true)
                             cancelHoldTimer()
                             cancelFingerLongPress()
                             downTimeMs = event.eventTime
@@ -989,7 +1041,16 @@ fun NativeInkStage(
                             val fromStylusSource = (event.source and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
                             val isTailEraser = toolType == MotionEvent.TOOL_TYPE_ERASER
                             val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || (fromStylusSource && !isTailEraser)
-                            val isBarrelButton = (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+                            val bridge = latestStylusBridge
+                            val sideHeld = if (bridge != null) {
+                                bridge.isSideButtonHeldForMotion(event)
+                            } else {
+                                (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+                            }
+                            val holdMode = bridge?.prefs?.holdAction?.value ?: StylusHoldAction.HOLD_ERASER
+                            val isHoldEraser = sideHeld && holdMode == StylusHoldAction.HOLD_ERASER
+                            val isHoldLasso = sideHeld && holdMode == StylusHoldAction.HOLD_LASSO
+                            val isHoldLaser = sideHeld && holdMode == StylusHoldAction.HOLD_LASER
                             activePointerIsStylus = isStylus || isTailEraser
 
                             if (activePointerIsStylus) {
@@ -1105,27 +1166,47 @@ fun NativeInkStage(
                                 selectionResizePreview = null
                             }
 
-                            // 4. Eraser (tail, barrel button, or Eraser tool)
-                            if (isTailEraser || isBarrelButton || latestTool == MobileCanvasTool.ERASER) {
+                            // 4. Eraser (tail, side-button hold eraser, or Eraser tool)
+                            if (isTailEraser || isHoldEraser || latestTool == MobileCanvasTool.ERASER) {
+                                v.requestUnbufferedDispatch(event)
+                                // Force immediate handoff & clear any freshly-finished front-buffer strokes so erasing works at 0ms!
+                                runCatching { inkView.requestHandoff() }
+                                val finishedNow = runCatching { inkView.getFinishedStrokes().keys }.getOrNull()
+                                if (!finishedNow.isNullOrEmpty()) {
+                                    runCatching { inkView.removeFinishedStrokes(finishedNow) }
+                                    finishedIdsToClear.clear()
+                                }
+                                if (activePointerIsStylus && bridge != null &&
+                                    bridge.prefs.hapticsEnabled.value && bridge.prefs.writingFrictionHaptics.value
+                                ) {
+                                    bridge.haptics.startWritingContinuous(
+                                        tool = "eraser",
+                                        brushId = null,
+                                        level = bridge.prefs.hapticLevel.value,
+                                        withSound = bridge.prefs.writingFrictionSound.value,
+                                    )
+                                }
                                 gestureMode = "eraser"
                                 prevEraseWorld = null
                                 erasedIdsInGesture.clear()
                                 areaOriginalRemoved = LinkedHashMap()
                                 areaSessionSeed = UUID.randomUUID().toString().take(4)
+                                liveVisibleStrokesRef.set(latestVisibleStrokes)
                                 liveAreaEraserStrokes = if (latestEraserMode == "area") latestBoard.strokes else null
                                 eraseAtWorld(worldPt.first, worldPt.second)
                                 return@setOnTouchListener true
                             }
 
-                            // 5. Freehand Lasso
-                            if (latestTool == MobileCanvasTool.LASSO) {
+                            // 5. Freehand Lasso (or side-button hold lasso)
+                            if (isHoldLasso || latestTool == MobileCanvasTool.LASSO) {
+                                v.requestUnbufferedDispatch(event)
                                 gestureMode = "lasso"
                                 activeLassoPath = listOf(worldPt)
                                 return@setOnTouchListener true
                             }
 
-                            // 6. Transient Laser Pointer
-                            if (latestTool == MobileCanvasTool.LASER) {
+                            // 6. Transient Laser Pointer (or side-button hold laser)
+                            if (isHoldLaser || latestTool == MobileCanvasTool.LASER) {
                                 v.requestUnbufferedDispatch(event)
                                 gestureMode = "laser"
                                 laserWireId = "las-${UUID.randomUUID().toString().take(8)}"
@@ -1135,6 +1216,7 @@ fun NativeInkStage(
 
                             // 7. Geometric Shape or Straight-Line Highlighter
                             if (latestTool.isGeometricShape || (latestTool == MobileCanvasTool.HIGHLIGHTER && latestHlStraight)) {
+                                v.requestUnbufferedDispatch(event)
                                 gestureMode = "shape"
                                 shapeStartWorld = worldPt
                                 shapeWireId = "st-${UUID.randomUUID().toString().take(8)}"
@@ -1183,7 +1265,22 @@ fun NativeInkStage(
                             val xdpi = ctx.resources.displayMetrics.xdpi.takeIf { it > 40f } ?: (160f * density)
                             val unitCm = (2.54f / xdpi) * vp.zoom.coerceAtLeast(0.1f)
                             val useCustomBatch = stab != null
-                            val rawP = if (event.pressure > 0f) event.pressure.coerceIn(0.02f, 1f) else 0.5f
+                            val rawP = if (event.pressure > 0f) {
+                                val p = event.pressure.coerceIn(0.02f, 1f)
+                                bridge?.prefs?.applyPressureCurve(p) ?: p
+                            } else {
+                                0.5f
+                            }
+                            if (activePointerIsStylus && bridge != null &&
+                                bridge.prefs.hapticsEnabled.value && bridge.prefs.writingFrictionHaptics.value
+                            ) {
+                                bridge.haptics.startWritingContinuous(
+                                    tool = latestTool.wireName,
+                                    brushId = effBrushId,
+                                    level = bridge.prefs.hapticLevel.value,
+                                    withSound = bridge.prefs.writingFrictionSound.value,
+                                )
+                            }
 
                             val strokeId = if (useCustomBatch) {
                                 val firstInput = StrokeInput.create(
@@ -1265,8 +1362,11 @@ fun NativeInkStage(
                                     activeEraserTrail = emptyList()
                                     liveAreaEraserStrokes = null
                                     liveStrokeErasedIds = emptySet()
+                                    liveVisibleStrokesRef.set(null)
+                                    eraseDrawVersion++
                                     erasedIdsInGesture.clear()
                                     areaOriginalRemoved.clear()
+                                    latestStylusBridge?.haptics?.stopContinuous()
                                 }
                                 if (gestureMode == "pan_1f" || activeStrokeId == null) {
                                     gestureMode = "pinch_2f"
@@ -1452,7 +1552,13 @@ fun NativeInkStage(
                                                         var fx = st.x.toFloat()
                                                         val fy = st.y.toFloat()
                                                         if (fx == meta.lastSubmittedX && fy == meta.lastSubmittedY) fx += 0.04f
-                                                        val pVal = if (sendsPressure && rawP > 0f) rawP.coerceIn(0.02f, 1f) else StrokeInput.NO_PRESSURE
+                                                        val curvedP = if (rawP > 0f) {
+                                                            val p = rawP.coerceIn(0.02f, 1f)
+                                                            latestStylusBridge?.prefs?.applyPressureCurve(p) ?: p
+                                                        } else {
+                                                            0f
+                                                        }
+                                                        val pVal = if (sendsPressure && curvedP > 0f) curvedP else StrokeInput.NO_PRESSURE
                                                         runCatching {
                                                             realBatch.add(
                                                                 type = meta.inputToolType,
@@ -1559,6 +1665,7 @@ fun NativeInkStage(
 
                                             val cw = vp.screenToWorld(event.getX(idx), event.getY(idx))
                                             if (!meta.rawMode &&
+                                                latestHoldShapeSnap &&
                                                 (meta.tool == MobileCanvasTool.PEN || meta.tool == MobileCanvasTool.HIGHLIGHTER) &&
                                                 meta.rawWorldPts.size >= 8
                                             ) {
@@ -1585,7 +1692,13 @@ fun NativeInkStage(
                                                         curMeta.snappedStroke = snappedWire
                                                         previewShapeStroke = snappedWire
                                                         runCatching { inkView.cancelStroke(sid) }
-                                                        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                        val b = latestStylusBridge
+                                                        if (b != null && b.prefs.hapticsEnabled.value) {
+                                                            b.haptics.stopContinuous()
+                                                            b.haptics.pulseImpact(6 /* RECOGNITION_FINISH */, b.prefs.hapticLevel.value, 1, v)
+                                                        } else {
+                                                            v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                        }
                                                     }
                                                     holdSnapRunnable = runnable
                                                     mainHandler.postDelayed(runnable, 280L)
@@ -1645,7 +1758,7 @@ fun NativeInkStage(
                             }
                             panDownDismissSelection = false
 
-                            if (!canceled && gestureMode == "pinch_2f" && durationMs <= 240L && maxFingerTravelPx <= 16f * density) {
+                            if (!canceled && latestTwoFingerUndo && gestureMode == "pinch_2f" && durationMs <= 240L && maxFingerTravelPx <= 16f * density) {
                                 if (maxPointerCountSeen == 2) {
                                     v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                     latestOnUndo()
@@ -1785,6 +1898,8 @@ fun NativeInkStage(
                                     val liveStrokes = liveAreaEraserStrokes
                                     liveAreaEraserStrokes = null
                                     liveStrokeErasedIds = emptySet()
+                                    liveVisibleStrokesRef.set(null)
+                                    eraseDrawVersion++
                                     if (!canceled && latestEraserMode == "area" && liveStrokes != null && areaOriginalRemoved.isNotEmpty()) {
                                         val origIds = latestBoard.strokes.map { it.id }.toSet()
                                         val survivingFragments = liveStrokes.filter { it.id !in origIds }
@@ -1855,6 +1970,8 @@ fun NativeInkStage(
                                 }
                             }
 
+                            latestStylusBridge?.haptics?.stopContinuous()
+                            latestOnActiveGesture(false)
                             gestureMode = "none"
                             activePointerId = MotionEvent.INVALID_POINTER_ID
                             activePointerIsStylus = false

@@ -3,6 +3,7 @@ package dev.pi.remote.app
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -10,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import dev.pi.remote.app.theme.PiTheme
 import dev.pi.remote.app.ui.PiRemoteNav
 import dev.pi.remote.app.ui.PiUriHandler
+import dev.pi.remote.app.ui.canvas.LocalStylusBridge
 import dev.pi.remote.app.data.LocalAttachmentImages
 import dev.pi.remote.app.data.LocalUiPrefs
 import dev.pi.remote.app.data.ShareIntake
@@ -58,11 +60,42 @@ class MainActivity : ComponentActivity() {
                 )
             }
             PiTheme(dark = dark) {
-                CompositionLocalProvider(LocalUriHandler provides uriHandler, LocalAttachmentImages provides graph.images, LocalUiPrefs provides graph.prefs) {
+                CompositionLocalProvider(
+                    LocalUriHandler provides uriHandler,
+                    LocalAttachmentImages provides graph.images,
+                    LocalUiPrefs provides graph.prefs,
+                    LocalStylusBridge provides graph.stylusBridge,
+                ) {
                     PiRemoteNav(repo, incomingLink.value, { incomingLink.value = null }, incomingTarget.value) { incomingTarget.value = null }
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        (application as PiRemoteApp).graph.stylusBridge.registerBroadcasts()
+    }
+
+    override fun onStop() {
+        (application as PiRemoteApp).graph.stylusBridge.unregisterBroadcasts()
+        super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            val bridge = (application as PiRemoteApp).graph.stylusBridge
+            bridge.releaseHeldKeys()
+            bridge.haptics.stopContinuous()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if ((application as PiRemoteApp).graph.stylusBridge.onActivityKeyEvent(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     /**

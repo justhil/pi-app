@@ -115,6 +115,7 @@ import dev.pi.remote.protocol.UiResponse
 import dev.pi.remote.sync.SessionTimeline
 import dev.pi.remote.text.TimeDividers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -136,7 +137,9 @@ fun SessionScreen(
     onPushSession: (String) -> Unit = onOpenSession,
     onOpenCanvas: (() -> Unit)? = null,
 ) {
-    val timelines by repo.timelines.collectAsState()
+    val timeline by remember(sessionKey) {
+        repo.timelines.map { it[sessionKey] }.distinctUntilChanged()
+    }.collectAsState(initial = repo.timelines.value[sessionKey])
     val connection by repo.connection.collectAsState()
     val linkQuality by repo.linkQuality.collectAsState()
     val inbox by repo.inbox.collectAsState()
@@ -145,7 +148,6 @@ fun SessionScreen(
     val allOutbox by repo.outbox.collectAsState()
     val allCanvasOutbox by repo.canvasOutbox.collectAsState()
     val scope = rememberCoroutineScope()
-    val timeline = timelines[sessionKey]
     val summary = inbox.sessions.firstOrNull { it.sessionKey == sessionKey }
     val hostMeta by repo.hostMeta.collectAsState()
     var draft by remember(sessionKey) {
@@ -372,12 +374,16 @@ fun SessionScreen(
     val sessionCanvasOutboxCount = remember(allCanvasOutbox, sessionKey) {
         allCanvasOutbox.count { it.sessionKey == sessionKey }
     }
-    val linkHint = remember(connection, linkQuality, sessionCanvasOutboxCount) {
+    val linkHint = remember(connection, linkQuality, sessionOutbox.size, sessionCanvasOutboxCount) {
         val isReady = connection is HostConnection.State.Ready
         when {
-            !isReady && sessionCanvasOutboxCount > 0 -> "画板暂存 $sessionCanvasOutboxCount"
-            isReady && linkQuality.tier.level >= 3 -> "${linkQuality.rttMs}ms · 保活"
-            isReady && linkQuality.tier.level == 2 -> "${linkQuality.rttMs}ms · 省流"
+            !isReady && (sessionOutbox.isNotEmpty() || sessionCanvasOutboxCount > 0) ->
+                buildList {
+                    if (sessionOutbox.isNotEmpty()) add("消息待发 ${sessionOutbox.size}")
+                    if (sessionCanvasOutboxCount > 0) add("画板待同 $sessionCanvasOutboxCount")
+                }.joinToString(" / ")
+            isReady && linkQuality.tier.level >= 3 -> "${linkQuality.rttMs}ms · 弱网保活"
+            isReady && linkQuality.tier.level == 2 -> "${linkQuality.rttMs}ms · 省流合帧"
             else -> null
         }
     }
@@ -949,10 +955,10 @@ fun SessionContent(
         if (!canWrite) Banner(stringResource(R.string.readonly))
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            val reversed = remember(turns) { turns.asReversed() }
             LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(28.dp)) {
                 item("pad-bottom") { Spacer(Modifier.height(4.dp)) }
                 pendingText?.let { text -> item("pending-send", contentType = "pending") { PendingBubble(text) } }
-                val reversed = turns.asReversed()
                 itemsIndexed(reversed, key = { _, t -> t.id }, contentType = { _, t -> if (t.running) "live" else "turn" }) { ri, t ->
                     val i = turns.size - 1 - ri
                     val prev = turns.getOrNull(i - 1)
@@ -968,7 +974,8 @@ fun SessionContent(
                 item("pad-top") { Spacer(Modifier.height(12.dp)) }
             }
 
-            val marks = remember(turns) {
+            // Key scrubber marks on turn boundaries & prompt identity (NOT `turns`), avoiding 60fps regex scans during streaming!
+            val marks = remember(turns.size, turns.firstOrNull()?.id, turns.lastOrNull()?.id, turns.lastOrNull()?.user?.text) {
                 turns.mapIndexedNotNull { i, t -> t.user.text.takeIf { it.isNotBlank() }?.let { ScrubMark(i, it.replace(Regex("\\s+"), " ").take(80), t.startedAt) } }
             }
             val active by remember(marks) {

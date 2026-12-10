@@ -10,6 +10,8 @@ import dev.pi.remote.app.data.RemoteRepository
 import dev.pi.remote.app.data.TimelineCache
 import dev.pi.remote.app.data.UiPrefs
 import dev.pi.remote.app.data.RunNotifier
+import dev.pi.remote.app.ui.canvas.StylusHardwareBridge
+import dev.pi.remote.app.ui.canvas.StylusPrefs
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +41,8 @@ class AppGraph(context: Context) {
         appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0",
     )
     val prefs = UiPrefs(context.applicationContext)
+    val stylusPrefs = StylusPrefs(context.applicationContext)
+    val stylusBridge = StylusHardwareBridge(context.applicationContext, stylusPrefs)
     val notifier = RunNotifier(context.applicationContext).also { repository.notifier = it }
     val images = AttachmentStore(context.applicationContext, File(context.cacheDir, "attachments")) { path -> repository.downloadAttachment(path) }
         .also { repository.attachmentStore = it }

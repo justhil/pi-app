@@ -157,6 +157,8 @@ data class TurnUpsert(override val op: String, override val seq: Long, val turn:
 data class StepUpsert(
     override val op: String,
     override val seq: Long,
+    /** Coalesced step updates on the same step cover `seq..seqTo`. */
+    val seqTo: Long? = null,
     val turnId: String,
     val step: Step,
     val counts: ActivityCounts,

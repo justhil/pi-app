@@ -753,128 +753,158 @@ export function BoardFloatingHud(props: BoardHudProps) {
       {openDrawer === 'eraser' ? (
         <div
           className={cn(
-            'pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-[11px]',
+            'pointer-events-auto flex w-[292px] flex-col gap-2.5 rounded-xl border p-3 text-[11px]',
             shellSurfaceCls,
           )}
         >
-          <div className="inline-flex rounded-lg border border-[color:var(--border-base)] bg-[var(--bg-1)] p-0.5">
+          {/* 1. Visual 2-card mode switcher */}
+          <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
+              aria-label="整笔擦"
               onClick={() => props.onEraserModeChange('stroke')}
               className={cn(
-                'rounded-md px-2 py-0.5 text-[10.5px]',
+                'flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors',
                 props.eraserMode === 'stroke'
-                  ? 'bg-[var(--bg-base)] font-medium text-[var(--text-primary)] shadow-xs'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                  ? 'border-[var(--text-primary)]/45 bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  : 'border-[color:var(--border-base)] bg-[var(--bg-1)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
               )}
             >
-              整笔擦
+              <span className="text-[11px] font-semibold">整笔擦</span>
+              <span className="text-[9.5px] opacity-75">划过整笔即清</span>
             </button>
             <button
               type="button"
+              aria-label="局部擦"
               onClick={() => props.onEraserModeChange('brush')}
               className={cn(
-                'rounded-md px-2 py-0.5 text-[10.5px]',
+                'flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors',
                 props.eraserMode === 'brush'
-                  ? 'bg-[var(--bg-base)] font-medium text-[var(--text-primary)] shadow-xs'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                  ? 'border-[var(--text-primary)]/45 bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  : 'border-[color:var(--border-base)] bg-[var(--bg-1)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
               )}
             >
-              局部擦
+              <span className="text-[11px] font-semibold">局部擦</span>
+              <span className="text-[9.5px] opacity-75">圆环切分笔迹</span>
             </button>
           </div>
+
+          {/* 2. Live physical radius preview + wide slider + presets (only in partial brush mode) */}
           {props.eraserMode === 'brush' ? (
-            <div className="flex items-center gap-1.5">
-              {ERASER_SIZE_PRESETS.map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => props.onEraserSizeChange(sz)}
-                  className={cn(
-                    'h-6 rounded-md px-1.5 font-mono text-[10px]',
-                    props.eraserSize === sz
-                      ? 'bg-[var(--bg-active)] font-semibold text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]',
-                  )}
-                >
-                  {sz}
-                </button>
-              ))}
-              <input
-                type="range"
-                min={6}
-                max={64}
-                step={2}
-                value={props.eraserSize}
-                onChange={(e) => props.onEraserSizeChange(Number(e.target.value))}
-                aria-label="橡皮擦大小"
-                className="h-1.5 w-20 accent-[var(--text-primary)]"
-              />
-              <span className="w-8 font-mono text-[10px] text-[var(--text-secondary)]">
-                {Math.round(props.eraserSize)}px
-              </span>
+            <div className="flex flex-col gap-1.5 rounded-lg border border-[color:var(--border-base)] bg-[var(--bg-1)] px-2.5 py-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--bg-base)]">
+                  <span
+                    className="rounded-full border border-destructive bg-destructive/15 transition-all"
+                    style={{
+                      width: `${Math.max(5, Math.min(24, Math.round(props.eraserSize * 0.42)))}px`,
+                      height: `${Math.max(5, Math.min(24, Math.round(props.eraserSize * 0.42)))}px`,
+                    }}
+                  />
+                </div>
+                <input
+                  type="range"
+                  min={6}
+                  max={64}
+                  step={2}
+                  value={props.eraserSize}
+                  onChange={(e) => props.onEraserSizeChange(Number(e.target.value))}
+                  aria-label="橡皮擦大小"
+                  className="h-1.5 flex-1 accent-[var(--text-primary)]"
+                />
+                <span className="w-9 text-right font-mono text-[10.5px] font-medium text-[var(--text-primary)]">
+                  {Math.round(props.eraserSize)}px
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-1">
+                {[10, 22, 38, 56].map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => props.onEraserSizeChange(sz)}
+                    className={cn(
+                      'flex-1 rounded-md py-0.5 font-mono text-[10px] transition-colors',
+                      Math.abs(props.eraserSize - sz) <= 2
+                        ? 'bg-[var(--bg-active)] font-semibold text-[var(--text-primary)]'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]',
+                    )}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
-          <label
-            title="使用画笔在已有字迹上来回折返涂抹（>=5 折）即可一并擦除"
-            className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] text-[var(--text-secondary)]"
-          >
-            <input
-              type="checkbox"
-              checked={props.scribbleErase}
-              onChange={(e) => props.onScribbleEraseChange(e.target.checked)}
-              className="h-3 w-3 accent-[var(--text-primary)]"
-            />
-            <span>涂抹擦除</span>
-          </label>
-          <label className="inline-flex cursor-pointer items-center gap-1 text-[10.5px] text-[var(--text-secondary)]">
-            <input
-              type="checkbox"
-              checked={props.allowEraseAi}
-              onChange={(e) => props.onAllowEraseAiChange(e.target.checked)}
-              className="h-3 w-3 accent-[var(--text-primary)]"
-            />
-            <span>可擦除批注</span>
-          </label>
-          <div className="h-4 w-px bg-[var(--border-base)]" />
-          <button
-            type="button"
-            disabled={props.userStrokeCount === 0}
-            onClick={() => {
-              props.onClearUserStrokes()
-              setOpenDrawer(null)
-            }}
-            className="inline-flex h-6 items-center gap-1 rounded-md border border-destructive/35 bg-destructive/[0.08] px-2 text-[10.5px] font-medium text-destructive hover:bg-destructive/[0.15] disabled:opacity-40"
-          >
-            <Trash2 className="h-3 w-3" />
-            <span>清除手写 ({props.userStrokeCount})</span>
-          </button>
-          {props.onClearBoard ? (
+
+          {/* 3. Strategy toggles */}
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <label
+              title="使用画笔在已有字迹上来回折返涂抹（>=5 折）即可一并擦除"
+              className="inline-flex cursor-pointer items-center gap-1.5 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              <input
+                type="checkbox"
+                checked={props.scribbleErase}
+                onChange={(e) => props.onScribbleEraseChange(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--text-primary)]"
+              />
+              <span>折返涂抹擦除</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={props.allowEraseAi}
+                onChange={(e) => props.onAllowEraseAiChange(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--text-primary)]"
+              />
+              <span>可擦除批注</span>
+            </label>
+          </div>
+
+          <div className="h-px w-full bg-[var(--border-base)]" />
+
+          {/* 4. Separated destructive clear actions */}
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={!props.hasBoardContent}
+              disabled={props.userStrokeCount === 0}
               onClick={() => {
-                props.onClearBoard?.()
+                props.onClearUserStrokes()
                 setOpenDrawer(null)
               }}
-              className="inline-flex h-6 items-center gap-1 rounded-md border border-destructive/45 bg-destructive/15 px-2 text-[10.5px] font-medium text-destructive hover:bg-destructive/25 disabled:opacity-40"
+              className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-md border border-destructive/35 bg-destructive/[0.07] px-2 text-[10.5px] font-medium text-destructive hover:bg-destructive/[0.15] disabled:opacity-40"
             >
               <Trash2 className="h-3 w-3" />
-              <span>清屏</span>
+              <span>清除手写 ({props.userStrokeCount})</span>
             </button>
-          ) : null}
-          {props.aiStrokeCount > 0 ? (
-            <button
-              type="button"
-              onClick={() => {
-                props.onClearAiStrokes()
-                setOpenDrawer(null)
-              }}
-              className="inline-flex h-6 items-center gap-1 rounded-md border border-[color:var(--border-base)] px-2 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              <span>清除批注 ({props.aiStrokeCount})</span>
-            </button>
-          ) : null}
+            {props.onClearBoard ? (
+              <button
+                type="button"
+                aria-label="清屏"
+                disabled={!props.hasBoardContent}
+                onClick={() => {
+                  props.onClearBoard?.()
+                  setOpenDrawer(null)
+                }}
+                className="inline-flex h-7 items-center justify-center gap-1 rounded-md border border-destructive/45 bg-destructive/15 px-2.5 text-[10.5px] font-medium text-destructive hover:bg-destructive/25 disabled:opacity-40"
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>清屏</span>
+              </button>
+            ) : null}
+            {props.aiStrokeCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  props.onClearAiStrokes()
+                  setOpenDrawer(null)
+                }}
+                className="inline-flex h-7 items-center justify-center rounded-md border border-[color:var(--border-base)] px-2 text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <span>清除批注 ({props.aiStrokeCount})</span>
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 

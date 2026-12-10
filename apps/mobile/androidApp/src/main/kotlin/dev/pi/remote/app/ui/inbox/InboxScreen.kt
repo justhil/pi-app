@@ -101,7 +101,12 @@ private fun formatBytes(bytes: Long): String = when {
 }
 
 @Composable
-fun InboxScreen(repo: RemoteRepository, onOpen: (String) -> Unit, onHosts: () -> Unit) {
+fun InboxScreen(
+    repo: RemoteRepository,
+    onOpen: (String) -> Unit,
+    onHosts: () -> Unit,
+    onOpenStylusSettings: () -> Unit = {},
+) {
     val inbox by repo.inbox.collectAsState()
     val unread by repo.unread.collectAsState()
     val active by repo.active.collectAsState()
@@ -230,6 +235,7 @@ fun InboxScreen(repo: RemoteRepository, onOpen: (String) -> Unit, onHosts: () ->
             onClearCache = { repo.clearLocalCache() },
             onUsage = { menu = false; usageSheet = true },
             onHosts = { menu = false; onHosts() },
+            onStylusSettings = { menu = false; onOpenStylusSettings() },
             onDismiss = { menu = false },
         )
     }
@@ -520,6 +526,7 @@ private fun InboxMenu(
     onClearCache: suspend () -> Unit,
     onUsage: () -> Unit,
     onHosts: () -> Unit,
+    onStylusSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val theme by prefs.theme.collectAsState()
@@ -582,6 +589,11 @@ private fun InboxMenu(
                 )
             }
             Hairline()
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClick = onStylusSettings), verticalAlignment = Alignment.CenterVertically) {
+                PiIcon(PiIcons.Pencil, Pi.c.fg2, 16.dp)
+                Spacer(Modifier.width(12.dp))
+                Text("手写笔与书写设置", style = Pi.t.body.copy(color = Pi.c.fg))
+            }
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClick = onUsage), verticalAlignment = Alignment.CenterVertically) {
                 PiIcon(PiIcons.Sparkles, Pi.c.fg2, 16.dp)
                 Spacer(Modifier.width(12.dp))

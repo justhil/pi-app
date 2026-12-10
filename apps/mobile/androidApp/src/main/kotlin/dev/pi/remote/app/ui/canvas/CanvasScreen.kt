@@ -197,7 +197,7 @@ private val MOBILE_PEN_BRUSHES = listOf(
 
 private val PEN_WIDTH_PRESETS = listOf(2.4f, 3.8f, 6.2f)
 private val HIGHLIGHTER_WIDTH_PRESETS = listOf(14f, 22f, 32f)
-private val ERASER_RADIUS_PRESETS = listOf(14f, 22f, 36f)
+private val ERASER_RADIUS_PRESETS = listOf(10f, 22f, 38f, 56f)
 
 @Composable
 fun CanvasScreen(
@@ -205,8 +205,11 @@ fun CanvasScreen(
     sessionKey: String,
     initialBoardId: String? = null,
     onBack: () -> Unit,
+    onOpenStylusSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    val stylusBridge = LocalStylusBridge.current
     val scope = rememberCoroutineScope()
     val connection by repo.connection.collectAsState()
     val linkQuality by repo.linkQuality.collectAsState()
@@ -221,15 +224,70 @@ fun CanvasScreen(
     val ready = connection is HostConnection.State.Ready
     val canWrite = repo.canWrite
 
-    var boards by remember(sessionKey) { mutableStateOf<List<CanvasSummary>>(emptyList()) }
-    var activeBoardId by rememberSaveable(sessionKey) { mutableStateOf(initialBoardId) }
-    var activeBoard by remember(sessionKey) { mutableStateOf<CanvasBoardSnapshot?>(null) }
-    var isAutoLocalDraft by remember(sessionKey) { mutableStateOf(false) }
+    // Frame-0 Synchronous Memory Peek: mount `NativeInkStage` + `eagerInit()` on the VERY FIRST Compose frame (0ms wait!)
+    val frame0Boot = remember(sessionKey) {
+        val memBoards = repo.peekLocalCanvasBoardsSync(sessionKey)
+        val pendingOps = repo.canvasOutbox.value.filter { it.sessionKey == sessionKey }
+        val replayed = memBoards.map { snap ->
+            var cur = snap
+            for (op in pendingOps) {
+                if (op.boardId == cur.id) cur = CanvasBoardReducer.applyPatch(cur, op.patch, op.createdAt)
+            }
+            cur
+        }
+        val chosen = replayed.firstOrNull { it.id == initialBoardId } ?: replayed.firstOrNull()
+        if (chosen != null) {
+            Triple(replayed, chosen, false)
+        } else if (repo.canWrite) {
+            val instantDraft = CanvasBoardSnapshot(
+                id = "board-${UUID.randomUUID().toString().take(8)}",
+                title = "画板",
+                source = "user",
+                pinned = false,
+                layout = "free",
+                nodes = emptyList(),
+                edges = emptyList(),
+                strokes = emptyList(),
+                pages = null,
+                background = CanvasBoardBg(pattern = "dots", tone = "default"),
+                updatedAt = System.currentTimeMillis(),
+            )
+            Triple(emptyList<CanvasBoardSnapshot>(), instantDraft, true)
+        } else {
+            Triple(emptyList<CanvasBoardSnapshot>(), null, false)
+        }
+    }
+
+    var boards by remember(sessionKey) {
+        mutableStateOf(
+            frame0Boot.first.map { b ->
+                CanvasSummary(
+                    id = b.id,
+                    title = b.title,
+                    subtitle = b.subtitle,
+                    source = b.source,
+                    pinned = b.pinned,
+                    nodeCount = b.nodes.size,
+                    strokeCount = b.strokes.size,
+                    pageCount = b.pages?.size ?: 0,
+                    activePeerCount = 1,
+                    updatedAt = b.updatedAt,
+                    filePath = b.filePath,
+                )
+            },
+        )
+    }
+    var activeBoardId by remember(sessionKey) { mutableStateOf(frame0Boot.second?.id ?: initialBoardId) }
+    var activeBoard by remember(sessionKey) { mutableStateOf<CanvasBoardSnapshot?>(frame0Boot.second) }
+    var isAutoLocalDraft by remember(sessionKey) { mutableStateOf(frame0Boot.third) }
+    var isUserGestureActive by remember { mutableStateOf(false) }
+    var deferredServerSnapshot by remember(sessionKey) { mutableStateOf<CanvasBoardSnapshot?>(null) }
     var cursor by remember(sessionKey) { mutableStateOf<Cursor?>(null) }
     var activePeerCount by remember { mutableIntStateOf(1) }
     var loading by remember { mutableStateOf(false) }
     var busyStatus by remember { mutableStateOf<String?>(null) }
     var toastBanner by remember { mutableStateOf<String?>(null) }
+    var stylusHudLabel by remember { mutableStateOf<String?>(null) }
 
     // Viewport state held as `MutableState` and deferred to Draw-phase readers -> 0 recompositions during 144Hz pan/zoom!
     val viewportState = remember { mutableStateOf(CanvasViewport()) }
@@ -237,6 +295,7 @@ fun CanvasScreen(
     var fittedBoardId by remember { mutableStateOf<String?>(null) }
     var selection by remember(activeBoardId) { mutableStateOf<CanvasBoardReducer.LassoSelection?>(null) }
     var activeTool by rememberSaveable { mutableStateOf(MobileCanvasTool.PEN) }
+    var lastInkToolBeforeEraser by rememberSaveable { mutableStateOf(MobileCanvasTool.PEN) }
     var lastShapeTool by rememberSaveable { mutableStateOf(MobileCanvasTool.RECT) }
     var inkBrush by rememberSaveable { mutableStateOf("gel") }
     val brushWidths = remember {
@@ -249,12 +308,15 @@ fun CanvasScreen(
             "dashed" to 2.6f,
         )
     }
-    var stabilizeLevel by rememberSaveable { mutableIntStateOf(0) }
-    var rawInputMode by rememberSaveable { mutableStateOf(false) }
+    val prefDefaultStab = stylusBridge?.prefs?.defaultStabilizeLevel?.collectAsState()?.value ?: 0
+    val prefDefaultRaw = stylusBridge?.prefs?.defaultRawInput?.collectAsState()?.value ?: false
+    var stabilizeLevel by rememberSaveable { mutableIntStateOf(prefDefaultStab) }
+    var rawInputMode by rememberSaveable { mutableStateOf(prefDefaultRaw) }
     var highlighterStraight by rememberSaveable { mutableStateOf(false) }
     var shapeDashed by rememberSaveable { mutableStateOf(false) }
     var eraserMode by rememberSaveable { mutableStateOf("stroke") }
     var eraserRadius by rememberSaveable { mutableStateOf(22f) }
+    var allowEraseAi by rememberSaveable { mutableStateOf(false) }
     var scribbleErase by rememberSaveable { mutableStateOf(false) }
     var showSubDock by rememberSaveable { mutableStateOf(true) }
     var dockCollapsed by rememberSaveable { mutableStateOf(false) }
@@ -287,14 +349,22 @@ fun CanvasScreen(
         }.getOrDefault(false)
     }
     var stylusDetected by rememberSaveable { mutableStateOf(hasConnectedStylusAccessory) }
-    // 0 = Auto (follows stylusDetected), 1 = Forced Stylus-Only, 2 = Forced Touch+Stylus Draw
-    var penModeOverride by rememberSaveable { mutableIntStateOf(0) }
-    val penOnlyDraw = when (penModeOverride) {
+    val prefPenFingerMode = stylusBridge?.prefs?.penFingerMode?.collectAsState()?.value ?: 0
+    val prefTwoFingerUndo = stylusBridge?.prefs?.twoFingerUndo?.collectAsState()?.value ?: true
+    val prefHoldShapeSnap = stylusBridge?.prefs?.holdShapeSnap?.collectAsState()?.value ?: true
+    val penOnlyDraw = when (prefPenFingerMode) {
         1 -> true
         2 -> false
         else -> stylusDetected
     }
     var showGradingLayer by remember { mutableStateOf(true) }
+
+    LaunchedEffect(stylusHudLabel) {
+        if (stylusHudLabel != null) {
+            kotlinx.coroutines.delay(950)
+            stylusHudLabel = null
+        }
+    }
 
     // Sheets & Modals
     var boardPickerOpen by remember { mutableStateOf(false) }
@@ -430,9 +500,10 @@ fun CanvasScreen(
         repo.enqueueCanvasCreate(sessionKey, cur)
     }
 
-    // Local-First Frame-0 Hydration: load locally cached boards & replay unsent outbox IMMEDIATELY without waiting for network!
+    // Cold-Disk Async Hydration (only upgrades Frame-0 blank draft if user hasn't started writing yet!)
     LaunchedEffect(sessionKey) {
         val localBoards = repo.loadLocalCanvasBoards(sessionKey)
+        if (localBoards.isEmpty()) return@LaunchedEffect
         val pendingForSession = repo.canvasOutbox.value.filter { it.sessionKey == sessionKey }
         val hydratedBoards = localBoards.map { snap ->
             var cur = snap
@@ -443,28 +514,47 @@ fun CanvasScreen(
             }
             cur
         }
-        if (hydratedBoards.isNotEmpty()) {
-            boards = hydratedBoards.map(::boardToSummary)
-            val chosen = hydratedBoards.firstOrNull { it.id == activeBoardId }
-                ?: hydratedBoards.firstOrNull { it.id == initialBoardId }
-                ?: hydratedBoards.first()
+        boards = hydratedBoards.map(::boardToSummary)
+        val cur = activeBoard
+        val untouchedDraft = isAutoLocalDraft && cur != null &&
+            cur.strokes.isEmpty() && cur.nodes.isEmpty() && cur.pages.isNullOrEmpty() && !isUserGestureActive
+        if (cur == null || untouchedDraft) {
+            val chosen = hydratedBoards.firstOrNull { it.id == initialBoardId } ?: hydratedBoards.first()
             activeBoardId = chosen.id
             activeBoard = chosen
             editingBoardTitle = chosen.title
             showGradingLayer = chosen.hideGradingLayer != true
             isAutoLocalDraft = false
-            loading = false
-        } else if (activeBoard == null && canWrite) {
-            // Zero-wait instant scratchpad while connecting/offline: user can write on frame 0!
-            val draft = makeBlankLocalBoard("画板")
-            activeBoardId = draft.id
-            activeBoard = draft
-            editingBoardTitle = draft.title
-            showGradingLayer = true
-            isAutoLocalDraft = true
-            fittedBoardId = "${draft.id}:sized"
-            viewportState.value = CanvasViewport(panX = 24f, panY = 24f, zoom = 1f)
-            loading = false
+        }
+    }
+
+    // Apply any deferred background server snapshot cleanly the instant the user lifts their pen/finger!
+    LaunchedEffect(isUserGestureActive) {
+        if (!isUserGestureActive) {
+            val pendingSnap = deferredServerSnapshot ?: return@LaunchedEffect
+            deferredServerSnapshot = null
+            val cur = activeBoard
+            if (cur == null || (isAutoLocalDraft && cur.strokes.isEmpty() && cur.nodes.isEmpty())) {
+                activeBoardId = pendingSnap.id
+                activeBoard = pendingSnap
+                editingBoardTitle = pendingSnap.title
+                showGradingLayer = pendingSnap.hideGradingLayer != true
+                isAutoLocalDraft = false
+                repo.saveLocalCanvasBoard(sessionKey, pendingSnap)
+                if (fittedBoardId != pendingSnap.id) {
+                    fittedBoardId = pendingSnap.id
+                    fitBoardToViewport(pendingSnap)
+                }
+            } else if (cur.id == pendingSnap.id) {
+                var merged = pendingSnap
+                for (op in repo.canvasOutbox.value) {
+                    if (op.sessionKey == sessionKey && op.boardId == pendingSnap.id) {
+                        merged = CanvasBoardReducer.applyPatch(merged, op.patch, op.createdAt)
+                    }
+                }
+                activeBoard = merged
+                repo.saveLocalCanvasBoard(sessionKey, merged)
+            }
         }
     }
 
@@ -487,6 +577,11 @@ fun CanvasScreen(
                 isAutoLocalDraft = false
                 val snap = res.board
                 if (res.kind == "snapshot" && snap != null) {
+                    if (isUserGestureActive) {
+                        // NEVER interrupt an in-progress pen stroke or jump viewport mid-writing! Defer until pen lifts.
+                        deferredServerSnapshot = snap
+                        return@onSuccess
+                    }
                     // Re-apply any un-flushed local outbox edits on top of the server snapshot so local ink NEVER disappears!
                     var merged: CanvasBoardSnapshot = snap
                     if (hasLocalUnsent) {
@@ -813,6 +908,151 @@ fun CanvasScreen(
             ),
         )
         toastBanner = "已清空画板（可双指轻点撤销）"
+    }
+
+    // ── Lenovo Tab Pen Pro & Standard Stylus Hardware Button / Capacitive Touch Gesture Executor ──
+    fun executeStylusAction(action: StylusButtonAction) {
+        if (!canWrite || action == StylusButtonAction.NONE) return
+        val bridge = stylusBridge
+        val fireHaptic = {
+            if (bridge != null && bridge.prefs.hapticsEnabled.value) {
+                bridge.haptics.pulseImpact(4 /* BRUSH_CHANGE */, bridge.prefs.hapticLevel.value, 1, hostView)
+            }
+        }
+        when (action) {
+            StylusButtonAction.TOGGLE_ERASER -> {
+                showSubDock = false
+                if (activeTool == MobileCanvasTool.ERASER) {
+                    val back = lastInkToolBeforeEraser.takeIf { it != MobileCanvasTool.ERASER } ?: MobileCanvasTool.PEN
+                    activeTool = back
+                    val bName = if (back == MobileCanvasTool.HIGHLIGHTER) "荧光笔" else MOBILE_PEN_BRUSHES.firstOrNull { it.first == inkBrush }?.second ?: "画笔"
+                    stylusHudLabel = "已切回 · $bName"
+                } else {
+                    if (activeTool.isFreehandInk) lastInkToolBeforeEraser = activeTool
+                    selection = null
+                    activeTool = MobileCanvasTool.ERASER
+                    val eName = if (eraserMode == "area") "局部橡皮" else "笔画橡皮"
+                    stylusHudLabel = "已切换 · $eName"
+                }
+                fireHaptic()
+            }
+            StylusButtonAction.CYCLE_BRUSH -> {
+                selection = null
+                activeTool = MobileCanvasTool.PEN
+                val idx = MOBILE_PEN_BRUSHES.indexOfFirst { it.first == inkBrush }
+                val next = MOBILE_PEN_BRUSHES[(idx + 1).coerceAtLeast(0) % MOBILE_PEN_BRUSHES.size]
+                inkBrush = next.first
+                stylusHudLabel = "笔刷 · ${next.second}"
+                fireHaptic()
+            }
+            StylusButtonAction.TOGGLE_HIGHLIGHTER -> {
+                selection = null
+                showSubDock = false
+                activeTool = if (activeTool == MobileCanvasTool.HIGHLIGHTER) MobileCanvasTool.PEN else MobileCanvasTool.HIGHLIGHTER
+                stylusHudLabel = if (activeTool == MobileCanvasTool.HIGHLIGHTER) "已切换 · 荧光笔" else "已切回 · 画笔"
+                fireHaptic()
+            }
+            StylusButtonAction.UNDO -> {
+                performUndo()
+                stylusHudLabel = "撤销"
+                fireHaptic()
+            }
+            StylusButtonAction.REDO -> {
+                performRedo()
+                stylusHudLabel = "重做"
+                fireHaptic()
+            }
+            StylusButtonAction.LASSO -> {
+                showSubDock = false
+                activeTool = if (activeTool == MobileCanvasTool.LASSO) lastInkToolBeforeEraser else MobileCanvasTool.LASSO
+                stylusHudLabel = if (activeTool == MobileCanvasTool.LASSO) "已切换 · 套索圈选" else "已切回 · 画笔"
+                fireHaptic()
+            }
+            StylusButtonAction.LASER -> {
+                showSubDock = false
+                activeTool = if (activeTool == MobileCanvasTool.LASER) lastInkToolBeforeEraser else MobileCanvasTool.LASER
+                stylusHudLabel = if (activeTool == MobileCanvasTool.LASER) "已切换 · 激光教鞭" else "已切回 · 画笔"
+                fireHaptic()
+            }
+            StylusButtonAction.NONE -> {}
+        }
+    }
+
+    fun executeStylusSlide(up: Boolean) {
+        if (!canWrite) return
+        val bridge = stylusBridge ?: return
+        when (bridge.prefs.slideAction.value) {
+            StylusSlideAction.ADJUST_SIZE -> {
+                val delta = if (up) 1f else -1f
+                when (activeTool) {
+                    MobileCanvasTool.ERASER -> {
+                        if (eraserMode != "area") eraserMode = "area"
+                        eraserRadius = (eraserRadius + delta * 4f).coerceIn(8f, 64f)
+                        stylusHudLabel = "局部橡皮 · ${eraserRadius.roundToInt()}"
+                    }
+                    MobileCanvasTool.HIGHLIGHTER -> {
+                        highlighterSize = (highlighterSize + delta * 3f).coerceIn(10f, 40f)
+                        stylusHudLabel = "荧光笔粗细 · ${highlighterSize.roundToInt()}"
+                    }
+                    else -> {
+                        val curW = brushWidths[inkBrush] ?: 3.8f
+                        val nextW = (curW + delta * 0.8f).coerceIn(1.4f, 14f)
+                        brushWidths[inkBrush] = nextW
+                        stylusHudLabel = "笔刷粗细 · ${"%.1f".format(nextW)}"
+                    }
+                }
+                if (bridge.prefs.hapticsEnabled.value) {
+                    bridge.haptics.pulseImpact(1, bridge.prefs.hapticLevel.value, 1, hostView)
+                }
+            }
+            StylusSlideAction.UNDO_REDO -> {
+                if (up) {
+                    performRedo()
+                    stylusHudLabel = "重做"
+                } else {
+                    performUndo()
+                    stylusHudLabel = "撤销"
+                }
+                if (bridge.prefs.hapticsEnabled.value) {
+                    bridge.haptics.pulseImpact(1, bridge.prefs.hapticLevel.value, 1, hostView)
+                }
+            }
+            StylusSlideAction.CYCLE_BRUSH -> {
+                activeTool = MobileCanvasTool.PEN
+                val idx = MOBILE_PEN_BRUSHES.indexOfFirst { it.first == inkBrush }.coerceAtLeast(0)
+                val step = if (up) -1 else 1
+                val next = MOBILE_PEN_BRUSHES[(idx + step + MOBILE_PEN_BRUSHES.size) % MOBILE_PEN_BRUSHES.size]
+                inkBrush = next.first
+                stylusHudLabel = "笔刷 · ${next.second}"
+                if (bridge.prefs.hapticsEnabled.value) {
+                    bridge.haptics.pulseImpact(4, bridge.prefs.hapticLevel.value, 1, hostView)
+                }
+            }
+            StylusSlideAction.NONE -> {}
+        }
+    }
+
+    LaunchedEffect(stylusBridge) {
+        val bridge = stylusBridge ?: return@LaunchedEffect
+        bridge.gestures.collect { g ->
+            when (g) {
+                is StylusHardwareGesture.DoubleTap -> executeStylusAction(bridge.prefs.doubleTapAction.value)
+                is StylusHardwareGesture.SingleClick -> executeStylusAction(bridge.prefs.singleClickAction.value)
+                is StylusHardwareGesture.TripleClick -> executeStylusAction(bridge.prefs.tripleClickAction.value)
+                is StylusHardwareGesture.LongPress -> executeStylusAction(bridge.prefs.longPressAction.value)
+                is StylusHardwareGesture.SlideUp -> executeStylusSlide(up = true)
+                is StylusHardwareGesture.SlideDown -> executeStylusSlide(up = false)
+                is StylusHardwareGesture.TailEraserFirst -> {
+                    if (activeTool != MobileCanvasTool.ERASER) {
+                        if (activeTool.isFreehandInk) lastInkToolBeforeEraser = activeTool
+                        activeTool = MobileCanvasTool.ERASER
+                        showSubDock = false
+                        stylusHudLabel = "笔尾橡皮"
+                    }
+                }
+                is StylusHardwareGesture.RawKeyObserved -> {}
+            }
+        }
     }
 
     // ── Board Creation, Note Card & Photo / PDF Import Workflows ──
@@ -1147,6 +1387,13 @@ fun CanvasScreen(
                     enabled = canWrite && redoStack.isNotEmpty(),
                     size = 18.dp,
                 )
+                IconAction(
+                    icon = PiIcons.Sliders,
+                    description = "手写笔与书写设置",
+                    onClick = onOpenStylusSettings,
+                    tint = if (stylusDetected) Pi.c.blue else Pi.c.fg2,
+                    size = 17.dp,
+                )
                 val hasAiMarks = activeBoard?.strokes?.any { it.author == "ai" || it.layer == "grading" } == true
                 if (hasAiMarks || !showGradingLayer) {
                     IconAction(
@@ -1224,16 +1471,21 @@ fun CanvasScreen(
                     shapeDashed = shapeDashed,
                     eraserMode = eraserMode,
                     eraserRadius = eraserRadius,
+                    allowEraseAi = allowEraseAi,
                     scribbleErase = scribbleErase,
+                    twoFingerUndoEnabled = prefTwoFingerUndo,
+                    holdShapeSnapEnabled = prefHoldShapeSnap,
+                    stylusBridge = stylusBridge,
+                    onActiveGestureChanged = { isUserGestureActive = it },
                     inkColorHex = currentColor,
                     strokeSize = currentWidth,
                     penOnlyDraw = penOnlyDraw,
-                    allowAutoStylusSwitch = penModeOverride == 0,
+                    allowAutoStylusSwitch = prefPenFingerMode == 0,
                     onStylusDetected = {
                         if (!stylusDetected) {
                             stylusDetected = true
-                            if (penModeOverride == 0) {
-                                toastBanner = "已识别手写笔：笔书写 · 手指平移"
+                            if (prefPenFingerMode == 0) {
+                                stylusHudLabel = "已识别手写笔 · 笔落墨 / 手指平移"
                             }
                         }
                     },
@@ -1317,6 +1569,33 @@ fun CanvasScreen(
                     modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
                 )
 
+                // Top-Center Transient Stylus Hardware Tool-Switch Pill (non-blocking, auto-fades in 0.95s)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = stylusHudLabel != null,
+                    enter = androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.fadeOut(),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Pi.c.fg.copy(alpha = 0.92f))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        PiIcon(
+                            icon = if (activeTool == MobileCanvasTool.ERASER) PiIcons.Eraser else PiIcons.Pencil,
+                            tint = Pi.c.bg,
+                            size = 14.dp,
+                        )
+                        Text(
+                            text = stylusHudLabel.orEmpty(),
+                            style = Pi.t.secondary.copy(color = Pi.c.bg),
+                        )
+                    }
+                }
+
                 // Draggable & Collapsible Floating Tool Dock (viewport-clamped across rotations)
                 val densityPx = LocalDensity.current.density
                 val marginPx = (10f * densityPx).roundToInt()
@@ -1353,6 +1632,7 @@ fun CanvasScreen(
                     highlighterStraight = highlighterStraight,
                     eraserMode = eraserMode,
                     eraserRadius = eraserRadius,
+                    allowEraseAi = allowEraseAi,
                     scribbleErase = scribbleErase,
                     inkColorHex = currentColor,
                     strokeSize = currentWidth,
@@ -1360,7 +1640,7 @@ fun CanvasScreen(
                     canWrite = canWrite,
                     canUndo = canWrite && undoStack.isNotEmpty(),
                     canRedo = canWrite && redoStack.isNotEmpty(),
-                    hasUserStrokes = board.strokes.any { it.author != "ai" && it.layer != "grading" },
+                    userStrokeCount = board.strokes.count { it.author != "ai" && it.layer != "grading" },
                     hasBoardContent = board.strokes.isNotEmpty() || board.nodes.isNotEmpty() || !board.pages.isNullOrEmpty(),
                     onUndo = ::performUndo,
                     onRedo = ::performRedo,
@@ -1399,13 +1679,16 @@ fun CanvasScreen(
                         if (t != MobileCanvasTool.SELECT && t != MobileCanvasTool.LASSO && t != MobileCanvasTool.HAND) {
                             selection = null
                         }
+                        if (t.isFreehandInk) {
+                            lastInkToolBeforeEraser = t
+                        }
                         if (t == activeTool && (t.isFreehandInk || t == MobileCanvasTool.ERASER)) {
-                            // 2nd tap on already-selected Eraser / Pen / Highlighter toggles its secondary menu (in both expanded & compact modes!)
+                            // 2nd tap on already-selected Eraser / Pen / Highlighter toggles its secondary studio card
                             showSubDock = !showSubDock
                         } else {
                             if (t.isGeometricShape) lastShapeTool = t
                             activeTool = t
-                            // 1st tap on Eraser selects cleanly without popping a drawer; 2nd tap opens mode + clear menu
+                            // 1st tap on Eraser selects cleanly without popping a drawer; 2nd tap opens Eraser Studio Card
                             showSubDock = !dockCollapsed && t.isFreehandInk
                         }
                     },
@@ -1414,11 +1697,12 @@ fun CanvasScreen(
                     onSelectStabilize = { stabilizeLevel = it },
                     onToggleRawInput = {
                         rawInputMode = !rawInputMode
-                        toastBanner = if (rawInputMode) "原生输入：已关闭平滑、预测与自动规整" else "已恢复笔迹优化"
+                        stylusHudLabel = if (rawInputMode) "原生输入 · 1:1 直通" else "已开启笔迹优化"
                     },
                     onToggleHlStraight = { highlighterStraight = !highlighterStraight },
                     onSelectEraserMode = { eraserMode = it },
                     onSelectEraserRadius = { eraserRadius = it },
+                    onToggleAllowEraseAi = { allowEraseAi = !allowEraseAi },
                     onToggleScribbleErase = { scribbleErase = !scribbleErase },
                     onSelectColor = { hex ->
                         if (activeTool == MobileCanvasTool.HIGHLIGHTER) highlighterColorHex = hex else inkColorHex = hex
@@ -1428,8 +1712,9 @@ fun CanvasScreen(
                     },
                     onTogglePenOnly = {
                         val nextPenOnly = !penOnlyDraw
-                        penModeOverride = if (nextPenOnly) 1 else 2
-                        toastBanner = if (nextPenOnly) "仅手写笔：手指平移与点选" else "已开启手指绘画"
+                        val nextMode = if (nextPenOnly) 1 else 2
+                        stylusBridge?.prefs?.setPenFingerMode(nextMode)
+                        stylusHudLabel = if (nextPenOnly) "仅手写笔 · 手指平移与点选" else "手写笔与手指均可书写"
                     },
                     onOpenInsert = { insertSheetOpen = true },
                     modifier = dockModifier,
@@ -1513,13 +1798,13 @@ fun CanvasScreen(
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.canvas_pen_only), style = Pi.t.body.copy(color = Pi.c.fg))
                             Text(
-                                text = if (penModeOverride == 0 && stylusDetected) "已自动识别手写笔 · 手指平移与长按抓卡片" else "手指滑动仅平移画布，长按抓取卡片",
+                                text = if (prefPenFingerMode == 0 && stylusDetected) "已自动识别手写笔 · 手指平移与长按抓卡片" else "手指滑动仅平移画布，长按抓取卡片",
                                 style = Pi.t.meta.copy(color = Pi.c.fg3),
                             )
                         }
                         QuietSwitch(
                             on = penOnlyDraw,
-                            onChange = { next -> penModeOverride = if (next) 1 else 2 },
+                            onChange = { next -> stylusBridge?.prefs?.setPenFingerMode(if (next) 1 else 2) },
                             description = stringResource(R.string.canvas_pen_only),
                         )
                     }
@@ -2129,6 +2414,7 @@ private fun BottomCanvasToolDock(
     highlighterStraight: Boolean,
     eraserMode: String,
     eraserRadius: Float,
+    allowEraseAi: Boolean,
     scribbleErase: Boolean,
     inkColorHex: String,
     strokeSize: Float,
@@ -2136,7 +2422,7 @@ private fun BottomCanvasToolDock(
     canWrite: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
-    hasUserStrokes: Boolean,
+    userStrokeCount: Int,
     hasBoardContent: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
@@ -2153,6 +2439,7 @@ private fun BottomCanvasToolDock(
     onToggleHlStraight: () -> Unit,
     onSelectEraserMode: (String) -> Unit,
     onSelectEraserRadius: (Float) -> Unit,
+    onToggleAllowEraseAi: () -> Unit,
     onToggleScribbleErase: () -> Unit,
     onSelectColor: (String) -> Unit,
     onSelectWidth: (Float) -> Unit,
@@ -2161,150 +2448,309 @@ private fun BottomCanvasToolDock(
     modifier: Modifier = Modifier,
 ) {
     @Composable
-    fun SubDockContent() {
+    fun SubDockPopoverCard() {
         if (!canWrite || !showSubDock) return
-        if (activeTool == MobileCanvasTool.PEN) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                for ((id, label) in MOBILE_PEN_BRUSHES) {
-                    SubDockChip(label = label, selected = inkBrush == id) { onSelectBrush(id) }
-                }
-                Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
-                if (!rawInputMode) {
-                    Text("防抖", style = Pi.t.small.copy(color = Pi.c.fg3))
-                    for (st in CanvasStrokeEngine.StabilizePreset.entries) {
-                        SubDockChip(label = st.label, selected = stabilizeLevel == st.level) {
-                            onSelectStabilize(st.level)
-                        }
-                    }
-                    Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
-                }
-                SubDockChip(
-                    label = "原生输入",
-                    selected = rawInputMode,
-                    activeTint = Pi.c.blue,
-                    onClick = onToggleRawInput,
-                )
-            }
-        }
+        val hasContent = activeTool == MobileCanvasTool.ERASER || activeTool.isFreehandInk || activeTool.isGeometricShape
+        if (!hasContent) return
 
         if (activeTool == MobileCanvasTool.ERASER) {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            // Dedicated High-Density Eraser Studio Popover Card (floating independently without shifting dock width!)
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 276.dp, max = 312.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Pi.c.bg.copy(alpha = 0.98f))
+                    .border(1.dp, Pi.c.line, RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                // 1. Two-card visual mode switcher
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val strokeSel = eraserMode == "stroke"
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (strokeSel) Pi.c.surface else Pi.c.bg)
+                            .border(
+                                width = if (strokeSel) 1.2.dp else 0.8.dp,
+                                color = if (strokeSel) Pi.c.fg else Pi.c.line,
+                                shape = RoundedCornerShape(10.dp),
+                            )
+                            .clickable { onSelectEraserMode("stroke") }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            PiIcon(PiIcons.Eraser, if (strokeSel) Pi.c.fg else Pi.c.fg2, 14.dp)
+                            Text("笔画擦除", style = Pi.t.bodyMedium.copy(color = if (strokeSel) Pi.c.fg else Pi.c.fg2))
+                        }
+                        Text("划过整笔即清", style = Pi.t.small.copy(color = Pi.c.fg3))
+                    }
+
+                    val areaSel = eraserMode == "area"
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (areaSel) Pi.c.surface else Pi.c.bg)
+                            .border(
+                                width = if (areaSel) 1.2.dp else 0.8.dp,
+                                color = if (areaSel) Pi.c.fg else Pi.c.line,
+                                shape = RoundedCornerShape(10.dp),
+                            )
+                            .clickable { onSelectEraserMode("area") }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .border(1.3.dp, if (areaSel) Pi.c.bad else Pi.c.fg3, CircleShape),
+                            )
+                            Text("局部擦除", style = Pi.t.bodyMedium.copy(color = if (areaSel) Pi.c.fg else Pi.c.fg2))
+                        }
+                        Text("按圆环切分笔迹", style = Pi.t.small.copy(color = Pi.c.fg3))
+                    }
+                }
+
+                // 2. Physical radius preview + wide smooth slider + 4 quick size pills (only in Area mode)
+                if (eraserMode == "area") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Pi.c.surface)
+                            .border(0.8.dp, Pi.c.line, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(Pi.c.bg)
+                                    .border(0.6.dp, Pi.c.line, RoundedCornerShape(7.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val previewDp = (eraserRadius * 0.42f).coerceIn(5f, 24f).dp
+                                Box(
+                                    Modifier
+                                        .size(previewDp)
+                                        .clip(CircleShape)
+                                        .border(1.3.dp, Pi.c.bad, CircleShape)
+                                        .background(Pi.c.bad.copy(alpha = 0.16f)),
+                                )
+                            }
+                            Slider(
+                                value = eraserRadius.coerceIn(8f, 64f),
+                                onValueChange = { onSelectEraserRadius(it.roundToInt().toFloat()) },
+                                valueRange = 8f..64f,
+                                modifier = Modifier.weight(1f).height(26.dp),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Pi.c.fg,
+                                    activeTrackColor = Pi.c.fg,
+                                    inactiveTrackColor = Pi.c.line,
+                                ),
+                            )
+                            Text(
+                                text = "${eraserRadius.roundToInt()}dp",
+                                style = Pi.t.monoSmall.copy(color = Pi.c.fg),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for (r in ERASER_RADIUS_PRESETS) {
+                                val isSel = abs(eraserRadius - r) <= 2f
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isSel) Pi.c.fg else Pi.c.bg)
+                                        .border(0.6.dp, if (isSel) Pi.c.fg else Pi.c.line, RoundedCornerShape(6.dp))
+                                        .clickable { onSelectEraserRadius(r) }
+                                        .padding(vertical = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${r.toInt()}",
+                                        style = Pi.t.monoSmall.copy(color = if (isSel) Pi.c.bg else Pi.c.fg2),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Strategy toggles row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SubDockChip(
+                        label = "折返涂抹擦",
+                        selected = scribbleErase,
+                        activeTint = Pi.c.blue,
+                        onClick = onToggleScribbleErase,
+                    )
+                    SubDockChip(
+                        label = "可擦批注",
+                        selected = allowEraseAi,
+                        activeTint = Pi.c.warn,
+                        onClick = onToggleAllowEraseAi,
+                    )
+                }
+
+                Hairline()
+
+                // 4. Separated destructive Clear Actions
+                val hasUserStrokes = userStrokeCount > 0
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Pi.c.bad.copy(alpha = if (hasUserStrokes) 0.10f else 0.04f))
+                            .border(0.8.dp, Pi.c.bad.copy(alpha = if (hasUserStrokes) 0.35f else 0.14f), RoundedCornerShape(8.dp))
+                            .clickable(enabled = hasUserStrokes, onClick = onClearUserStrokes)
+                            .padding(vertical = 7.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PiIcon(PiIcons.Trash, Pi.c.bad.copy(alpha = if (hasUserStrokes) 1f else 0.38f), 13.dp)
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "清除手写 ($userStrokeCount)",
+                            style = Pi.t.small.copy(color = Pi.c.bad.copy(alpha = if (hasUserStrokes) 1f else 0.38f)),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Pi.c.bad.copy(alpha = if (hasBoardContent) 0.16f else 0.04f))
+                            .border(0.8.dp, Pi.c.bad.copy(alpha = if (hasBoardContent) 0.45f else 0.14f), RoundedCornerShape(8.dp))
+                            .clickable(enabled = hasBoardContent, onClick = onClearBoard)
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PiIcon(PiIcons.Trash, Pi.c.bad.copy(alpha = if (hasBoardContent) 1f else 0.38f), 13.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "清屏",
+                            style = Pi.t.small.copy(color = Pi.c.bad.copy(alpha = if (hasBoardContent) 1f else 0.38f)),
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        // Brush / Highlighter / Shape floating studio card
+        Column(
+            modifier = Modifier
+                .clip(RoundedCornerShape(13.dp))
+                .background(Pi.c.bg.copy(alpha = 0.97f))
+                .border(1.dp, Pi.c.line, RoundedCornerShape(13.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (activeTool == MobileCanvasTool.PEN) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    SubDockChip("整笔", eraserMode == "stroke") { onSelectEraserMode("stroke") }
-                    SubDockChip("局部", eraserMode == "area") { onSelectEraserMode("area") }
-                    Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
-                    SubDockChip("涂抹擦", scribbleErase, activeTint = Pi.c.blue) { onToggleScribbleErase() }
-                    Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
-                    SubDockChip(
-                        label = "清除手写",
-                        selected = false,
-                        activeTint = Pi.c.bad,
-                        textColorOverride = if (hasUserStrokes) Pi.c.bad else Pi.c.fg3.copy(alpha = 0.4f),
-                        enabled = hasUserStrokes,
-                        onClick = onClearUserStrokes,
-                    )
-                    SubDockChip(
-                        label = "清屏",
-                        selected = false,
-                        activeTint = Pi.c.bad,
-                        textColorOverride = if (hasBoardContent) Pi.c.bad else Pi.c.fg3.copy(alpha = 0.4f),
-                        enabled = hasBoardContent,
-                        onClick = onClearBoard,
-                    )
-                }
-                if (eraserMode == "area") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier.size(22.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val dotDp = (eraserRadius / 3.2f).coerceIn(5f, 18f).dp
-                            Box(
-                                Modifier
-                                    .size(dotDp)
-                                    .clip(CircleShape)
-                                    .border(1.2.dp, Pi.c.bad, CircleShape)
-                                    .background(Pi.c.bad.copy(alpha = 0.16f)),
-                            )
-                        }
-                        Slider(
-                            value = eraserRadius.coerceIn(8f, 64f),
-                            onValueChange = { onSelectEraserRadius(it.roundToInt().toFloat()) },
-                            valueRange = 8f..64f,
-                            modifier = Modifier.width(126.dp).height(24.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = Pi.c.fg,
-                                activeTrackColor = Pi.c.fg,
-                                inactiveTrackColor = Pi.c.line,
-                            ),
-                        )
-                        Text("${eraserRadius.roundToInt()}", style = Pi.t.small.copy(color = Pi.c.fg2))
-                        for (r in ERASER_RADIUS_PRESETS) {
-                            val isSel = abs(eraserRadius - r) < 1.5f
-                            SubDockChip("${r.toInt()}", isSel) { onSelectEraserRadius(r) }
-                        }
+                    for ((id, label) in MOBILE_PEN_BRUSHES) {
+                        SubDockChip(label = label, selected = inkBrush == id) { onSelectBrush(id) }
                     }
+                    Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
+                    if (!rawInputMode) {
+                        Text("防抖", style = Pi.t.small.copy(color = Pi.c.fg3))
+                        for (st in CanvasStrokeEngine.StabilizePreset.entries) {
+                            SubDockChip(label = st.label, selected = stabilizeLevel == st.level) {
+                                onSelectStabilize(st.level)
+                            }
+                        }
+                        Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
+                    }
+                    SubDockChip(
+                        label = "原生输入",
+                        selected = rawInputMode,
+                        activeTint = Pi.c.blue,
+                        onClick = onToggleRawInput,
+                    )
                 }
             }
-        }
 
-        if (activeTool.isFreehandInk || activeTool.isGeometricShape) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val palette = if (activeTool == MobileCanvasTool.HIGHLIGHTER) HIGHLIGHTER_COLOR_PRESETS else INK_COLOR_PRESETS
-                for ((hex, swatchColor) in palette) {
-                    val resolvedSwatch = if (hex == "ink") Pi.c.fg else swatchColor
-                    val selected = inkColorHex.equals(hex, ignoreCase = true)
-                    Box(
-                        modifier = Modifier
-                            .size(21.dp)
-                            .clip(CircleShape)
-                            .background(resolvedSwatch)
-                            .border(
-                                width = if (selected) 2.dp else 0.75.dp,
-                                color = if (selected) Pi.c.blue else Pi.c.line,
-                                shape = CircleShape,
-                            )
-                            .clickable { onSelectColor(hex) },
-                    )
-                }
-
-                Box(Modifier.width(1.dp).height(15.dp).background(Pi.c.line))
-
-                val widths = if (activeTool == MobileCanvasTool.HIGHLIGHTER) HIGHLIGHTER_WIDTH_PRESETS else PEN_WIDTH_PRESETS
-                for (w in widths) {
-                    val isSel = abs(strokeSize - w) < 0.45f
-                    Box(
-                        modifier = Modifier
-                            .size(25.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (isSel) Pi.c.surface else Color.Transparent)
-                            .clickable { onSelectWidth(w) },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val dotDp = (if (activeTool == MobileCanvasTool.HIGHLIGHTER) w / 2.6f else w * 1.45f).coerceIn(4f, 13f).dp
-                        Box(Modifier.size(dotDp).clip(CircleShape).background(if (isSel) Pi.c.fg else Pi.c.fg3))
+            if (activeTool.isFreehandInk || activeTool.isGeometricShape) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val palette = if (activeTool == MobileCanvasTool.HIGHLIGHTER) HIGHLIGHTER_COLOR_PRESETS else INK_COLOR_PRESETS
+                    for ((hex, swatchColor) in palette) {
+                        val resolvedSwatch = if (hex == "ink") Pi.c.fg else swatchColor
+                        val selected = inkColorHex.equals(hex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(21.dp)
+                                .clip(CircleShape)
+                                .background(resolvedSwatch)
+                                .border(
+                                    width = if (selected) 2.dp else 0.75.dp,
+                                    color = if (selected) Pi.c.blue else Pi.c.line,
+                                    shape = CircleShape,
+                                )
+                                .clickable { onSelectColor(hex) },
+                        )
                     }
-                }
 
-                if (activeTool == MobileCanvasTool.HIGHLIGHTER) {
                     Box(Modifier.width(1.dp).height(15.dp).background(Pi.c.line))
-                    SubDockChip("直线", highlighterStraight, activeTint = Pi.c.blue) { onToggleHlStraight() }
-                    SubDockChip("原生输入", rawInputMode, activeTint = Pi.c.blue) { onToggleRawInput() }
+
+                    val widths = if (activeTool == MobileCanvasTool.HIGHLIGHTER) HIGHLIGHTER_WIDTH_PRESETS else PEN_WIDTH_PRESETS
+                    for (w in widths) {
+                        val isSel = abs(strokeSize - w) < 0.45f
+                        Box(
+                            modifier = Modifier
+                                .size(25.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isSel) Pi.c.surface else Color.Transparent)
+                                .clickable { onSelectWidth(w) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val dotDp = (if (activeTool == MobileCanvasTool.HIGHLIGHTER) w / 2.6f else w * 1.45f).coerceIn(4f, 13f).dp
+                            Box(Modifier.size(dotDp).clip(CircleShape).background(if (isSel) Pi.c.fg else Pi.c.fg3))
+                        }
+                    }
+
+                    if (activeTool == MobileCanvasTool.HIGHLIGHTER) {
+                        Box(Modifier.width(1.dp).height(15.dp).background(Pi.c.line))
+                        SubDockChip("直线", highlighterStraight, activeTint = Pi.c.blue) { onToggleHlStraight() }
+                        SubDockChip("原生输入", rawInputMode, activeTint = Pi.c.blue) { onToggleRawInput() }
+                    }
                 }
             }
         }
@@ -2493,20 +2939,31 @@ private fun BottomCanvasToolDock(
         }
     }
 
+    @Composable
+    fun PrimaryToolsPill() {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(Pi.c.bg.copy(alpha = 0.96f))
+                .border(1.dp, Pi.c.line, RoundedCornerShape(14.dp))
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+        ) {
+            PrimaryToolsRow()
+        }
+    }
+
+    // Independent floating sub-card + rigid primary dock pill -> ZERO width jump when opening/closing sub-dock!
     Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Pi.c.bg.copy(alpha = 0.96f))
-            .border(1.dp, Pi.c.line, RoundedCornerShape(14.dp))
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         if (openSubBelow) {
-            PrimaryToolsRow()
-            SubDockContent()
+            PrimaryToolsPill()
+            SubDockPopoverCard()
         } else {
-            SubDockContent()
-            PrimaryToolsRow()
+            SubDockPopoverCard()
+            PrimaryToolsPill()
         }
     }
 }

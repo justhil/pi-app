@@ -239,7 +239,11 @@ class TimelineCache(private val root: File) {
         runCatching { File(hostDir(hostId), "turns/${name(key)}.json").delete() }
     }
 
-    // ── Local-First Per-Session Canvas Board Cache ──
+    // ── Local-First Per-Session Canvas Board Cache (In-Memory Hot Map + Persistent Disk) ──
+
+    private val canvasMemCache = java.util.concurrent.ConcurrentHashMap<String, List<CanvasBoardSnapshot>>()
+
+    private fun canvasMemKey(hostId: String, sessionKey: String): String = "$hostId|${name(sessionKey)}"
 
     private fun canvasSessionDir(hostId: String, sessionKey: String): File =
         File(hostDir(hostId), "canvas/${name(sessionKey)}")
@@ -247,15 +251,31 @@ class TimelineCache(private val root: File) {
     private fun safeBoardFileName(boardId: String): String =
         boardId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(80).ifEmpty { "board" }
 
+    /** Zero-IO synchronous Frame-0 peek so `CanvasScreen` mounts `NativeInkStage` immediately without waiting for IO! */
+    fun peekCanvasBoardsMemory(hostId: String, sessionKey: String): List<CanvasBoardSnapshot> =
+        canvasMemCache[canvasMemKey(hostId, sessionKey)].orEmpty()
+
     fun loadCanvasBoards(hostId: String, sessionKey: String): List<CanvasBoardSnapshot> {
         val dir = canvasSessionDir(hostId, sessionKey)
-        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return emptyList()
-        return files.mapNotNull { f ->
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: emptyArray()
+        val loaded = files.mapNotNull { f ->
             runCatching { RemoteJson.decodeFromString(CanvasBoardSnapshot.serializer(), f.readText()) }.getOrNull()
         }.sortedByDescending { it.updatedAt }
+        if (loaded.isNotEmpty()) {
+            canvasMemCache[canvasMemKey(hostId, sessionKey)] = loaded
+        }
+        return loaded
+    }
+
+    fun updateCanvasBoardMemoryOnly(hostId: String, sessionKey: String, board: CanvasBoardSnapshot) {
+        val key = canvasMemKey(hostId, sessionKey)
+        val prev = canvasMemCache[key].orEmpty()
+        val next = (listOf(board) + prev.filterNot { it.id == board.id }).sortedByDescending { it.updatedAt }
+        canvasMemCache[key] = next
     }
 
     fun saveCanvasBoard(hostId: String, sessionKey: String, board: CanvasBoardSnapshot) {
+        updateCanvasBoardMemoryOnly(hostId, sessionKey, board)
         val dir = canvasSessionDir(hostId, sessionKey)
         write(
             File(dir, "${safeBoardFileName(board.id)}.json"),
@@ -264,6 +284,8 @@ class TimelineCache(private val root: File) {
     }
 
     fun removeCanvasBoard(hostId: String, sessionKey: String, boardId: String) {
+        val key = canvasMemKey(hostId, sessionKey)
+        canvasMemCache[key] = canvasMemCache[key].orEmpty().filterNot { it.id == boardId }
         runCatching { File(canvasSessionDir(hostId, sessionKey), "${safeBoardFileName(boardId)}.json").delete() }
     }
 

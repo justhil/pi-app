@@ -258,6 +258,15 @@ export class RemoteConnection implements RpcCaller {
         (last.seqTo ?? last.seq) + 1 === p.seq
       ) {
         buf[buf.length - 1] = { ...last, seqTo: p.seq, delta: last.delta + p.delta }
+      } else if (
+        p.op === 'step.upsert' &&
+        last?.op === 'step.upsert' &&
+        last.turnId === p.turnId &&
+        last.step.id === p.step.id &&
+        (last.seqTo ?? last.seq) + 1 === p.seq
+      ) {
+        // Coalesce rapid tool-output / thinking step snapshots within the adaptive tier window (eliminates O(N^2) payload amplification on weak links!)
+        buf[buf.length - 1] = { ...p, seq: last.seq, seqTo: p.seq }
       } else {
         buf.push(p)
       }

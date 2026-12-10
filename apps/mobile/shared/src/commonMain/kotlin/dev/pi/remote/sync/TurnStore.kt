@@ -73,7 +73,11 @@ object TurnStore {
     fun applyAll(start: SessionTimeline, patches: List<TurnPatch>): ApplyResult {
         var t = start
         for (p in patches) {
-            val last = (p as? TextAppend)?.seqTo ?: p.seq
+            val last = when (p) {
+                is TextAppend -> p.seqTo
+                is StepUpsert -> p.seqTo
+                else -> null
+            } ?: p.seq
             if (last <= t.seq) continue // already applied (replay overlap)
             if (p.seq != t.seq + 1) return ApplyResult.Gap(t, t.seq + 1, p.seq)
             t = apply(t, p).copy(seq = last)

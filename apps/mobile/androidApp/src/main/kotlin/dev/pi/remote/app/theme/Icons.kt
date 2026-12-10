@@ -93,6 +93,7 @@ object PiIcons {
     val Shapes get() = icon("shapes", paths = arrayOf("M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z", "M3 14h7v7H3z", circle(17.5f, 17.5f, 3.5f)))
     val Pointer get() = icon("mouse-pointer-2", paths = arrayOf("M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"))
     val Note get() = icon("sticky-note", paths = arrayOf("M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z", "M15 3v4a2 2 0 0 0 2 2h4"))
+    val Sliders get() = icon("sliders-horizontal", paths = arrayOf("M21 4h-7", "M10 4H3", "M21 12h-9", "M8 12H3", "M21 20h-5", "M12 20H3", "M14 2v4", "M8 10v4", "M16 18v4"))
 }
 
 @Composable

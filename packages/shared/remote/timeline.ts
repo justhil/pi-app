@@ -132,7 +132,8 @@ const seq = z.number().int().nonnegative()
 
 export const TurnPatchSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('turn.upsert'), seq, turn: TurnSchema }).strict(),
-  z.object({ op: z.literal('step.upsert'), seq, turnId: z.string(), step: StepSchema, counts: ActivityCountsSchema, failed: count, live: z.string().optional() }).strict(),
+  /** Coalesced step progress updates on the same step keep the first seq and cover through `seqTo`. */
+  z.object({ op: z.literal('step.upsert'), seq, seqTo: seq.optional(), turnId: z.string(), step: StepSchema, counts: ActivityCountsSchema, failed: count, live: z.string().optional() }).strict(),
   /** Coalesced appends keep the first seq and cover through `seqTo`. */
   z.object({ op: z.literal('text.append'), seq, seqTo: seq.optional(), turnId: z.string(), ref: z.string(), delta: z.string() }).strict(),
   z.object({ op: z.literal('turn.promote'), seq, turnId: z.string(), step: ProseStepSchema }).strict(),

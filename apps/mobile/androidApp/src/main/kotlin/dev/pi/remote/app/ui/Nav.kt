@@ -22,6 +22,8 @@ import androidx.navigation.compose.rememberNavController
 import dev.pi.remote.app.data.RemoteRepository
 import dev.pi.remote.app.theme.Pi
 import dev.pi.remote.app.ui.canvas.CanvasScreen
+import dev.pi.remote.app.ui.canvas.LocalStylusBridge
+import dev.pi.remote.app.ui.canvas.StylusSettingsScreen
 import dev.pi.remote.app.ui.hosts.HostsScreen
 import dev.pi.remote.app.ui.inbox.InboxScreen
 import dev.pi.remote.app.ui.session.SessionScreen
@@ -75,6 +77,7 @@ fun PiRemoteNav(repo: RemoteRepository, incomingLink: String?, onLinkConsumed: (
                     repo = repo,
                     onOpen = { key -> nav.navigate("session/${Uri.encode(key)}") },
                     onHosts = { nav.navigate("hosts") },
+                    onOpenStylusSettings = { nav.navigate("stylus-settings") },
                 )
             }
             composable("session/{key}") { entry ->
@@ -94,7 +97,17 @@ fun PiRemoteNav(repo: RemoteRepository, incomingLink: String?, onLinkConsumed: (
                     repo = repo,
                     sessionKey = key,
                     onBack = { nav.popBackStack() },
+                    onOpenStylusSettings = { nav.navigate("stylus-settings") },
                 )
+            }
+            composable("stylus-settings") {
+                val bridge = LocalStylusBridge.current
+                if (bridge != null) {
+                    StylusSettingsScreen(
+                        bridge = bridge,
+                        onBack = { nav.popBackStack() },
+                    )
+                }
             }
         }
     }
