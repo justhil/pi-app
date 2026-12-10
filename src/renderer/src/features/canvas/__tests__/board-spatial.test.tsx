@@ -563,11 +563,14 @@ describe('AI Canvas spatial board & zero-copy media playback', () => {
       fireEvent.click(rawBtn)
       expect(rawBtn).toHaveAttribute('aria-pressed', 'true')
 
-      // Collapse floating HUD to compact capsule and expand back
+      // Collapse floating HUD to compact drawing bar: keeps core tools (Select/Pen/Highlighter/Eraser/Undo) while hiding secondary/extended studio actions
       fireEvent.click(screen.getByRole('button', { name: '收起工具栏' }))
-      expect(screen.queryByRole('button', { name: '选择工具 (V)' })).toBeNull()
-      fireEvent.click(screen.getByTitle('展开工具栏'))
       expect(screen.getByRole('button', { name: '选择工具 (V)' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '橡皮 (E)' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '撤销 (Ctrl+Z)' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: '背景与导出' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '展开工具栏' }))
+      expect(screen.getByRole('button', { name: '背景与导出' })).toBeInTheDocument()
 
       unmount()
     } finally {

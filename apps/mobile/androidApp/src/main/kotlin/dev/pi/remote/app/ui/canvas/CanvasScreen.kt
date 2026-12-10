@@ -1211,6 +1211,10 @@ fun CanvasScreen(
                     strokeSize = currentWidth,
                     penOnlyDraw = penOnlyDraw,
                     canWrite = canWrite,
+                    canUndo = canWrite && undoStack.isNotEmpty(),
+                    canRedo = canWrite && redoStack.isNotEmpty(),
+                    onUndo = ::performUndo,
+                    onRedo = ::performRedo,
                     onToggleCollapsed = { dockCollapsed = !dockCollapsed },
                     onDragDelta = { dxPx, dyPx ->
                         if (sw > 80 && sh > 80) {
@@ -1960,6 +1964,10 @@ private fun BottomCanvasToolDock(
     strokeSize: Float,
     penOnlyDraw: Boolean,
     canWrite: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onToggleCollapsed: () -> Unit,
     onDragDelta: (Float, Float) -> Unit,
     onResetPosition: () -> Unit,
@@ -1978,16 +1986,6 @@ private fun BottomCanvasToolDock(
     onOpenInsert: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeIcon = when (activeTool) {
-        MobileCanvasTool.SELECT -> PiIcons.Pointer
-        MobileCanvasTool.HAND -> PiIcons.Hand
-        MobileCanvasTool.HIGHLIGHTER -> PiIcons.Highlighter
-        MobileCanvasTool.LASER -> PiIcons.Sparkles
-        MobileCanvasTool.ERASER -> PiIcons.Eraser
-        MobileCanvasTool.LASSO -> PiIcons.Lasso
-        else -> if (activeTool.isGeometricShape) PiIcons.Shapes else PiIcons.Pencil
-    }
-
     @Composable
     fun SubDockContent() {
         if (collapsed) return
@@ -2121,21 +2119,82 @@ private fun BottomCanvasToolDock(
             }
 
             if (collapsed) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Pi.c.surface)
-                        .clickable(onClick = onToggleCollapsed)
-                        .padding(horizontal = 9.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    PiIcon(activeIcon, if (activeTool == MobileCanvasTool.LASER) Pi.c.bad else Pi.c.fg, 17.dp, contentDescription = "展开工具栏")
-                    if (activeTool.isFreehandInk) {
-                        val dotCol = if (inkColorHex == "ink") Pi.c.fg else runCatching { Color(android.graphics.Color.parseColor(inkColorHex)) }.getOrDefault(Pi.c.fg)
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(dotCol))
+                // Compact drawing palette: keeps core daily tools (`Select · Pen · Highlighter · Eraser`),
+                // 3 quick-swap ink dots, and Undo/Redo right under hand while hiding sub-dock & management actions.
+                ToolDockButton(PiIcons.Pointer, "选择", activeTool == MobileCanvasTool.SELECT) {
+                    onSelectTool(MobileCanvasTool.SELECT)
+                }
+                if (canWrite) {
+                    ToolDockButton(PiIcons.Pencil, "画笔", activeTool == MobileCanvasTool.PEN) {
+                        onSelectTool(MobileCanvasTool.PEN)
                     }
-                    PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 14.dp)
+                    ToolDockButton(PiIcons.Highlighter, "荧光笔", activeTool == MobileCanvasTool.HIGHLIGHTER) {
+                        onSelectTool(MobileCanvasTool.HIGHLIGHTER)
+                    }
+                    ToolDockButton(PiIcons.Eraser, "橡皮", activeTool == MobileCanvasTool.ERASER) {
+                        onSelectTool(MobileCanvasTool.ERASER)
+                    }
+                    Box(Modifier.width(1.dp).height(16.dp).background(Pi.c.line))
+                    val quickPalette = if (activeTool == MobileCanvasTool.HIGHLIGHTER) {
+                        HIGHLIGHTER_COLOR_PRESETS.take(3)
+                    } else {
+                        INK_COLOR_PRESETS.take(3)
+                    }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for ((hex, swatchColor) in quickPalette) {
+                            val resolvedSwatch = if (hex == "ink") Pi.c.fg else swatchColor
+                            val selected = inkColorHex.equals(hex, ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(resolvedSwatch)
+                                    .border(
+                                        width = if (selected) 2.dp else 0.75.dp,
+                                        color = if (selected) Pi.c.blue else Pi.c.line,
+                                        shape = CircleShape,
+                                    )
+                                    .clickable {
+                                        onSelectColor(hex)
+                                        if (activeTool != MobileCanvasTool.PEN && activeTool != MobileCanvasTool.HIGHLIGHTER) {
+                                            onSelectTool(MobileCanvasTool.PEN)
+                                        }
+                                    },
+                            )
+                        }
+                    }
+                    Box(Modifier.width(1.dp).height(16.dp).background(Pi.c.line))
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = canUndo, onClick = onUndo),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PiIcon(PiIcons.Undo, if (canUndo) Pi.c.fg2 else Pi.c.fg3.copy(alpha = 0.35f), 16.dp, contentDescription = "撤销")
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = canRedo, onClick = onRedo),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PiIcon(PiIcons.Redo, if (canRedo) Pi.c.fg2 else Pi.c.fg3.copy(alpha = 0.35f), 16.dp, contentDescription = "重做")
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(width = 28.dp, height = 38.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleCollapsed),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 15.dp, contentDescription = "展开工具栏")
                 }
             } else {
                 ToolDockButton(PiIcons.Pointer, "选择", activeTool == MobileCanvasTool.SELECT) {

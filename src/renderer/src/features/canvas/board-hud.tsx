@@ -459,33 +459,6 @@ export function BoardFloatingHud(props: BoardHudProps) {
     }
   }
 
-  const activeToolIcon = () => {
-    switch (props.toolMode) {
-      case 'select':
-        return <SelectPointerGlyph className="h-3.5 w-3.5" />
-      case 'pan':
-        return <PanHandGlyph className="h-3.5 w-3.5" />
-      case 'lasso':
-        return <LassoGlyph className="h-3.5 w-3.5" />
-      case 'highlighter':
-        return <HighlighterGlyph className="h-3.5 w-3.5" />
-      case 'laser':
-        return <LaserPointerGlyph className="h-3.5 w-3.5 text-rose-500" />
-      case 'eraser':
-        return <EraserGlyph className="h-3.5 w-3.5" />
-      case 'ellipse':
-        return <Circle className="h-3.5 w-3.5" />
-      case 'arrow':
-        return <ArrowRight className="h-3.5 w-3.5" />
-      case 'line':
-        return <LineGlyph className="h-3.5 w-3.5" />
-      case 'rect':
-        return <Square className="h-3.5 w-3.5" />
-      default:
-        return <Pencil className="h-3.5 w-3.5" />
-    }
-  }
-
   // Compute clamped floating coordinates and whether secondary popovers should open below (when dock is in top 38%)
   const openBelow = anchor !== null && anchor.ry < 0.38
   const positionedStyle: React.CSSProperties | undefined = (() => {
@@ -1067,25 +1040,143 @@ export function BoardFloatingHud(props: BoardHudProps) {
           <>
             <button
               type="button"
-              onClick={() => toggleCollapsed(false)}
-              title="展开工具栏"
-              className="relative flex h-6 items-center gap-1.5 rounded-md bg-[var(--bg-active)] px-2 text-[var(--text-primary)]"
+              aria-label="选择工具 (V)"
+              aria-pressed={props.toolMode === 'select' && !props.spacePressed}
+              title="选择 / 移动 (V)"
+              onClick={() => props.onToolModeChange('select')}
+              className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                props.toolMode === 'select' && !props.spacePressed
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+              )}
             >
-              {activeToolIcon()}
-              {(props.toolMode === 'pen' || props.toolMode === 'highlighter') ? (
-                <span
-                  className="h-2 w-2 rounded-full border border-[color:var(--border-base)]"
-                  style={{
-                    background:
-                      props.toolMode === 'highlighter'
-                        ? props.highlighterColor
-                        : props.inkColor === 'ink'
-                          ? 'var(--text-primary)'
-                          : props.inkColor,
-                  }}
-                />
-              ) : null}
-              <ChevronRight className="h-3 w-3 text-[var(--text-secondary)]" />
+              <SelectPointerGlyph className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('canvas:hud.tool.pen', '画笔 (P)')}
+              aria-pressed={props.toolMode === 'pen'}
+              title={t('canvas:hud.tool.pen', '画笔 (P)')}
+              onClick={() => props.onToolModeChange('pen')}
+              className={cn(
+                'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                props.toolMode === 'pen'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+              )}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              <span
+                className="absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full border border-[var(--bg-base)]"
+                style={{
+                  background: props.inkColor === 'ink' ? 'var(--text-primary)' : props.inkColor,
+                }}
+              />
+            </button>
+            <button
+              type="button"
+              aria-label="荧光笔 (M)"
+              aria-pressed={props.toolMode === 'highlighter'}
+              title="荧光笔 (M)"
+              onClick={() => props.onToolModeChange('highlighter')}
+              className={cn(
+                'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                props.toolMode === 'highlighter'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+              )}
+            >
+              <HighlighterGlyph className="h-3.5 w-3.5" />
+              <span
+                className="absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full border border-[var(--bg-base)]"
+                style={{ background: props.highlighterColor }}
+              />
+            </button>
+            <button
+              type="button"
+              aria-label="橡皮 (E)"
+              aria-pressed={props.toolMode === 'eraser'}
+              title="橡皮 (E)"
+              onClick={() => props.onToolModeChange('eraser')}
+              className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                props.toolMode === 'eraser'
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+              )}
+            >
+              <EraserGlyph className="h-3.5 w-3.5" />
+            </button>
+
+            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-base)]" />
+
+            {/* 3 quick-swap color dots (pen ink or highlighter depending on active tool) */}
+            <div className="flex items-center gap-1 px-0.5">
+              {(props.toolMode === 'highlighter'
+                ? HIGHLIGHTER_COLOR_PRESETS.slice(0, 3)
+                : INK_COLOR_PRESETS.slice(0, 3)
+              ).map((c) => {
+                const isHl = props.toolMode === 'highlighter'
+                const selected = isHl ? props.highlighterColor === c.value : props.inkColor === c.value
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    title={c.label}
+                    aria-label={c.label}
+                    onClick={() => {
+                      if (isHl) {
+                        props.onHighlighterColorChange(c.value)
+                      } else {
+                        props.onInkColorChange(c.value)
+                        if (props.toolMode !== 'pen') props.onToolModeChange('pen')
+                      }
+                    }}
+                    className={cn(
+                      'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-transform',
+                      selected
+                        ? 'scale-110 border-[var(--text-primary)] ring-1 ring-[var(--text-primary)]/30'
+                        : 'border-[color:var(--border-base)] hover:scale-105',
+                    )}
+                  >
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: c.swatch }} />
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-base)]" />
+
+            <button
+              type="button"
+              aria-label="撤销 (Ctrl+Z)"
+              title="撤销 (Ctrl+Z)"
+              disabled={!props.canUndo}
+              onClick={props.onUndo}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-35"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="重做 (Ctrl+Shift+Z)"
+              title="重做 (Ctrl+Shift+Z)"
+              disabled={!props.canRedo}
+              onClick={props.onRedo}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-35"
+            >
+              <RedoGlyph className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleCollapsed(false)}
+              title="展开完整工具栏"
+              aria-label="展开工具栏"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </>
         ) : (
