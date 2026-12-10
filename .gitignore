@@ -106,4 +106,5 @@ opencode.json
 .tmp-ru/
 # dev-instance user data (npm run dev --user-data-dir)
 .dev-userdata/
+.pi-canvas/
 artifacts/

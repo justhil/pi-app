@@ -142,3 +142,28 @@
   height: 3px;
   background-color: var(--scrollbar-thumb);
 }
+/*
+ * Wide formulas, code lines and tables in a chat answer scroll sideways on their own. `scrollbar-color`
+ * inherits from the timeline scroller, and while either standard property is set Chromium ignores the
+ * ::-webkit-scrollbar rules and draws the system bar with arrow buttons. Reset both so these get the
+ * same slim, arrow-less bar as the rest of the app.
+ */
+.prose-chat :is(.katex-display, [data-pi-slot='timeline-table'], .overflow-x-auto, pre) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.prose-chat :is(.katex-display, [data-pi-slot='timeline-table'], .overflow-x-auto, pre)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.prose-chat :is(.katex-display, [data-pi-slot='timeline-table'], .overflow-x-auto, pre)::-webkit-scrollbar-track,
+.prose-chat :is(.katex-display, [data-pi-slot='timeline-table'], .overflow-x-auto, pre)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.prose-chat :is(.katex-display, [data-pi-slot='timeline-table'], .overflow-x-auto, pre)::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background-color: var(--scrollbar-thumb);
+}
+.prose-chat :is(.katex-display, [data-pi-slot='timeline-table'], .overflow-x-auto, pre)::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}

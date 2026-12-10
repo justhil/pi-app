@@ -1006,7 +1006,9 @@
     "adapterLinked": "デスクトップアダプター： ",
     "workerLoadHint": "Git でローカルにクローンされていますが、settings.packages に登録されていません。ターミナル版では別の方法で読み込まれる場合があります。",
     "empty": "拡張機能が見つかりません。.pi/extensions/ に拡張機能の .ts ファイルまたはディレクトリを配置してください。",
-    "emptyHint": ".pi/extensions/ に .ts 拡張機能ファイルまたはディレクトリを配置すると検出されます。"
+    "emptyHint": ".pi/extensions/ に .ts 拡張機能ファイルまたはディレクトリを配置すると検出されます。",
+    "installedTitle": "インストール済みの拡張機能（{{count}}）",
+    "installedHint": "デスクトップアダプターのない拡張機能には専用の画面はありませんが、ツールとコマンドはセッションで使えます。"
   },
   "adapters": {
     "title": "デスクトップアダプター",

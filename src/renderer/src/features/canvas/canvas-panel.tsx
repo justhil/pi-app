@@ -40,6 +40,7 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { useUIStore } from '@renderer/stores/ui-store'
 import {
+  canvasPersistStorage,
   normalizeIncomingSurfaceToBoard,
   selectHiddenSessionCount,
   selectVisibleSurfaces,
@@ -223,6 +224,7 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
 
   const openPopoutWindow = async () => {
     setMoreMenuOpen(false)
+    canvasPersistStorage?.flush()
     const cs = useCanvasStore.getState()
     const ui = useUIStore.getState()
     try {

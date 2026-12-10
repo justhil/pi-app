@@ -1,7 +1,7 @@
-import { memo, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useUIStore } from '@renderer/stores/ui-store'
-import { ChevronRight, BookOpen, Copy, Undo2, ChevronDown } from '@renderer/components/icons'
+import { ChevronRight, BookOpen, Copy, Undo2, ChevronDown, Loader2 } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
 import { normalizeSessionFileKey } from '@renderer/lib/session-file-key'
 import { navigateSessionToEntry } from '@renderer/lib/session-rewind'
@@ -76,6 +76,31 @@ function humanToolVerbKey(toolName: string): string {
   return 'timeline:activity.verbUsed'
 }
 
+/** Present-tense twin of `humanToolVerbKey` for a tool that is still running. */
+function runningToolVerbKey(toolName: string): string {
+  const name = (toolName || '').toLowerCase()
+  if (name === 'read' || name === 'ls') return 'timeline:activity.verbReading'
+  if (name === 'edit' || name === 'write' || name === 'insert') return 'timeline:activity.verbEditing'
+  if (name === 'bash') return 'timeline:activity.verbRunning'
+  if (name === 'grep' || name === 'ffgrep' || name === 'find' || name === 'fffind') {
+    return 'timeline:activity.verbSearching'
+  }
+  return 'timeline:activity.verbUsing'
+}
+
+/** Whole seconds since `startedAt` while `active`, ticking once a second; 0 otherwise. */
+function useRunningSeconds(active: boolean, startedAt: number | undefined): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [active])
+  if (!active || !startedAt) return 0
+  return Math.max(0, Math.floor((now - startedAt) / 1000))
+}
+
 /**
  * Paper Agent tool row: natural-language summary as primary text.
  * Mutate tools show +N -M on the right; auto-expand respects budget.
@@ -117,6 +142,7 @@ function ToolCallRowImpl({
   const skillContext = resolveSkillContextActivity(item.toolName || '', item.toolArgs, item.toolDetail)
   const liveStatus = isRunning && item.toolStatusLine ? String(item.toolStatusLine) : null
   const diffStats = useMemo(() => countToolDiffStats(item), [item])
+  const runningSeconds = useRunningSeconds(isRunning, item.timestamp)
 
   const primaryLabel = useMemo(() => {
     if (skillContext) {
@@ -124,7 +150,6 @@ function ToolCallRowImpl({
         name: skillContext.name,
       })
     }
-    if (liveStatus) return liveStatus
     if (mcpTool) {
       const label = mcpToolLabel(mcpTool)
       return argSummary ? `${label} · ${argSummary}` : label
@@ -136,15 +161,20 @@ function ToolCallRowImpl({
       })
     }
     if (argSummary) {
-      return t(humanToolVerbKey(item.toolName || ''), {
+      // While running: "Running <command>", so the row says what is happening, not what happened.
+      return t(isRunning ? runningToolVerbKey(item.toolName || '') : humanToolVerbKey(item.toolName || ''), {
         detail: argSummary,
         name: item.toolName || 'tool',
         defaultValue: argSummary,
       })
     }
+    // A tool with no argument summary reports progress through its status line.
+    if (liveStatus) return liveStatus
     if (isRunning) return t('timeline:activity.workingTool', { name: item.toolName || 'tool' })
     return item.toolName || t('timeline:activity.usedTools', { count: 1, names: 'tool' })
   }, [skillContext, liveStatus, mcpTool, argSummary, isRunning, item.toolName, t])
+  // The latest output / status line trails the label while the tool runs (unless it is the label).
+  const liveTail = liveStatus && liveStatus !== primaryLabel ? liveStatus : null
 
   const toggleExpanded = () => {
     if (!hasToolBody) return
@@ -245,6 +275,8 @@ function ToolCallRowImpl({
         )}
         {skillContext ? (
           <BookOpen className="h-3 w-3 shrink-0 text-primary/75" strokeWidth={1.8} />
+        ) : isRunning && !item.extensionUiSuspended ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin timeline-text-secondary" aria-hidden />
         ) : (
           <ToolIcon name={item.toolName || ''} className="h-3 w-3 shrink-0 timeline-text-quiet" />
         )}
@@ -263,7 +295,9 @@ function ToolCallRowImpl({
           <span
             className={cn(
               'timeline-activity-label min-w-0 truncate',
-              skillContext ? 'timeline-text-secondary' : 'timeline-text-quiet',
+              // Running rows read one step louder than finished ones; the label hugs its text so
+              // the elapsed time and live output follow it.
+              isRunning ? 'timeline-activity-label--hug timeline-text-secondary' : skillContext ? 'timeline-text-secondary' : 'timeline-text-quiet',
               isRunning && 'timeline-activity-label--live',
               !isRunning && 'group-hover:opacity-70',
             )}
@@ -271,6 +305,16 @@ function ToolCallRowImpl({
             {primaryLabel}
           </span>
         )}
+        {isRunning && runningSeconds >= 2 ? (
+          <span className="shrink-0 pl-1 text-[11.5px] tabular-nums timeline-text-quiet" data-pi-slot="tool-running-time">
+            {t('timeline:activity.runningFor', { seconds: runningSeconds })}
+          </span>
+        ) : null}
+        {isRunning && liveTail ? (
+          <span className="min-w-0 flex-1 truncate pl-1.5 font-mono text-[11px] timeline-text-placeholder" data-pi-slot="tool-live-tail">
+            {liveTail}
+          </span>
+        ) : null}
         <DiffStatBadge
           additions={diffStats.additions}
           deletions={diffStats.deletions}

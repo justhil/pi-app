@@ -1149,9 +1149,9 @@ export function BoardFloatingHud(props: BoardHudProps) {
 
             <button
               type="button"
-              aria-label="画笔 (P)"
+              aria-label={t('canvas:hud.tool.pen', '画笔 (P)')}
               aria-pressed={props.toolMode === 'pen'}
-              title="画笔 (P · 再次点击调节笔刷/防抖/原生输入)"
+              title={t('canvas:hud.tool.penHint', '画笔 (P · 再次点击调节笔刷/防抖/原生输入)')}
               onClick={() => {
                 if (props.toolMode === 'pen') {
                   setOpenDrawer((d) => (d === 'brush' ? null : 'brush'))

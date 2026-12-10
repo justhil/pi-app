@@ -20,6 +20,7 @@ import {
   round3,
   strokeBBox,
   summarizeInkRegions,
+  traceRibbonOutlineToSink,
   type InkBBox,
 } from '@shared/canvas-board-engine'
 
@@ -67,12 +68,30 @@ export const INK_SIZE_PRESETS = [2, 3.5, 6, 11] as const
 export const HIGHLIGHTER_SIZE_PRESETS = [14, 22, 32] as const
 export const ERASER_SIZE_PRESETS = [12, 24, 42] as const
 
+/**
+ * Same variable-width ribbon outline as `buildFreehandPathData`, built straight into a `Path2D`.
+ * Skipping the SVG string format + parse halves the cost of redrawing long wet strokes at high Hz.
+ */
+export function buildFreehandPath2D(stroke: CanvasInkStroke): Path2D | null {
+  if (stroke.points.length === 0 || typeof Path2D === 'undefined') return null
+  const path = new Path2D()
+  const ok = traceRibbonOutlineToSink(stroke, path)
+  return ok ? path : null
+}
+
+/**
+ * Outline cache for committed strokes, keyed by the stroke object itself. Moving, scaling or
+ * splitting a stroke always produces a new object, so a cached outline can never be drawn at a
+ * stroke's old position, and entries go away with the strokes they belong to.
+ */
+export type InkPathCache = WeakMap<CanvasInkStroke, Path2D>
+
 /** Render a single stroke directly onto a CanvasRenderingContext2D in world coordinates. */
 export function drawInkStrokeToContext(
   ctx: CanvasRenderingContext2D,
   stroke: CanvasInkStroke,
   resolvedForeground: string,
-  pathCache?: Map<string, Path2D>,
+  pathCache?: InkPathCache,
   opts?: { isDarkSurface?: boolean; predictedTail?: readonly CanvasInkPoint[] },
 ): void {
   if (!stroke.points.length) return
@@ -127,19 +146,15 @@ export function drawInkStrokeToContext(
     const renderTarget: CanvasInkStroke = hasPredicted
       ? { ...stroke, points: [...stroke.points, ...opts!.predictedTail!] }
       : stroke
-    const cacheKey = hasPredicted
-      ? ''
-      : `${stroke.id}:${stroke.brush ?? 'gel'}:${stroke.points.length}:${stroke.size}:${stroke.hasRealPressure ? 1 : 0}:${stroke.straight ? 1 : 0}:${stroke.rawInput ? 1 : 0}`
-    let path2d = cacheKey ? pathCache?.get(cacheKey) : undefined
-    if (!path2d) {
-      const d = buildFreehandPathData(renderTarget)
-      if (!d) {
+    let path2d = !hasPredicted ? (pathCache?.get(stroke) ?? null) : null
+    if (!path2d && typeof Path2D !== 'undefined') {
+      path2d = buildFreehandPath2D(renderTarget)
+      if (!path2d) {
         ctx.restore()
         return
       }
-      if (typeof Path2D !== 'undefined') {
-        path2d = new Path2D(d)
-        if (cacheKey) pathCache?.set(cacheKey, path2d)
+      if (!hasPredicted) {
+        pathCache?.set(stroke, path2d)
       }
     }
     ctx.fillStyle = color

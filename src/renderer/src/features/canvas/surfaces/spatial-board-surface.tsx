@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import {
   useCallback,
   useEffect,
@@ -105,6 +106,7 @@ import {
   strokeBBox,
   transformInkStrokes,
   type InkBBox,
+  type InkPathCache,
 } from '../ink-engine'
 import {
   BoardHistoryStack,
@@ -612,6 +614,7 @@ function getAnchorPoint(
 }
 
 export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
+  const { t } = useTranslation()
   const payload = surface.payload as CanvasBoardPayload
   const nodes = useMemo(() => payload.nodes ?? [], [payload.nodes])
   const edges = useMemo(() => payload.edges ?? [], [payload.edges])
@@ -631,7 +634,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const stageRef = useRef<HTMLDivElement>(null)
   const dryCanvasRef = useRef<HTMLCanvasElement>(null)
   const wetCanvasRef = useRef<HTMLCanvasElement>(null)
-  const pathCacheRef = useRef<Map<string, Path2D>>(new Map())
+  const pathCacheRef = useRef<InkPathCache>(new WeakMap())
   const inkPresenterRef = useRef<DelegatedInkPresenter | null>(null)
   const arbiterRef = useRef<StylusTouchArbiter>(new StylusTouchArbiter())
   const historyRef = useRef<BoardHistoryStack>(new BoardHistoryStack(60))
@@ -714,7 +717,10 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null)
   const [editingEdgeDraft, setEditingEdgeDraft] = useState('')
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
-  const [eraserCursor, setEraserCursor] = useState<{ x: number; y: number } | null>(null)
+  // Eraser ring moves its own DOM element so hovering never re-renders the whole board
+  const [eraserCursorShown, setEraserCursorShown] = useState(false)
+  const eraserCursorRef = useRef<HTMLDivElement>(null)
+  const eraserCursorPosRef = useRef({ x: 0, y: 0 })
   const [lassoAskOpen, setLassoAskOpen] = useState(false)
   const [lassoAskDraft, setLassoAskDraft] = useState('')
   const [interactiveUnlockedNodeId, setInteractiveUnlockedNodeId] = useState<string | null>(null)
@@ -745,9 +751,12 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     [expandedNode, surface.id, updateSurface],
   )
 
-  // Transient 60fps interaction state
+  // Transient 60fps interaction state (drag-panning writes straight to DOM once per rAF)
   const [panning, setPanning] = useState(false)
   const panOriginRef = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null)
+  const worldRef = useRef<HTMLDivElement>(null)
+  const livePanRef = useRef<{ x: number; y: number } | null>(null)
+  const livePanFrameRef = useRef<number | null>(null)
   const pinchOriginRef = useRef<{
     centroidX: number
     centroidY: number
@@ -817,6 +826,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     stabilizer: OneEuroStabilizer | null
     predictor: KalmanPointerPredictor
     rawMode: boolean
+    realPressureLocked?: boolean
     isLaser?: boolean
     straightHighlighter?: boolean
     temporaryEraser?: boolean
@@ -862,7 +872,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     setSelectedStrokeIds([])
     setLassoSelectionBounds(null)
     setSelectedEdgeId(null)
-    pathCacheRef.current.clear()
+    pathCacheRef.current = new WeakMap()
   }, [surface.id])
 
   // Request Chromium OS-level Delegated Ink Presenter when supported (Windows DirectComposition)
@@ -1133,7 +1143,9 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
 
   // Render dry strokes onto the GPU-backed dry `<canvas>` (supports both free-board world coords and expanded-card 0..1000 coords)
   const renderDryInkCanvas = useCallback(
-    (strokeList: readonly CanvasInkStroke[]) => {
+    (strokeList: readonly CanvasInkStroke[], viewPan?: { x: number; y: number }) => {
+      const panX = viewPan ? viewPan.x : pan.x
+      const panY = viewPan ? viewPan.y : pan.y
       const canvas = dryCanvasRef.current
       if (!canvas || typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) return
       const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1
@@ -1163,13 +1175,13 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       if (expandedNode) {
         ctx.setTransform((w / CARD_INK_NORM_SCALE) * dpr, 0, 0, (h / CARD_INK_NORM_SCALE) * dpr, 0, 0)
       } else {
-        ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * pan.x, dpr * pan.y)
+        ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * panX, dpr * panY)
       }
 
-      const visMinX = expandedNode ? -64 : -pan.x / zoom - 64
-      const visMinY = expandedNode ? -64 : -pan.y / zoom - 64
-      const visMaxX = expandedNode ? CARD_INK_NORM_SCALE + 64 : (w - pan.x) / zoom + 64
-      const visMaxY = expandedNode ? CARD_INK_NORM_SCALE + 64 : (h - pan.y) / zoom + 64
+      const visMinX = expandedNode ? -64 : -panX / zoom - 64
+      const visMinY = expandedNode ? -64 : -panY / zoom - 64
+      const visMaxX = expandedNode ? CARD_INK_NORM_SCALE + 64 : (w - panX) / zoom + 64
+      const visMaxY = expandedNode ? CARD_INK_NORM_SCALE + 64 : (h - panY) / zoom + 64
 
       const movingSet = movingStrokeIds.length > 0 ? new Set(movingStrokeIds) : null
       const selectedSet = selectedStrokeIds.length > 0 ? new Set(selectedStrokeIds) : null
@@ -1217,11 +1229,50 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   )
 
   useEffect(() => {
-    renderDryInkCanvas(strokes)
+    renderDryInkCanvas(strokes, livePanRef.current ?? undefined)
   }, [renderDryInkCanvas, strokes])
 
-  // Render live wet stroke directly onto wet `<canvas>` at 120–240Hz without React state churn
-  const renderWetStroke = useCallback(
+  const paintLivePan = () => {
+    livePanFrameRef.current = null
+    const live = livePanRef.current
+    if (!live) return
+    if (worldRef.current) {
+      worldRef.current.style.transform = `translate3d(${live.x}px, ${live.y}px, 0) scale(${zoom})`
+    }
+    const backgroundPosition = buildBoardBackgroundStyle(payload.background, live, zoom).style.backgroundPosition
+    if (stageRef.current && typeof backgroundPosition === 'string') {
+      stageRef.current.style.backgroundPosition = backgroundPosition
+    }
+    renderDryInkCanvas(strokes, live)
+  }
+
+  const scheduleLivePan = (next: { x: number; y: number }) => {
+    livePanRef.current = next
+    if (livePanFrameRef.current == null) {
+      livePanFrameRef.current = requestAnimationFrame(paintLivePan)
+    }
+  }
+
+  const commitLivePan = (): { x: number; y: number } | null => {
+    if (livePanFrameRef.current != null) {
+      cancelAnimationFrame(livePanFrameRef.current)
+      paintLivePan()
+    }
+    const live = livePanRef.current
+    livePanRef.current = null
+    if (live) setPan(live)
+    return live
+  }
+
+  useEffect(
+    () => () => {
+      if (livePanFrameRef.current != null) cancelAnimationFrame(livePanFrameRef.current)
+    },
+    [],
+  )
+
+  // Render live wet stroke directly onto wet `<canvas>` without React state churn
+  const paintWetStroke = useCallback(
     (stroke: CanvasInkStroke | null) => {
       const canvas = wetCanvasRef.current
       if (!canvas || (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent))) return
@@ -1300,6 +1351,38 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       }
     },
     [expandedNode, isDarkSurface, pan.x, pan.y, remoteEphemeralMap, resolvedForeground, showAiLayer, stageSize.h, stageSize.w, zoom],
+  )
+
+  const wetFrameRef = useRef<number | null>(null)
+  const pendingWetStrokeRef = useRef<CanvasInkStroke | null>(null)
+  const renderWetStroke = useCallback(
+    (stroke: CanvasInkStroke | null) => {
+      if (!stroke) {
+        if (wetFrameRef.current != null) {
+          cancelAnimationFrame(wetFrameRef.current)
+          wetFrameRef.current = null
+        }
+        pendingWetStrokeRef.current = null
+        paintWetStroke(null)
+        return
+      }
+      pendingWetStrokeRef.current = stroke
+      if (wetFrameRef.current == null) {
+        wetFrameRef.current = requestAnimationFrame(() => {
+          wetFrameRef.current = null
+          const pending = pendingWetStrokeRef.current
+          if (pending) paintWetStroke(pending)
+        })
+      }
+    },
+    [paintWetStroke],
+  )
+
+  useEffect(
+    () => () => {
+      if (wetFrameRef.current != null) cancelAnimationFrame(wetFrameRef.current)
+    },
+    [],
   )
 
   useEffect(() => {
@@ -1932,7 +2015,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       setLassoSelectionBounds(null)
       setSelectedEdgeId(null)
     }
-    panOriginRef.current = { clientX: e.clientX, clientY: e.clientY, panX: pan.x, panY: pan.y }
+    const basePan = commitLivePan() ?? pan
+    panOriginRef.current = { clientX: e.clientX, clientY: e.clientY, panX: basePan.x, panY: basePan.y }
     setPanning(true)
     stageRef.current?.setPointerCapture?.(e.pointerId)
   }
@@ -2110,13 +2194,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         if (metrics) {
           userAdjustedViewportRef.current = true
           panOriginRef.current = null
+          const basePan = commitLivePan() ?? pan
           setPanning(false)
           pinchOriginRef.current = {
             centroidX: metrics.centroid.x,
             centroidY: metrics.centroid.y,
             distance: metrics.distance,
-            panX: pan.x,
-            panY: pan.y,
+            panX: basePan.x,
+            panY: basePan.y,
             zoom,
           }
         }
@@ -2322,12 +2407,19 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       if (!penDetected) setPenDetected(true)
     }
 
-    // Update floating eraser size ring cursor
+    // Update floating eraser size ring cursor without triggering React re-renders
     if (toolMode === 'eraser' && stageRef.current) {
       const r = stageRef.current.getBoundingClientRect()
-      setEraserCursor({ x: e.clientX - r.left, y: e.clientY - r.top })
-    } else if (eraserCursor) {
-      setEraserCursor(null)
+      const pos = { x: e.clientX - r.left, y: e.clientY - r.top }
+      eraserCursorPosRef.current = pos
+      const ring = eraserCursorRef.current
+      if (ring) {
+        ring.style.left = `${pos.x}px`
+        ring.style.top = `${pos.y}px`
+      }
+      if (!eraserCursorShown) setEraserCursorShown(true)
+    } else if (eraserCursorShown) {
+      setEraserCursorShown(false)
     }
 
     // Active two-finger pinch zoom & pan
@@ -2432,7 +2524,10 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           state.rawPoints.splice(0, state.rawPoints.length - 48)
         }
         state.stroke.points = state.rawPoints
-        state.stroke.hasRealPressure = detectRealPressure(state.rawPoints, state.pointerType)
+        if (!state.realPressureLocked) {
+          state.stroke.hasRealPressure = detectRealPressure(state.rawPoints, state.pointerType)
+          state.realPressureLocked = state.stroke.hasRealPressure
+        }
 
         if (state.rawMode) {
           state.predictedTail = undefined
@@ -2673,7 +2768,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     }
 
     if (panOriginRef.current) {
-      setPan({
+      scheduleLivePan({
         x: Math.round(panOriginRef.current.panX + (e.clientX - panOriginRef.current.clientX)),
         y: Math.round(panOriginRef.current.panY + (e.clientY - panOriginRef.current.clientY)),
       })
@@ -3005,6 +3100,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
 
     if (panOriginRef.current) {
       panOriginRef.current = null
+      commitLivePan()
       setPanning(false)
     }
   }
@@ -3232,7 +3328,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerUp}
         onPointerCancel={handleStagePointerUp}
-        onPointerLeave={() => setEraserCursor(null)}
+        onPointerLeave={() => setEraserCursorShown(false)}
         onAuxClick={(e) => {
           if (e.button === 1) e.preventDefault()
         }}
@@ -3278,6 +3374,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       >
         {/* World plane: cards, groups, edges, snap guides, lasso box */}
         <div
+          ref={worldRef}
           data-board-world=""
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
@@ -4207,12 +4304,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         ) : null}
 
         {/* Real-size eraser cursor ring */}
-        {toolMode === 'eraser' && eraserCursor ? (
+        {toolMode === 'eraser' && eraserCursorShown ? (
           <div
+            ref={eraserCursorRef}
+            data-eraser-cursor="true"
             className="canvas-hide-on-capture pointer-events-none absolute z-[39] -translate-x-1/2 -translate-y-1/2 rounded-full border border-foreground/75 bg-background/15"
             style={{
-              left: eraserCursor.x,
-              top: eraserCursor.y,
+              left: eraserCursorPosRef.current.x,
+              top: eraserCursorPosRef.current.y,
               width: Math.max(10, eraserSize * 2),
               height: Math.max(10, eraserSize * 2),
             }}
@@ -4225,9 +4324,9 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
             style={{ color: resolvedForeground }}
             className="canvas-hide-on-capture pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-6 text-center"
           >
-            <div className="text-[13px] font-medium opacity-90">空白画板</div>
+            <div className="text-[13px] font-medium opacity-90">{t('canvas:board.emptyTitle', '空白画板')}</div>
             <p className="max-w-[320px] text-[11.5px] leading-relaxed opacity-60">
-              拖入或粘贴图片、按 P 书写、按 L 圈选提问；中键或双指平移缩放。
+              {t('canvas:board.emptyHint', '拖入或粘贴图片、按 P 书写、按 L 圈选提问；中键或双指平移缩放。')}
             </p>
           </div>
         ) : null}

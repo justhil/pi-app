@@ -57,3 +57,36 @@ describe('ToolCallRow Skill context semantics', () => {
     expect(row).not.toHaveTextContent(/Skill context/i)
   })
 })
+
+describe('ToolCallRow while running', () => {
+  it('says what is running, how long, and shows the latest output line', () => {
+    renderRow({
+      id: 'bash-live',
+      type: 'tool-call',
+      toolName: 'bash',
+      toolArgs: { command: 'npm test' },
+      toolPhase: 'update',
+      toolStatusLine: 'PASS src/a.test.ts',
+      timestamp: Date.now() - 4_000,
+    })
+    const row = screen.getByRole('button', { name: /Running npm test/i })
+    expect(row).toHaveTextContent('4s')
+    expect(row.querySelector('[data-pi-slot="tool-live-tail"]')).toHaveTextContent('PASS src/a.test.ts')
+    expect(row.querySelector('svg.animate-spin')).toBeTruthy()
+  })
+
+  it('goes back to the past-tense label with no timer once finished', () => {
+    renderRow({
+      id: 'bash-done',
+      type: 'tool-call',
+      toolName: 'bash',
+      toolArgs: { command: 'npm test' },
+      toolOutput: 'ok',
+      toolPhase: 'end',
+      timestamp: Date.now() - 4_000,
+    })
+    const row = screen.getByRole('button', { name: /Ran npm test/i })
+    expect(row.querySelector('[data-pi-slot="tool-running-time"]')).toBeNull()
+    expect(row.querySelector('svg.animate-spin')).toBeNull()
+  })
+})

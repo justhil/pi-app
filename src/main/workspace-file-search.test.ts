@@ -7,6 +7,7 @@ import {
   clearWorkspaceFileSearchCaches,
   rankWorkspaceFileSearchEntries,
   resolveFdExecutable,
+  searchViaDirectoryWalk,
   workspaceFsSearch,
 } from './workspace-file-search'
 
@@ -114,5 +115,29 @@ describe('workspace fd search adapter', () => {
     if (symlinkCreated) {
       expect(linked.entries.some((entry) => entry.path === 'linked-dir/linked.ts')).toBe(true)
     }
+  })
+})
+
+describe('workspace search without fd or git', () => {
+  it('walks a plain folder so @ completion still finds files, skipping .git and node_modules', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'pi-file-walk-'))
+    writeFileSync(join(root, 'README.md'), '# x')
+    mkdirSync(join(root, 'docs', 'guide'), { recursive: true })
+    writeFileSync(join(root, 'docs', 'guide', 'readme-extra.txt'), 'x')
+    mkdirSync(join(root, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(root, 'node_modules', 'pkg', 'README.md'), 'x')
+    mkdirSync(join(root, '.git'), { recursive: true })
+    writeFileSync(join(root, '.git', 'README'), 'x')
+
+    const scoped = await buildWorkspaceFileSearchQuery(root, 'readme')
+    if (!scoped.ok) throw new Error('scope failed')
+    const result = await searchViaDirectoryWalk(scoped, { workspaceRoot: root, query: 'readme', maxResults: 20 })
+    expect(result.ok).toBe(true)
+    expect(result.entries.map((entry) => entry.path).sort()).toEqual(['README.md', 'docs/guide/readme-extra.txt'])
+
+    const scopedSub = await buildWorkspaceFileSearchQuery(root, 'docs/gui')
+    if (!scopedSub.ok) throw new Error('scope failed')
+    const sub = await searchViaDirectoryWalk(scopedSub, { workspaceRoot: root, query: 'docs/gui', maxResults: 20 })
+    expect(sub.entries[0]).toEqual({ path: 'docs/guide', name: 'guide', isDirectory: true })
   })
 })

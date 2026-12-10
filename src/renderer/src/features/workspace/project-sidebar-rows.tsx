@@ -549,17 +549,25 @@ export function ProjectDiskRow({
     <div key={path} className="sidebar-project-row" data-workspace={path} onContextMenu={onProjectContextMenu}>
       <div
         // The name wins the width: the "+" only takes room while the row is hovered or focused
-        // (absolute, with padding reserved then), and the branch chip gives way before the name.
+        // (absolute, with padding reserved then). The branch chip takes what is left, from a
+        // 3rem minimum up to its text; below that minimum it wraps onto a second line that the
+        // fixed height clips away, so it disappears whole instead of showing a cut-off fragment.
         className={cn(
-          'group/proj nav-row relative flex h-[34px] items-center gap-2 rounded-lg pl-2 pr-2 focus-within:pr-8 hover:pr-8',
+          'group/proj nav-row relative flex h-[34px] flex-wrap content-start items-center gap-x-2 overflow-clip rounded-lg pl-2 pr-2 focus-within:pr-8 hover:pr-8',
           branchOpen && 'bg-[var(--sidebar-row-hover)] pr-8',
         )}
         {...headerDragProps}
+        // The name button is only as wide as the name (so the branch chip gets the rest); a click on
+        // the row's empty space still opens the project, as it did when the button filled the row.
+        // Keyboard users reach the same action through the name button.
+        onClick={(e) => {
+          if (e.target === e.currentTarget) guardSessionSwitch(onOpenProject || onToggleOpen)
+        }}
       >
         <button
           type="button"
           onClick={() => guardSessionSwitch(onOpenProject || onToggleOpen)}
-          className="sidebar-project-hit flex h-full min-w-0 flex-auto items-center gap-2 text-left focus-visible:outline-none"
+          className="sidebar-project-hit flex h-[34px] min-w-0 flex-initial items-center gap-2 text-left focus-visible:outline-none"
           title={shortBranch ? `${path} (${shortBranch})` : path}
           aria-expanded={open}
           aria-current={active ? 'location' : undefined}
@@ -598,8 +606,8 @@ export function ProjectDiskRow({
               setBranchOpen((v) => !v)
             }}
             className={cn(
-              // shrink-[100]: when the row is tight this chip shrinks long before the project name does.
-              'group/br inline-flex h-[20px] min-w-0 max-w-[76px] shrink-[100] items-center gap-0.5 overflow-hidden rounded px-1 font-mono text-[10px] transition-colors hover:bg-foreground/[0.08] hover:text-foreground disabled:opacity-50',
+              // Grows from 3rem into the free space, never wider than its own text (capped at 9rem).
+              'group/br inline-flex h-[20px] min-w-0 max-w-max flex-[1_1_3rem] items-center gap-0.5 overflow-hidden rounded px-1 font-mono text-[10px] transition-colors hover:bg-foreground/[0.08] hover:text-foreground disabled:opacity-50',
               branchOpen
                 ? 'bg-foreground/[0.09] text-foreground'
                 : isDefaultBranch
@@ -609,7 +617,7 @@ export function ProjectDiskRow({
             )}
           >
             <GitBranch className={cn('h-2.5 w-2.5 shrink-0 opacity-70', branchBusy && 'animate-pulse')} />
-            <span className="truncate">{shortBranch}</span>
+            <span className="min-w-0 max-w-[9rem] truncate">{shortBranch}</span>
             <ChevronDown
               className={cn(
                 'h-2.5 w-2.5 shrink-0 transition-opacity',

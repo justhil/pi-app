@@ -8,6 +8,29 @@ const PHOSPHOR_DEF_RE = /@phosphor-icons[\\/]react[\\/]dist[\\/]defs[\\/]([^\\/]
 const PHOSPHOR_WEIGHT_ENTRY_RE =
   /^\s{2}\[\r?\n\s{4}"(bold|duotone|fill|light|regular|thin)",\r?\n[\s\S]*?\r?\n\s{2}\]/gm
 const KATEX_MIN_CSS_RE = /[\\/]katex[\\/]dist[\\/]katex\.min\.css(?:\?.*)?$/
+const KATEX_JS_RE = /[\\/]katex[\\/]dist[\\/]katex\.m?js(?:\?.*)?$/
+/** A `\uD800`–`\uDFFF` escape in JS source: a lone UTF-16 surrogate once parsed. */
+const SURROGATE_ESCAPE_RE = /\\u(D[89A-F][0-9A-F]{2})/gi
+
+/**
+ * KaTeX's lexer builds its token regex from strings holding lone surrogates (`"[\uD800-\uDBFF]"`).
+ * The bundler cannot print a lone surrogate, so the built chunk ends up with U+FFFD in their place:
+ * the class turns into roughly "any character" and every control word lexes as `\` plus one letter
+ * (`\int` renders as a red `\i` and `nt`). Escaping one level deeper keeps the strings plain ASCII
+ * (`"[\\uD800-\\uDBFF]"`); RegExp reads `\uD800` in a pattern as the same code unit, so the lexer
+ * is unchanged. `scripts/tests/renderer-bundle-surrogates.test.mjs` guards the built output.
+ */
+function katexSurrogateEscapePlugin(): Plugin {
+  return {
+    name: 'pi-katex-surrogate-escape',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!KATEX_JS_RE.test(id) || !SURROGATE_ESCAPE_RE.test(code)) return null
+      SURROGATE_ESCAPE_RE.lastIndex = 0
+      return { code: code.replace(SURROGATE_ESCAPE_RE, '\\\\u$1'), map: null }
+    },
+  }
+}
 
 /**
  * Keeps renderer assets lean:
@@ -108,7 +131,7 @@ export default defineConfig({
         katex: resolve(__dirname, 'node_modules/katex'),
       },
     },
-    plugins: [rendererBundleDietPlugin(), react()],
+    plugins: [rendererBundleDietPlugin(), katexSurrogateEscapePlugin(), react()],
     build: {
       modulePreload: {
         resolveDependencies(filename, deps) {

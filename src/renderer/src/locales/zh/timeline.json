@@ -26,7 +26,11 @@
     "copy": "复制链接",
     "openFailed": "无法打开链接，请重试",
     "copyFailed": "复制失败，请重试",
-    "copyPathFailed": "无法复制路径，请重试"
+    "copyPathFailed": "无法复制路径，请重试",
+    "openDefault": "用默认应用打开",
+    "revealExplorer": "在资源管理器中显示",
+    "revealFinder": "在访达中显示",
+    "fileLabel": "文件：{{name}}"
   },
   "collapse": "收起",
   "expand": "展开 {{count}} 行",
@@ -141,7 +145,14 @@
     "verbSearch": "搜索了 {{detail}}",
     "verbUsed": "使用了 {{name}} · {{detail}}",
     "workingTool": "正在运行 {{name}}…",
-    "workingCodemode": "正在运行脚本 · {{detail}}"
+    "workingCodemode": "正在运行脚本 · {{detail}}",
+    "verbRunning": "正在运行 {{detail}}",
+    "verbReading": "正在读取 {{detail}}",
+    "verbEditing": "正在编辑 {{detail}}",
+    "verbSearching": "正在搜索 {{detail}}",
+    "verbUsing": "正在使用 {{name}} · {{detail}}",
+    "runningFor": "{{seconds}} 秒",
+    "listSeparator": "，"
   },
   "uiBlock": {
     "fallback": {

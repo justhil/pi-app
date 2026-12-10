@@ -83,4 +83,33 @@ describe('Left Sidebar ProjectDiskRow ghost branch switcher', () => {
       expect(activateWorkspaceMock).toHaveBeenCalledWith('/repo-wt')
     })
   })
+
+  it('opens the project from the empty space beside a short name, not only from the name itself', () => {
+    const onOpenProject = vi.fn()
+    const onNewSession = vi.fn()
+    const { container } = render(
+      <ProjectDiskRow
+        path="/homework"
+        name="作业"
+        active={false}
+        open={false}
+        onToggleOpen={vi.fn()}
+        onOpenProject={onOpenProject}
+        onNewSession={onNewSession}
+        onProjectContextMenu={vi.fn()}
+        sessionTree={null}
+      />,
+    )
+    const header = container.querySelector('.sidebar-project-row > div') as HTMLElement
+    fireEvent.click(header)
+    expect(onOpenProject).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByText('作业'))
+    expect(onOpenProject).toHaveBeenCalledTimes(2)
+
+    // The "+" keeps its own action and does not also open the project.
+    fireEvent.click(screen.getByRole('button', { name: /newSession|新会话|New session/i }))
+    expect(onNewSession).toHaveBeenCalledTimes(1)
+    expect(onOpenProject).toHaveBeenCalledTimes(2)
+  })
 })

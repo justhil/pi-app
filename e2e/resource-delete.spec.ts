@@ -24,7 +24,7 @@ test.describe('resource delete and plugins navigation', () => {
       await win.getByTestId('rail-settings').click()
       await win.getByText('Extensions', { exact: true }).first().click()
 
-      const row = win.locator('div.rounded-lg', { has: win.getByText('tidy-ext', { exact: true }) }).last()
+      const row = win.locator('[data-pi-slot="extension-row"]', { has: win.getByText('tidy-ext', { exact: true }) })
       await expect(row).toBeVisible({ timeout: 30_000 })
       const del = row.locator('[data-pi-slot="extension-delete"]')
       await del.click()

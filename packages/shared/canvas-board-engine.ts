@@ -267,65 +267,115 @@ export function getSvgPathFromOutline(outline: readonly number[][]): string {
   return d.join(' ')
 }
 
-export function buildRibbonOutlineSvgPath(stroke: CanvasInkStroke, opts?: { raw?: boolean }): string {
-  const rib = buildStrokeRibbon(stroke, { finished: true, raw: opts?.raw })
+export interface RibbonPathSink {
+  moveTo(x: number, y: number): void
+  lineTo(x: number, y: number): void
+  quadraticCurveTo(cx: number, cy: number, x: number, y: number): void
+  closePath(): void
+}
+
+export function traceRibbonOutlineToSink(
+  stroke: CanvasInkStroke,
+  sink: RibbonPathSink,
+  opts?: { raw?: boolean },
+): boolean {
+  const rib = buildStrokeRibbon(stroke, { finished: true, raw: opts?.raw ?? stroke.rawInput })
   const n = rib.pointCount
-  if (n === 0) return ''
+  if (n === 0) return false
   if (n === 1) {
     const cx = round1(rib.centerline[0])
     const cy = round1(rib.centerline[1])
     const r = Math.max(0.5, round1(rib.halfWidths[0]))
-    return `M ${round1(cx - r)} ${cy} A ${r} ${r} 0 1 0 ${round1(cx + r)} ${cy} A ${r} ${r} 0 1 0 ${round1(cx - r)} ${cy} Z`
+    sink.moveTo(round1(cx - r), cy)
+    sink.quadraticCurveTo(round1(cx - r), round1(cy - r), cx, round1(cy - r))
+    sink.quadraticCurveTo(round1(cx + r), round1(cy - r), round1(cx + r), cy)
+    sink.quadraticCurveTo(round1(cx + r), round1(cy + r), cx, round1(cy + r))
+    sink.quadraticCurveTo(round1(cx - r), round1(cy + r), round1(cx - r), cy)
+    sink.closePath()
+    return true
   }
 
-  const linear = opts?.raw === true || stroke.straight === true
-  const parts: string[] = [`M ${round1(rib.leftRail[0])} ${round1(rib.leftRail[1])}`]
+  const linear = opts?.raw === true || stroke.rawInput === true || stroke.straight === true
+  sink.moveTo(round1(rib.leftRail[0]), round1(rib.leftRail[1]))
   for (let i = 1; i < n; i++) {
-    const lx0 = rib.leftRail[2 * (i - 1)]
-    const ly0 = rib.leftRail[2 * (i - 1) + 1]
-    const lx1 = rib.leftRail[2 * i]
-    const ly1 = rib.leftRail[2 * i + 1]
+    const lx0 = round1(rib.leftRail[2 * (i - 1)])
+    const ly0 = round1(rib.leftRail[2 * (i - 1) + 1])
+    const lx1 = round1(rib.leftRail[2 * i])
+    const ly1 = round1(rib.leftRail[2 * i + 1])
     if (linear) {
-      parts.push(`L ${round1(lx1)} ${round1(ly1)}`)
+      sink.lineTo(lx1, ly1)
     } else {
-      parts.push(`Q ${round1(lx0)} ${round1(ly0)} ${round1((lx0 + lx1) * 0.5)} ${round1((ly0 + ly1) * 0.5)}`)
+      sink.quadraticCurveTo(lx0, ly0, round1((lx0 + lx1) * 0.5), round1((ly0 + ly1) * 0.5))
     }
   }
-  const lastLIdx = 2 * (n - 1)
-  const lastLx = round1(rib.leftRail[lastLIdx])
-  const lastLy = round1(rib.leftRail[lastLIdx + 1])
-  const lastRx = round1(rib.rightRail[lastLIdx])
-  const lastRy = round1(rib.rightRail[lastLIdx + 1])
-  const tailR = Math.max(0.4, round1(rib.halfWidths[n - 1]))
-  parts.push(`L ${lastLx} ${lastLy}`)
+  const lastIdx = 2 * (n - 1)
+  const lastLx = round1(rib.leftRail[lastIdx])
+  const lastLy = round1(rib.leftRail[lastIdx + 1])
+  const lastRx = round1(rib.rightRail[lastIdx])
+  const lastRy = round1(rib.rightRail[lastIdx + 1])
+  sink.lineTo(lastLx, lastLy)
   if (stroke.tool !== 'highlighter') {
-    parts.push(`A ${tailR} ${tailR} 0 0 1 ${lastRx} ${lastRy}`)
+    const cx = rib.centerline[lastIdx]
+    const cy = rib.centerline[lastIdx + 1]
+    // Outward tangent from left->right normal: n = (left - center), t = (-ny, nx)
+    const nx = rib.leftRail[lastIdx] - cx
+    const ny = rib.leftRail[lastIdx + 1] - cy
+    const tx = -ny
+    const ty = nx
+    const tipX = round1(cx + tx)
+    const tipY = round1(cy + ty)
+    sink.quadraticCurveTo(round1(lastLx + tx), round1(lastLy + ty), tipX, tipY)
+    sink.quadraticCurveTo(round1(lastRx + tx), round1(lastRy + ty), lastRx, lastRy)
   } else {
-    parts.push(`L ${lastRx} ${lastRy}`)
+    sink.lineTo(lastRx, lastRy)
   }
 
   for (let i = n - 2; i >= 0; i--) {
-    const rx0 = rib.rightRail[2 * (i + 1)]
-    const ry0 = rib.rightRail[2 * (i + 1) + 1]
-    const rx1 = rib.rightRail[2 * i]
-    const ry1 = rib.rightRail[2 * i + 1]
+    const rx0 = round1(rib.rightRail[2 * (i + 1)])
+    const ry0 = round1(rib.rightRail[2 * (i + 1) + 1])
+    const rx1 = round1(rib.rightRail[2 * i])
+    const ry1 = round1(rib.rightRail[2 * i + 1])
     if (linear) {
-      parts.push(`L ${round1(rx1)} ${round1(ry1)}`)
+      sink.lineTo(rx1, ry1)
     } else {
-      parts.push(`Q ${round1(rx0)} ${round1(ry0)} ${round1((rx0 + rx1) * 0.5)} ${round1((ry0 + ry1) * 0.5)}`)
+      sink.quadraticCurveTo(rx0, ry0, round1((rx0 + rx1) * 0.5), round1((ry0 + ry1) * 0.5))
     }
   }
   const firstRx = round1(rib.rightRail[0])
   const firstRy = round1(rib.rightRail[1])
   const firstLx = round1(rib.leftRail[0])
   const firstLy = round1(rib.leftRail[1])
-  const headR = Math.max(0.4, round1(rib.halfWidths[0]))
-  parts.push(`L ${firstRx} ${firstRy}`)
+  sink.lineTo(firstRx, firstRy)
   if (stroke.tool !== 'highlighter') {
-    parts.push(`A ${headR} ${headR} 0 0 1 ${firstLx} ${firstLy}`)
+    const cx = rib.centerline[0]
+    const cy = rib.centerline[1]
+    // Backward tangent at stroke start: -t = (ny, -nx)
+    const nx = rib.leftRail[0] - cx
+    const ny = rib.leftRail[1] - cy
+    const bx = ny
+    const by = -nx
+    const headX = round1(cx + bx)
+    const headY = round1(cy + by)
+    sink.quadraticCurveTo(round1(firstRx + bx), round1(firstRy + by), headX, headY)
+    sink.quadraticCurveTo(round1(firstLx + bx), round1(firstLy + by), firstLx, firstLy)
   }
-  parts.push('Z')
-  return parts.join(' ')
+  sink.closePath()
+  return true
+}
+
+export function buildRibbonOutlineSvgPath(stroke: CanvasInkStroke, opts?: { raw?: boolean }): string {
+  const parts: string[] = []
+  const ok = traceRibbonOutlineToSink(
+    stroke,
+    {
+      moveTo: (x, y) => parts.push(`M ${round1(x)} ${round1(y)}`),
+      lineTo: (x, y) => parts.push(`L ${round1(x)} ${round1(y)}`),
+      quadraticCurveTo: (cx, cy, x, y) => parts.push(`Q ${round1(cx)} ${round1(cy)} ${round1(x)} ${round1(y)}`),
+      closePath: () => parts.push('Z'),
+    },
+    opts,
+  )
+  return ok ? parts.join(' ') : ''
 }
 
 export function buildFreehandPathData(stroke: CanvasInkStroke, opts?: { raw?: boolean }): string {
