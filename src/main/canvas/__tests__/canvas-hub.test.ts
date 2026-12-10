@@ -195,48 +195,115 @@ describe('CanvasHub authoritative multi-peer engine & board assets', () => {
     expect(staleEpoch?.resync).toBe('epoch_changed')
   })
 
-  it('persists board assets outside clipboard TTL and enforces strict workspace realpath confinement', async () => {
+  it('enforces strict per-session asset & board isolation, migrates draft sessions on rebind, and blocks cross-session reads', async () => {
+    const sessionsRoot = join(tempDir, 'sessions-vault')
+    const sessionA = '/home/u/.pi/agent/sessions/session-a.jsonl'
+    const sessionB = '/home/u/.pi/agent/sessions/session-b.jsonl'
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-    const saved = await saveCanvasBoardAsset({
+
+    const savedA = await saveCanvasBoardAsset({
       bytes: pngBytes,
       mime: 'image/png',
       name: 'Exam Page 1.png',
+      sessionFile: sessionA,
       workspaceRoot: tempDir,
+      sessionsRoot,
     })
-    expect(saved.assetPath).toMatch(/^\.pi-canvas\/assets\/[0-9a-f]{16}-exam-page-1\.png$/)
+    expect(savedA.assetPath).toMatch(/^canvas-asset:\/\/s-[0-9a-f]{16}\/[0-9a-f]{16}-exam-page-1\.png$/)
 
-    // Direct read of `.pi-canvas/assets/...` succeeds
-    const loaded = await readCanvasBoardAsset({
-      filePath: saved.assetPath,
+    // Owner Session A can read its own asset
+    const loadedByA = await readCanvasBoardAsset({
+      filePath: savedA.assetPath,
+      sessionFile: sessionA,
       workspaceRoot: tempDir,
+      sessionsRoot,
     })
-    expect(loaded).not.toBeNull()
-    expect(loaded?.mime).toBe('image/png')
-    expect(Buffer.from(loaded!.bytes)).toEqual(Buffer.from(pngBytes))
+    expect(loadedByA).not.toBeNull()
+    expect(loadedByA?.mime).toBe('image/png')
+    expect(Buffer.from(loadedByA!.bytes)).toEqual(Buffer.from(pngBytes))
 
-    // Unreferenced workspace secret file is blocked!
+    // Another Session B in the EXACT SAME workspace CANNOT read Session A's asset!
+    const blockedByB = await readCanvasBoardAsset({
+      filePath: savedA.assetPath,
+      sessionFile: sessionB,
+      workspaceRoot: tempDir,
+      referencedPaths: new Set(),
+      sessionsRoot,
+    })
+    expect(blockedByB).toBeNull()
+
+    // Unreferenced workspace secret file & path traversal are always blocked
     const secretFile = join(tempDir, 'secret.png')
     await writeFile(secretFile, pngBytes)
     const blockedUnref = await readCanvasBoardAsset({
       filePath: 'secret.png',
+      sessionFile: sessionA,
       workspaceRoot: tempDir,
       referencedPaths: new Set(),
+      sessionsRoot,
     })
     expect(blockedUnref).toBeNull()
 
-    // Explicitly board-referenced workspace image is allowed, while `../` escape outside workspace is always blocked
     const allowedRef = await readCanvasBoardAsset({
       filePath: 'secret.png',
+      sessionFile: sessionA,
       workspaceRoot: tempDir,
       referencedPaths: new Set(['secret.png']),
+      sessionsRoot,
     })
     expect(allowedRef).not.toBeNull()
 
     const traversal = await readCanvasBoardAsset({
       filePath: '../outside.png',
+      sessionFile: sessionA,
       workspaceRoot: tempDir,
       referencedPaths: new Set(['../outside.png']),
+      sessionsRoot,
     })
     expect(traversal).toBeNull()
+
+    // Strict hub visibility: draft (null) board NEVER leaks into Session B, and rebinds cleanly to Session A!
+    const hub = new CanvasHub({
+      indexPath: join(tempDir, 'iso-index.json'),
+      sessionsRoot,
+      persistToDisk: true,
+      broadcastToElectron: () => {},
+    })
+    const draftAsset = await saveCanvasBoardAsset({
+      bytes: pngBytes,
+      mime: 'image/png',
+      name: 'draft-paste.png',
+      sessionFile: null,
+      sessionsRoot,
+    })
+    hub.presentSurface({
+      id: 'draft-board',
+      title: '草稿画板',
+      kind: 'board',
+      source: 'user',
+      sessionFile: null,
+      workspaceRoot: tempDir,
+      payload: {
+        layout: 'free',
+        nodes: [{ id: 'img-1', type: 'image', x: 20, y: 20, w: 300, h: 200, filePath: draftAsset.assetPath }],
+        edges: [],
+      },
+    })
+    expect(hub.listForSession(sessionB)).toHaveLength(0)
+    expect(hub.isBoardAccessibleBySession('draft-board', sessionB)).toBe(false)
+
+    // Materialize draft -> sessionA: board & asset URI migrate seamlessly into sessionA's vault!
+    const rebound = await hub.rebindSession(null, sessionA, tempDir)
+    expect(rebound).toBe(1)
+    expect(hub.listForSession(sessionA).map((s) => s.id)).toEqual(['draft-board'])
+    expect(hub.listForSession(sessionB)).toHaveLength(0)
+    const migratedUri = (hub.getSurface('draft-board')!.payload as CanvasBoardPayload).nodes[0].filePath!
+    expect(migratedUri).toMatch(/^canvas-asset:\/\/s-[0-9a-f]{16}\//)
+    const loadedMigrated = await readCanvasBoardAsset({
+      filePath: migratedUri,
+      sessionFile: sessionA,
+      sessionsRoot,
+    })
+    expect(loadedMigrated).not.toBeNull()
   })
 })

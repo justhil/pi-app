@@ -7,6 +7,7 @@ import { wslPathToWindows } from '@shared/wsl-path'
 import { resolvePathUnderWorkspace } from '../workspace-fs'
 import { getAgentRuntimeConfig } from '../wsl/runtime-config'
 import { getMainWindow } from '../window'
+import { isCanvasAssetUri, readCanvasBoardAsset } from './canvas-assets'
 import { wasJustWrittenByCanvas } from './canvas-board-files'
 
 type ExtraCanvasWindowGetter = () => Electron.BrowserWindow | null
@@ -123,8 +124,30 @@ export interface CanvasFileReadResult {
 export async function readCanvasFile(req: {
   filePath: string
   workspaceRoot?: string | null
+  sessionFile?: string | null
+  referencedPaths?: ReadonlySet<string>
+  allowAnySession?: boolean
   mode?: CanvasFileReadMode
 }): Promise<CanvasFileReadResult> {
+  if (isCanvasAssetUri(req.filePath)) {
+    const loaded = await readCanvasBoardAsset({
+      filePath: req.filePath,
+      sessionFile: req.sessionFile ?? null,
+      workspaceRoot: req.workspaceRoot ?? null,
+      referencedPaths: req.referencedPaths,
+      allowAnySession: req.allowAnySession,
+    })
+    if (!loaded) return { ok: false, error: 'asset_not_found_or_unauthorized' }
+    const buf = Buffer.from(loaded.bytes.buffer, loaded.bytes.byteOffset, loaded.bytes.byteLength)
+    return {
+      ok: true,
+      absPath: loaded.absPath,
+      dataUrl: `data:${loaded.mime};base64,${buf.toString('base64')}`,
+      mimeType: loaded.mime,
+      size: buf.length,
+    }
+  }
+
   const resolved = await resolveCanvasFilePath(req.filePath, req.workspaceRoot)
   if (!resolved.ok) return { ok: false, error: resolved.error }
 

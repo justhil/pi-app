@@ -123,6 +123,7 @@ import {
   type BoardToolId,
 } from '../board-hud'
 import {
+  getActiveCanvasSessionFile,
   getActiveCanvasWorkspaceRoot,
   isCanvasPopoutWindowMode,
   submitCanvasPromptToAi,
@@ -1518,20 +1519,126 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     [expandedNode, pan.x, pan.y, zoom],
   )
 
+  const probeImageDimensions = (dataUrl: string): Promise<{ w: number; h: number } | null> =>
+    new Promise((resolve) => {
+      if (typeof Image === 'undefined') {
+        resolve(null)
+        return
+      }
+      const img = new Image()
+      const timer = window.setTimeout(() => resolve(null), 1500)
+      img.onload = () => {
+        window.clearTimeout(timer)
+        resolve(img.naturalWidth > 0 && img.naturalHeight > 0 ? { w: img.naturalWidth, h: img.naturalHeight } : null)
+      }
+      img.onerror = () => {
+        window.clearTimeout(timer)
+        resolve(null)
+      }
+      img.src = dataUrl
+    })
+
+  const computeFittedImageCardSize = (nat?: { w: number; h: number } | null): { w: number; h: number } => {
+    if (!nat || nat.w <= 0 || nat.h <= 0) return DEFAULT_NODE_SIZE.image
+    const maxW = 580
+    const maxH = 460
+    const minW = 180
+    const minH = 120
+    const scale = Math.min(1, maxW / nat.w, maxH / nat.h)
+    let w = Math.round(nat.w * scale)
+    let h = Math.round(nat.h * scale)
+    if (w < minW && h < minH) {
+      const up = Math.min(minW / w, minH / h)
+      w = Math.round(w * up)
+      h = Math.round(h * up)
+    }
+    return { w: Math.max(140, Math.min(maxW, w)), h: Math.max(100, Math.min(maxH, h)) }
+  }
+
+  const insertImageAssetNodeAt = useCallback(
+    (
+      assetPath: string,
+      title: string,
+      naturalSize?: { w: number; h: number } | null,
+      dropWorld?: { x: number; y: number },
+    ) => {
+      const size = computeFittedImageCardSize(naturalSize)
+      const cx = dropWorld?.x ?? Math.round((stageSize.w / 2 - pan.x) / zoom)
+      const cy = dropWorld?.y ?? Math.round((stageSize.h / 2 - pan.y) / zoom)
+      const node: CanvasBoardNode = {
+        id: `image-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        type: 'image',
+        x: Math.round(cx - size.w / 2),
+        y: Math.round(cy - size.h / 2),
+        w: size.w,
+        h: size.h,
+        title: title || '图片',
+        filePath: assetPath,
+        trustScope: 'user',
+      }
+      pushHistory()
+      updateSurface(surface.id, { upsertNodes: [node] })
+      setSelectedIds([node.id])
+      toast.success('已添加图片到画板')
+    },
+    [pan.x, pan.y, pushHistory, stageSize.h, stageSize.w, surface.id, updateSurface, zoom],
+  )
+
   const addMediaFilesAt = useCallback(
     async (filePaths: string[], dropWorld?: { x: number; y: number }) => {
       const added: CanvasBoardNode[] = []
       const baseX = dropWorld?.x ?? Math.round((stageSize.w / 2 - pan.x) / zoom - 170)
       const baseY = dropWorld?.y ?? Math.round((stageSize.h / 2 - pan.y) / zoom - 110)
+      const ws = getActiveCanvasWorkspaceRoot()
+      const sessionFile = surface.sessionFile ?? getActiveCanvasSessionFile()
 
       for (let i = 0; i < filePaths.length; i++) {
         const fp = filePaths[i]
+        const trimmed = fp.trim()
+        if (!trimmed) continue
+
+        // Images (local disk or already `canvas-asset://`) are ingested directly into the current Session's Managed Asset Vault
+        // so desktop, popout, and mobile all read from one isolated authority with zero `outside_allowed_roots` conflicts.
+        const inferred = trimmed.startsWith('canvas-asset://') ? 'image' : inferMediaKindFromPath(trimmed)
+        if (inferred === 'image') {
+          let assetPath = trimmed
+          let title = trimmed.split(/[\\/]/).pop() || '图片'
+          if (!trimmed.startsWith('canvas-asset://')) {
+            const ingested = await ipcClient.invoke('canvas.asset.ingestFile', {
+              filePath: trimmed,
+              sessionFile,
+              workspaceRoot: ws,
+            })
+            if (!ingested?.ok || !ingested.assetPath) {
+              toast.error(`无法导入图片：${title}`)
+              continue
+            }
+            assetPath = String(ingested.assetPath)
+            title = String(ingested.fileName || title)
+          }
+          const size = DEFAULT_NODE_SIZE.image
+          added.push({
+            id: `image-${Date.now().toString(36)}-${i}`,
+            type: 'image',
+            x: Math.round(baseX + i * 36),
+            y: Math.round(baseY + i * 36),
+            w: size.w,
+            h: size.h,
+            title,
+            filePath: assetPath,
+            trustScope: 'user',
+          })
+          continue
+        }
+
         const res = await ipcClient.invoke('canvas.media.register', {
-          filePath: fp,
+          filePath: trimmed,
+          workspaceRoot: ws,
+          sessionFile,
           trustScope: 'user',
         })
         if (!res?.ok || !res.absPath || !res.mediaKind) {
-          toast.error(`跳过不支持或不可访问的文件：${fp.split(/[\\/]/).pop() || fp}`)
+          toast.error(`跳过不支持或不可访问的文件：${trimmed.split(/[\\/]/).pop() || trimmed}`)
           continue
         }
         const kind = res.mediaKind as 'audio' | 'video' | 'image'
@@ -1543,7 +1650,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           y: Math.round(baseY + i * 36),
           w: size.w,
           h: size.h,
-          title: String(res.fileName || fp.split(/[\\/]/).pop() || kind),
+          title: String(res.fileName || trimmed.split(/[\\/]/).pop() || kind),
           filePath: String(res.absPath),
           trustScope: 'user',
         })
@@ -1552,10 +1659,10 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         pushHistory()
         updateSurface(surface.id, { upsertNodes: added })
         setSelectedIds(added.map((n) => n.id))
-        toast.success(`已按路径挂载 ${added.length} 个媒体到画板（未复制原文件）`)
+        toast.success(`已添加 ${added.length} 个文件到画板`)
       }
     },
-    [pan.x, pan.y, pushHistory, stageSize.h, stageSize.w, surface.id, updateSurface, zoom],
+    [pan.x, pan.y, pushHistory, stageSize.h, stageSize.w, surface.id, surface.sessionFile, updateSurface, zoom],
   )
 
   const pickMediaFiles = async () => {
@@ -1659,7 +1766,31 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     if (remaining.length === strokes.length) return
     pushHistory()
     commitActiveStrokes(remaining)
-    toast.success('已清空 AI 批改笔迹', {
+    toast.success('已清除批注', {
+      action: { label: '撤销', onClick: () => handleUndo() },
+    })
+  }
+
+  const handleClearBoardAll = () => {
+    if (expandedNode) {
+      handleClearUserStrokes()
+      return
+    }
+    const hasAnything = strokes.length > 0 || nodes.length > 0 || (payload.pages?.length ?? 0) > 0
+    if (!hasAnything) return
+    pushHistory()
+    updateSurface(surface.id, {
+      removeNodeIds: nodes.map((n) => n.id),
+      removeEdgeIds: edges.map((e) => e.id),
+      removePageIds: (payload.pages ?? []).map((p) => p.id),
+      replaceStrokes: [],
+    })
+    setSelectedIds([])
+    setSelectedPageIds([])
+    setSelectedStrokeIds([])
+    setLassoSelectionBounds(null)
+    setSelectedEdgeId(null)
+    toast.success('已清空画板', {
       action: { label: '撤销', onClick: () => handleUndo() },
     })
   }
@@ -1957,55 +2088,168 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     }
   }
 
-  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    const tag = (e.target as HTMLElement | null)?.tagName
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return
-
-    // 1. Direct clipboard image screenshot (`Win+Shift+S` / `Cmd+Ctrl+Shift+4` -> `Ctrl+V`)
-    // Persisted into `.pi-canvas/assets/` so both desktop & remote mobile/tablet boards display it reliably.
-    const items = Array.from(e.clipboardData?.items ?? [])
-    const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'))
-    if (imgItem) {
-      const blob = imgItem.getAsFile()
-      if (blob) {
-        e.preventDefault()
+  const ingestClipboardImageBlob = useCallback(
+    async (blob: File | Blob, fallbackName?: string) => {
+      const dataUrl = await new Promise<string>((resolve) => {
         const reader = new FileReader()
-        reader.onload = () => {
-          const dataUrl = typeof reader.result === 'string' ? reader.result : ''
-          const base64 = dataUrl.replace(/^data:[^;]+;base64,/, '')
-          if (!base64) return
-          const ws = getActiveCanvasWorkspaceRoot()
-          void ipcClient
-            .invoke('canvas.asset.put', {
-              dataBase64: base64,
-              mime: blob.type || 'image/png',
-              name: blob.name || `paste-${Date.now().toString(36)}.png`,
-              workspaceRoot: ws,
-            })
-            .then((saved) => {
-              if (saved?.ok && saved.assetPath) {
-                void addMediaFilesAt([String(saved.assetPath)])
-              }
-            })
-            .catch(() => {})
-        }
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+        reader.onerror = () => resolve('')
         reader.readAsDataURL(blob)
+      })
+      const base64 = dataUrl.replace(/^data:[^;]+;base64,/, '')
+      if (!base64) return false
+      const ws = getActiveCanvasWorkspaceRoot()
+      const sessionFile = surface.sessionFile ?? getActiveCanvasSessionFile()
+      const mime = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/png'
+      const name = fallbackName || ('name' in blob && blob.name ? blob.name : `paste-${Date.now().toString(36)}.png`)
+      const [saved, nat] = await Promise.all([
+        ipcClient.invoke('canvas.asset.put', {
+          dataBase64: base64,
+          mime,
+          name,
+          sessionFile,
+          workspaceRoot: ws,
+        }),
+        probeImageDimensions(dataUrl),
+      ])
+      if (!saved?.ok || !saved.assetPath) {
+        toast.error(`粘贴图片失败：${String(saved?.error || '保存失败')}`)
+        return false
+      }
+      insertImageAssetNodeAt(String(saved.assetPath), name, nat)
+      return true
+    },
+    [insertImageAssetNodeAt, surface.sessionFile],
+  )
+
+  const processClipboardPaste = useCallback(
+    async (clipboardData: DataTransfer | null | undefined, preventDefault: () => void) => {
+      // 1. Clipboard image Blob (`Win+Shift+S`, WeChat, browser copy image)
+      const items = Array.from(clipboardData?.items ?? [])
+      const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'))
+      if (imgItem) {
+        const blob = imgItem.getAsFile()
+        if (blob) {
+          preventDefault()
+          await ingestClipboardImageBlob(blob)
+          return true
+        }
+      }
+
+      // 2. Clipboard files (e.g. Windows Explorer Ctrl+C on image/media files)
+      const files = Array.from(clipboardData?.files ?? [])
+      if (files.length > 0) {
+        const filePaths: string[] = []
+        const inlineImageBlobs: File[] = []
+        for (const f of files) {
+          let diskPath = ''
+          try {
+            diskPath = window.piDesktop?.getPathForFile?.(f) || ''
+          } catch {
+            /* ignore */
+          }
+          if (diskPath) {
+            filePaths.push(diskPath)
+          } else if (f.type.startsWith('image/')) {
+            inlineImageBlobs.push(f)
+          }
+        }
+        if (filePaths.length > 0 || inlineImageBlobs.length > 0) {
+          preventDefault()
+          if (filePaths.length > 0) await addMediaFilesAt(filePaths)
+          for (const b of inlineImageBlobs) await ingestClipboardImageBlob(b, b.name)
+          return true
+        }
+      }
+
+      // 3. Plain-text local file paths
+      const text = clipboardData?.getData('text/plain')?.trim() ?? ''
+      if (text) {
+        const lines = text
+          .split(/\r?\n/)
+          .map((l) => l.trim().replace(/^["']|["']$/g, ''))
+          .filter((l) => Boolean(inferMediaKindFromPath(l)))
+        if (lines.length > 0) {
+          preventDefault()
+          await addMediaFilesAt(lines)
+          return true
+        }
+        // Regular non-path text: do NOT hijack clipboard if text exists and no image item
+        return false
+      }
+
+      // 4. Native Electron clipboard bitmap fallback (Snipaste / QQ / CF_DIB bitmaps where Chromium items is empty)
+      try {
+        const nativeImg = await ipcClient.invoke('canvas.clipboard.readImage', {})
+        if (nativeImg?.ok && nativeImg.dataBase64) {
+          preventDefault()
+          const ws = getActiveCanvasWorkspaceRoot()
+          const sessionFile = surface.sessionFile ?? getActiveCanvasSessionFile()
+          const name = `paste-${Date.now().toString(36)}.png`
+          const saved = await ipcClient.invoke('canvas.asset.put', {
+            dataBase64: String(nativeImg.dataBase64),
+            mime: String(nativeImg.mime || 'image/png'),
+            name,
+            sessionFile,
+            workspaceRoot: ws,
+          })
+          if (saved?.ok && saved.assetPath) {
+            const nat =
+              typeof nativeImg.width === 'number' && typeof nativeImg.height === 'number'
+                ? { w: nativeImg.width, h: nativeImg.height }
+                : null
+            insertImageAssetNodeAt(String(saved.assetPath), name, nat)
+            return true
+          }
+        }
+      } catch {
+        /* ignore non-electron test env */
+      }
+      return false
+    },
+    [addMediaFilesAt, ingestClipboardImageBlob, insertImageAssetNodeAt, surface.sessionFile],
+  )
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null
+    const tag = target?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return
+    void processClipboardPaste(e.clipboardData, () => e.preventDefault())
+  }
+
+  // Stage-aware window `paste` fallback so `Ctrl+V` works right after drawing/panning even if stage div lost focus!
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onWindowPaste = (e: ClipboardEvent) => {
+      const stage = stageRef.current
+      if (!stage) return
+      // Skip if stage is hidden/unmounted or already handled by the stage's React `onPaste`
+      const rect = stage.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+      const target = e.target as HTMLElement | null
+      if (target && stage.contains(target)) return
+      const active = (document.activeElement as HTMLElement | null) ?? target
+      const tag = active?.tagName
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        active?.isContentEditable ||
+        active?.closest('[contenteditable="true"], .xterm, [data-composer-input="true"]')
+      ) {
         return
       }
+      // Only intercept at window level when clipboard actually carries an image or file (never steal plain text!)
+      const items = Array.from(e.clipboardData?.items ?? [])
+      const hasClipboardImageOrFile =
+        items.some((it) => it.kind === 'file' && it.type.startsWith('image/')) ||
+        (e.clipboardData?.files?.length ?? 0) > 0
+      const hasText = Boolean(e.clipboardData?.getData('text/plain')?.trim())
+      if (!hasClipboardImageOrFile && hasText) return
+      void processClipboardPaste(e.clipboardData, () => e.preventDefault())
     }
-
-    // 2. File path list paste
-    const text = e.clipboardData?.getData('text/plain')?.trim()
-    if (!text) return
-    const lines = text
-      .split(/\r?\n/)
-      .map((l) => l.trim().replace(/^["']|["']$/g, ''))
-      .filter((l) => Boolean(inferMediaKindFromPath(l)))
-    if (lines.length > 0) {
-      e.preventDefault()
-      void addMediaFilesAt(lines)
-    }
-  }
+    window.addEventListener('paste', onWindowPaste)
+    return () => window.removeEventListener('paste', onWindowPaste)
+  }, [processClipboardPaste])
 
   const beginViewportPan = (e: ReactPointerEvent<HTMLDivElement>, clearSelection: boolean) => {
     userAdjustedViewportRef.current = true
@@ -2066,8 +2310,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         ? CARD_INK_NORM_SCALE / hostRect.width
         : 1
     const startTimeMs = e.nativeEvent.timeStamp || performance.now()
-    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
-    const speedScale = expandedNode ? 1 / Math.max(0.2, coordScale) : zoom / Math.max(1, dpr)
+    // World coordinates are in CSS pixels (1 CSS px == 1 dp), so `dpPerWorldUnit = zoom` (NOT `zoom / dpr`!).
+    const speedScale = expandedNode ? 1 / Math.max(0.2, coordScale) : zoom
     const straightHl = isHl && highlighterStraight
     const useRaw = rawInputMode && !isLaser && !isShape && !straightHl
     const isMouseLike = !e.pointerType || e.pointerType === 'mouse'
@@ -2161,6 +2405,15 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       target?.closest('[data-expanded-card-header="true"]')
     ) {
       return
+    }
+
+    // Keep stage focused so Ctrl+V paste and tool shortcuts always route to the active board
+    if (
+      target?.tagName !== 'INPUT' &&
+      target?.tagName !== 'TEXTAREA' &&
+      !target?.isContentEditable
+    ) {
+      stageRef.current?.focus({ preventScroll: true })
     }
 
     // Re-lock interactive iframe/ADB shield when clicking outside the unlocked card
@@ -4379,10 +4632,12 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           }}
           userStrokeCount={userStrokeCount}
           aiStrokeCount={aiStrokeCount}
+          hasBoardContent={strokes.length > 0 || nodes.length > 0 || (payload.pages?.length ?? 0) > 0}
           showAiLayer={showAiLayer}
           onToggleAiLayer={() => setShowAiLayer((v) => !v)}
           onClearUserStrokes={handleClearUserStrokes}
           onClearAiStrokes={handleClearAiStrokes}
+          onClearBoard={handleClearBoardAll}
           canUndo={canUndo}
           canRedo={canRedo}
           onUndo={handleUndo}
@@ -4426,8 +4681,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         {dragFileOver ? (
           <div className="canvas-hide-on-capture pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-foreground/35 bg-[var(--bg-base)]/85 backdrop-blur-sm">
             <Upload className="h-6 w-6 text-foreground/75" />
-            <div className="text-[12.5px] font-medium text-foreground">松开以路径挂载到画板当前位置</div>
-            <div className="text-[11px] text-foreground-secondary">支持音频 / 视频 / 图片 · 原生流式播放，不复制原文件</div>
+            <div className="text-[12.5px] font-medium text-foreground">松开以添加到画板当前位置</div>
+            <div className="text-[11px] text-foreground-secondary">支持图片 / 音频 / 视频 · 自动按当前会话隔离存储</div>
           </div>
         ) : null}
       </div>

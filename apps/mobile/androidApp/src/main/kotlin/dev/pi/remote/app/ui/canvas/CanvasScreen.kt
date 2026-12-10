@@ -222,9 +222,10 @@ fun CanvasScreen(
     var boards by remember(sessionKey) { mutableStateOf<List<CanvasSummary>>(emptyList()) }
     var activeBoardId by rememberSaveable(sessionKey) { mutableStateOf(initialBoardId) }
     var activeBoard by remember(sessionKey) { mutableStateOf<CanvasBoardSnapshot?>(null) }
+    var isAutoLocalDraft by remember(sessionKey) { mutableStateOf(false) }
     var cursor by remember(sessionKey) { mutableStateOf<Cursor?>(null) }
     var activePeerCount by remember { mutableIntStateOf(1) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(false) }
     var busyStatus by remember { mutableStateOf<String?>(null) }
     var toastBanner by remember { mutableStateOf<String?>(null) }
 
@@ -389,21 +390,117 @@ fun CanvasScreen(
         return wx.roundToInt() to wy.roundToInt()
     }
 
+    fun boardToSummary(b: CanvasBoardSnapshot): CanvasSummary = CanvasSummary(
+        id = b.id,
+        title = b.title,
+        subtitle = b.subtitle,
+        source = b.source,
+        pinned = b.pinned,
+        nodeCount = b.nodes.size,
+        strokeCount = b.strokes.size,
+        pageCount = b.pages?.size ?: 0,
+        activePeerCount = if (b.id == activeBoardId) activePeerCount else 1,
+        updatedAt = b.updatedAt,
+        filePath = b.filePath,
+    )
+
+    fun makeBlankLocalBoard(title: String = "画板"): CanvasBoardSnapshot = CanvasBoardSnapshot(
+        id = "board-${UUID.randomUUID().toString().take(8)}",
+        title = title,
+        source = "user",
+        pinned = false,
+        layout = "free",
+        nodes = emptyList(),
+        edges = emptyList(),
+        strokes = emptyList(),
+        pages = null,
+        background = CanvasBoardBg(pattern = "dots", tone = "default"),
+        updatedAt = System.currentTimeMillis(),
+    )
+
+    fun ensureAutoDraftPromoted(cur: CanvasBoardSnapshot) {
+        if (!isAutoLocalDraft) return
+        isAutoLocalDraft = false
+        val summary = boardToSummary(cur)
+        if (boards.none { it.id == cur.id }) {
+            boards = listOf(summary) + boards
+        }
+        repo.enqueueCanvasCreate(sessionKey, cur)
+    }
+
+    // Local-First Frame-0 Hydration: load locally cached boards & replay unsent outbox IMMEDIATELY without waiting for network!
+    LaunchedEffect(sessionKey) {
+        val localBoards = repo.loadLocalCanvasBoards(sessionKey)
+        val pendingForSession = repo.canvasOutbox.value.filter { it.sessionKey == sessionKey }
+        val hydratedBoards = localBoards.map { snap ->
+            var cur = snap
+            for (op in pendingForSession) {
+                if (op.boardId == cur.id) {
+                    cur = CanvasBoardReducer.applyPatch(cur, op.patch, op.createdAt)
+                }
+            }
+            cur
+        }
+        if (hydratedBoards.isNotEmpty()) {
+            boards = hydratedBoards.map(::boardToSummary)
+            val chosen = hydratedBoards.firstOrNull { it.id == activeBoardId }
+                ?: hydratedBoards.firstOrNull { it.id == initialBoardId }
+                ?: hydratedBoards.first()
+            activeBoardId = chosen.id
+            activeBoard = chosen
+            editingBoardTitle = chosen.title
+            showGradingLayer = chosen.hideGradingLayer != true
+            isAutoLocalDraft = false
+            loading = false
+        } else if (activeBoard == null && canWrite) {
+            // Zero-wait instant scratchpad while connecting/offline: user can write on frame 0!
+            val draft = makeBlankLocalBoard("画板")
+            activeBoardId = draft.id
+            activeBoard = draft
+            editingBoardTitle = draft.title
+            showGradingLayer = true
+            isAutoLocalDraft = true
+            fittedBoardId = "${draft.id}:sized"
+            viewportState.value = CanvasViewport(panX = 24f, panY = 24f, zoom = 1f)
+            loading = false
+        }
+    }
+
+    // Debounced background local disk persistence whenever the active board changes (never drops strokes on crash/reconnect)
+    LaunchedEffect(activeBoard?.id, activeBoard?.updatedAt) {
+        val b = activeBoard ?: return@LaunchedEffect
+        if (isAutoLocalDraft && b.strokes.isEmpty() && b.nodes.isEmpty() && b.pages.isNullOrEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.delay(350)
+        repo.saveLocalCanvasBoard(sessionKey, b)
+    }
+
     suspend fun openAndHydrateBoard(boardId: String, useCursor: Boolean = false) {
+        val hasLocalUnsent = repo.canvasOutbox.value.any { it.sessionKey == sessionKey && it.boardId == boardId }
         val cur = if (useCursor) cursor else null
         repo.canvasOpen(sessionKey, boardId, cur)
             .onSuccess { res ->
                 cursor = Cursor(res.epoch, res.seq)
                 activePeerCount = res.activePeerCount
                 activeBoardId = boardId
+                isAutoLocalDraft = false
                 val snap = res.board
                 if (res.kind == "snapshot" && snap != null) {
-                    activeBoard = snap
-                    editingBoardTitle = snap.title
-                    showGradingLayer = snap.hideGradingLayer != true
+                    // Re-apply any un-flushed local outbox edits on top of the server snapshot so local ink NEVER disappears!
+                    var merged: CanvasBoardSnapshot = snap
+                    if (hasLocalUnsent) {
+                        for (op in repo.canvasOutbox.value) {
+                            if (op.sessionKey == sessionKey && op.boardId == boardId) {
+                                merged = CanvasBoardReducer.applyPatch(merged, op.patch, op.createdAt)
+                            }
+                        }
+                    }
+                    activeBoard = merged
+                    editingBoardTitle = merged.title
+                    showGradingLayer = merged.hideGradingLayer != true
+                    repo.saveLocalCanvasBoard(sessionKey, merged)
                     if (fittedBoardId != boardId) {
                         fittedBoardId = boardId
-                        fitBoardToViewport(snap)
+                        fitBoardToViewport(merged)
                     }
                 } else if (res.kind == "replay") {
                     var current = activeBoard
@@ -413,30 +510,64 @@ fun CanvasScreen(
                             current = CanvasBoardReducer.applyPatch(current!!, sp.patch, sp.updatedAt)
                         }
                         activeBoard = current
+                        current?.let { repo.saveLocalCanvasBoard(sessionKey, it) }
                     }
                 }
             }
             .onFailure { e ->
-                toastBanner = e.message ?: "打开画板失败"
+                // Local-first: if opening from server fails while offline, keep showing cached local board silently
+                if (activeBoard == null) {
+                    val localFallback = repo.loadLocalCanvasBoards(sessionKey).firstOrNull { it.id == boardId }
+                    if (localFallback != null) {
+                        activeBoardId = localFallback.id
+                        activeBoard = localFallback
+                        editingBoardTitle = localFallback.title
+                        isAutoLocalDraft = false
+                    } else {
+                        toastBanner = e.message ?: "打开画板失败"
+                    }
+                }
             }
     }
 
     suspend fun refreshBoards(autoOpen: Boolean = true) {
         if (!ready) return
-        loading = activeBoard == null
+        val curActive = activeBoard
+        val hasLocalUnsentForActive = curActive != null &&
+            repo.canvasOutbox.value.any { it.sessionKey == sessionKey && it.boardId == curActive.id }
         repo.canvasList(sessionKey)
             .onSuccess { res ->
-                boards = res.boards
-                val targetId = activeBoardId?.takeIf { id -> res.boards.any { it.id == id } }
-                    ?: initialBoardId?.takeIf { id -> res.boards.any { it.id == id } }
-                    ?: res.activeBoardId
-                    ?: res.boards.firstOrNull()?.id
+                // Merge server boards with any locally-created offline boards still waiting in outbox
+                val mergedList = ArrayList<CanvasSummary>(res.boards.size + 2)
+                mergedList.addAll(res.boards)
+                if (curActive != null && !isAutoLocalDraft && mergedList.none { it.id == curActive.id } && hasLocalUnsentForActive) {
+                    mergedList.add(0, boardToSummary(curActive))
+                }
+                boards = mergedList
+
+                // If user is already actively drawing on a local board with unsynced ops, NEVER yank them away!
+                if (hasLocalUnsentForActive && curActive != null) {
+                    return@onSuccess
+                }
+
+                val targetId = when {
+                    !isAutoLocalDraft && activeBoardId != null && res.boards.any { it.id == activeBoardId } -> activeBoardId
+                    initialBoardId != null && res.boards.any { it.id == initialBoardId } -> initialBoardId
+                    res.activeBoardId != null && res.boards.any { it.id == res.activeBoardId } -> res.activeBoardId
+                    else -> res.boards.firstOrNull()?.id
+                }
                 if (autoOpen && targetId != null) {
-                    openAndHydrateBoard(targetId, useCursor = targetId == activeBoard?.id)
-                } else if (targetId == null) {
-                    activeBoard = null
-                    activeBoardId = null
-                    selection = null
+                    val isUntouchedDraft = isAutoLocalDraft && curActive != null &&
+                        curActive.strokes.isEmpty() && curActive.nodes.isEmpty() && curActive.pages.isNullOrEmpty()
+                    if (curActive == null || isUntouchedDraft || targetId == curActive.id) {
+                        openAndHydrateBoard(targetId, useCursor = targetId == curActive?.id)
+                    }
+                } else if (targetId == null && curActive == null && canWrite) {
+                    val draft = makeBlankLocalBoard("画板")
+                    activeBoardId = draft.id
+                    activeBoard = draft
+                    editingBoardTitle = draft.title
+                    isAutoLocalDraft = true
                 }
             }
         loading = false
@@ -561,6 +692,7 @@ fun CanvasScreen(
     fun dispatchPatch(patch: CanvasPatchBody, applyOptimistically: Boolean = true) {
         val bid = activeBoardId ?: return
         val cur = activeBoard ?: return
+        ensureAutoDraftPromoted(cur)
         val opId = patch.opId ?: "mob-${UUID.randomUUID().toString().take(10)}"
         rememberLocalOpId(opId)
         val opPatch = patch.copy(opId = opId, actor = patch.actor ?: "mobile")
@@ -568,6 +700,7 @@ fun CanvasScreen(
             val next = CanvasBoardReducer.applyPatch(cur, opPatch, System.currentTimeMillis())
             activeBoard = next
             if (opPatch.title != null) editingBoardTitle = next.title
+            boards = boards.map { if (it.id == next.id) boardToSummary(next) else it }
         }
         repo.enqueueCanvasPatch(sessionKey, bid, opPatch)
     }
@@ -583,9 +716,12 @@ fun CanvasScreen(
     fun commitLocalStrokeFirst(stroke: CanvasStroke, simplifyInBackground: Boolean, drawScale: Double) {
         val bid = activeBoardId ?: return
         val cur = activeBoard ?: return
+        ensureAutoDraftPromoted(cur)
         val opId = "mob-${UUID.randomUUID().toString().take(10)}"
         rememberLocalOpId(opId)
-        activeBoard = cur.copy(strokes = cur.strokes + stroke, updatedAt = System.currentTimeMillis())
+        val next = cur.copy(strokes = cur.strokes + stroke, updatedAt = System.currentTimeMillis())
+        activeBoard = next
+        boards = boards.map { if (it.id == next.id) boardToSummary(next) else it }
         undoStack.add(BoardHistoryEdit(addedStrokes = listOf(stroke)))
         if (undoStack.size > 40) undoStack.removeAt(0)
         redoStack.clear()
@@ -652,6 +788,16 @@ fun CanvasScreen(
         selection = newSel
     }
 
+    fun clearUserStrokes() {
+        val cur = activeBoard ?: return
+        if (!canWrite) return
+        val userStrokes = cur.strokes.filter { it.author != "ai" && it.layer != "grading" }
+        if (userStrokes.isEmpty()) return
+        selection = null
+        recordHistoryAndPatch(BoardHistoryEdit(removedStrokes = userStrokes))
+        toastBanner = "已清除手写（可双指轻点撤销）"
+    }
+
     fun clearCurrentBoard() {
         val cur = activeBoard ?: return
         if (!canWrite) return
@@ -664,33 +810,23 @@ fun CanvasScreen(
                 removedPages = cur.pages.orEmpty(),
             ),
         )
+        toastBanner = "已清空画板（可双指轻点撤销）"
     }
 
     // ── Board Creation, Note Card & Photo / PDF Import Workflows ──
 
     fun createBlankBoard(title: String = "画板 ${boards.size + 1}") {
         if (!canWrite) return
-        busyStatus = context.getString(R.string.creating)
-        scope.launch {
-            repo.canvasCreate(
-                sessionKey = sessionKey,
-                title = title,
-                background = CanvasBoardBg(pattern = "dots", tone = "default"),
-                pages = null,
-            ).onSuccess { res ->
-                cursor = Cursor(res.epoch, res.seq)
-                activeBoardId = res.board.id
-                activeBoard = res.board
-                editingBoardTitle = res.board.title
-                selection = null
-                fittedBoardId = "${res.board.id}:sized"
-                viewportState.value = CanvasViewport(panX = 24f, panY = 24f, zoom = 1f)
-                refreshBoards(autoOpen = false)
-            }.onFailure { e ->
-                toastBanner = e.message
-            }
-            busyStatus = null
-        }
+        val local = makeBlankLocalBoard(title)
+        isAutoLocalDraft = false
+        activeBoardId = local.id
+        activeBoard = local
+        editingBoardTitle = local.title
+        selection = null
+        fittedBoardId = "${local.id}:sized"
+        viewportState.value = CanvasViewport(panX = 24f, panY = 24f, zoom = 1f)
+        boards = listOf(boardToSummary(local)) + boards
+        repo.enqueueCanvasCreate(sessionKey, local)
     }
 
     fun upsertNoteCard(existing: CanvasNodeWire?, title: String, markdown: String, tone: String) {
@@ -1222,9 +1358,23 @@ fun CanvasScreen(
                     canWrite = canWrite,
                     canUndo = canWrite && undoStack.isNotEmpty(),
                     canRedo = canWrite && redoStack.isNotEmpty(),
+                    hasUserStrokes = board.strokes.any { it.author != "ai" && it.layer != "grading" },
+                    hasBoardContent = board.strokes.isNotEmpty() || board.nodes.isNotEmpty() || !board.pages.isNullOrEmpty(),
                     onUndo = ::performUndo,
                     onRedo = ::performRedo,
-                    onToggleCollapsed = { dockCollapsed = !dockCollapsed },
+                    onClearUserStrokes = {
+                        clearUserStrokes()
+                        showSubDock = false
+                    },
+                    onClearBoard = {
+                        clearCurrentBoard()
+                        showSubDock = false
+                    },
+                    onToggleCollapsed = {
+                        val nextCollapsed = !dockCollapsed
+                        dockCollapsed = nextCollapsed
+                        if (nextCollapsed) showSubDock = false
+                    },
                     onDragDelta = { dxPx, dyPx ->
                         if (sw > 80 && sh > 80) {
                             if (!dockHasCustomPos) {
@@ -1248,11 +1398,13 @@ fun CanvasScreen(
                             selection = null
                         }
                         if (t == activeTool && (t.isFreehandInk || t == MobileCanvasTool.ERASER)) {
+                            // 2nd tap on already-selected Eraser / Pen / Highlighter toggles its secondary menu (in both expanded & compact modes!)
                             showSubDock = !showSubDock
                         } else {
                             if (t.isGeometricShape) lastShapeTool = t
                             activeTool = t
-                            if (t.isFreehandInk || t == MobileCanvasTool.ERASER) showSubDock = true
+                            // 1st tap on Eraser selects cleanly without popping a drawer; 2nd tap opens mode + clear menu
+                            showSubDock = !dockCollapsed && t.isFreehandInk
                         }
                     },
                     onOpenShapeMenu = { shapePickerOpen = true },
@@ -1469,8 +1621,10 @@ fun CanvasScreen(
                                                 activeBoardId = null
                                                 selection = null
                                             }
+                                            repo.removeLocalCanvasBoard(sessionKey, b.id)
+                                            boards = boards.filterNot { it.id == b.id }
                                             repo.canvasClose(sessionKey, boardId = b.id)
-                                            refreshBoards(autoOpen = true)
+                                            if (ready) refreshBoards(autoOpen = true)
                                             if (boards.isEmpty()) boardPickerOpen = false
                                         }
                                     },
@@ -1980,8 +2134,12 @@ private fun BottomCanvasToolDock(
     canWrite: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
+    hasUserStrokes: Boolean,
+    hasBoardContent: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
+    onClearUserStrokes: () -> Unit,
+    onClearBoard: () -> Unit,
     onToggleCollapsed: () -> Unit,
     onDragDelta: (Float, Float) -> Unit,
     onResetPosition: () -> Unit,
@@ -2002,8 +2160,8 @@ private fun BottomCanvasToolDock(
 ) {
     @Composable
     fun SubDockContent() {
-        if (collapsed) return
-        if (canWrite && showSubDock && activeTool == MobileCanvasTool.PEN) {
+        if (!canWrite || !showSubDock) return
+        if (activeTool == MobileCanvasTool.PEN) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2031,7 +2189,7 @@ private fun BottomCanvasToolDock(
             }
         }
 
-        if (canWrite && showSubDock && activeTool == MobileCanvasTool.ERASER) {
+        if (activeTool == MobileCanvasTool.ERASER) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2046,10 +2204,27 @@ private fun BottomCanvasToolDock(
                 }
                 Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
                 SubDockChip("涂抹擦", scribbleErase, activeTint = Pi.c.blue) { onToggleScribbleErase() }
+                Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
+                SubDockChip(
+                    label = "清除手写",
+                    selected = false,
+                    activeTint = Pi.c.bad,
+                    textColorOverride = if (hasUserStrokes) Pi.c.bad else Pi.c.fg3.copy(alpha = 0.4f),
+                    enabled = hasUserStrokes,
+                    onClick = onClearUserStrokes,
+                )
+                SubDockChip(
+                    label = "清屏",
+                    selected = false,
+                    activeTint = Pi.c.bad,
+                    textColorOverride = if (hasBoardContent) Pi.c.bad else Pi.c.fg3.copy(alpha = 0.4f),
+                    enabled = hasBoardContent,
+                    onClick = onClearBoard,
+                )
             }
         }
 
-        if (canWrite && showSubDock && (activeTool.isFreehandInk || activeTool.isGeometricShape)) {
+        if (activeTool.isFreehandInk || activeTool.isGeometricShape) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2145,7 +2320,12 @@ private fun BottomCanvasToolDock(
                     ToolDockButton(PiIcons.Highlighter, "荧光笔", activeTool == MobileCanvasTool.HIGHLIGHTER) {
                         onSelectTool(MobileCanvasTool.HIGHLIGHTER)
                     }
-                    ToolDockButton(PiIcons.Eraser, "橡皮", activeTool == MobileCanvasTool.ERASER) {
+                    ToolDockButton(
+                        icon = PiIcons.Eraser,
+                        label = "橡皮",
+                        selected = activeTool == MobileCanvasTool.ERASER,
+                        showMenuDot = activeTool == MobileCanvasTool.ERASER,
+                    ) {
                         onSelectTool(MobileCanvasTool.ERASER)
                     }
                     Box(Modifier.width(1.dp).height(16.dp).background(Pi.c.line))
@@ -2232,7 +2412,12 @@ private fun BottomCanvasToolDock(
                             if (activeTool.isGeometricShape) onOpenShapeMenu() else onSelectTool(lastShapeTool)
                         },
                     )
-                    ToolDockButton(PiIcons.Eraser, "橡皮", activeTool == MobileCanvasTool.ERASER) {
+                    ToolDockButton(
+                        icon = PiIcons.Eraser,
+                        label = "橡皮",
+                        selected = activeTool == MobileCanvasTool.ERASER,
+                        showMenuDot = activeTool == MobileCanvasTool.ERASER,
+                    ) {
                         onSelectTool(MobileCanvasTool.ERASER)
                     }
                     ToolDockButton(PiIcons.Lasso, "套索", activeTool == MobileCanvasTool.LASSO) {
@@ -2296,10 +2481,12 @@ private fun SubDockChip(
     label: String,
     selected: Boolean,
     activeTint: Color? = null,
+    textColorOverride: Color? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val bg = if (selected) (activeTint?.copy(alpha = 0.14f) ?: Pi.c.surface) else Color.Transparent
-    val fg = if (selected) (activeTint ?: Pi.c.fg) else Pi.c.fg3
+    val fg = textColorOverride ?: if (selected) (activeTint ?: Pi.c.fg) else Pi.c.fg3
     Text(
         text = label,
         style = Pi.t.small.copy(color = fg),
@@ -2311,7 +2498,7 @@ private fun SubDockChip(
                 color = if (selected) (activeTint ?: Pi.c.line) else Color.Transparent,
                 shape = RoundedCornerShape(6.dp),
             )
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 7.dp, vertical = 4.dp),
     )
 }
@@ -2322,6 +2509,7 @@ private fun ToolDockButton(
     label: String,
     selected: Boolean,
     selectedBg: Color? = null,
+    showMenuDot: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
@@ -2333,5 +2521,15 @@ private fun ToolDockButton(
         contentAlignment = Alignment.Center,
     ) {
         PiIcon(icon, if (selected) Pi.c.bg else Pi.c.fg2, 18.dp, contentDescription = label)
+        if (showMenuDot) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(5.dp)
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(Pi.c.bg.copy(alpha = 0.8f)),
+            )
+        }
     }
 }

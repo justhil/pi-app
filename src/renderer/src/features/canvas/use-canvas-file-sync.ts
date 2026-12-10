@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { isCanvasPopoutWindowMode } from './canvas-bridge'
+import { useCanvasStore } from './canvas-store'
 import { subscribeCanvasFileChanges } from './use-canvas-events'
 
 export interface CanvasFileSyncState {
@@ -24,7 +26,14 @@ export function useCanvasFileSync(opts: {
   mode: 'text' | 'image' | 'auto'
 }): CanvasFileSyncState {
   const { filePath, watch = false, mode } = opts
-  const workspaceRoot = useUIStore((s) => s.currentWorkspace)
+  const uiWorkspaceRoot = useUIStore((s) => s.currentWorkspace)
+  const uiSessionFile = useUIStore((s) => s.historySessionFile)
+  const mirroredWorkspaceRoot = useCanvasStore((s) => s.mirroredWorkspaceRoot)
+  const mirroredSessionFile = useCanvasStore((s) => s.mirroredSessionFile)
+  const showAllSessions = useCanvasStore((s) => s.showAllSessions)
+  const popout = isCanvasPopoutWindowMode()
+  const workspaceRoot = popout ? mirroredWorkspaceRoot : uiWorkspaceRoot
+  const sessionFile = popout ? mirroredSessionFile : uiSessionFile
   const watchId = useId()
 
   const [content, setContent] = useState<string | null>(null)
@@ -61,6 +70,8 @@ export function useCanvasFileSync(opts: {
       .invoke('canvas.file.read', {
         filePath: trimmed,
         workspaceRoot: workspaceRoot ?? null,
+        sessionFile: sessionFile ?? null,
+        allowAnySession: showAllSessions,
         mode,
       })
       .then((res) => {
@@ -86,11 +97,12 @@ export function useCanvasFileSync(opts: {
     return () => {
       cancelled = true
     }
-  }, [filePath, workspaceRoot, mode, reloadTick])
+  }, [filePath, workspaceRoot, sessionFile, showAllSessions, mode, reloadTick])
 
   useEffect(() => {
     const trimmed = filePath?.trim()
-    if (!trimmed || !watch) {
+    // `canvas-asset://` assets are immutable content-addressed blobs — no OS file watcher needed
+    if (!trimmed || !watch || trimmed.startsWith('canvas-asset://')) {
       setWatching(false)
       return
     }

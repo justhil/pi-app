@@ -150,7 +150,7 @@ describe('Adaptive Link Engine: resumable chunked transfers, priority interleave
         savedPath = res.path!
       }
     }
-    expect(savedPath).toMatch(/^\.pi-canvas\/assets\//)
+    expect(savedPath).toMatch(/^canvas-asset:\/\/s-[0-9a-f]{16}\//)
 
     // Reference asset on a board and download it back in 48 KB chunks -> byte-for-byte identical!
     await phone2.call('canvas.create', {

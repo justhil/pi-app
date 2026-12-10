@@ -563,10 +563,23 @@ describe('AI Canvas spatial board & zero-copy media playback', () => {
       fireEvent.click(rawBtn)
       expect(rawBtn).toHaveAttribute('aria-pressed', 'true')
 
+      // Eraser: 1st click selects Eraser WITHOUT popping drawer; 2nd click opens Eraser menu (with 整笔擦 / 局部擦 / 清屏)
+      const eraserBtn = screen.getByRole('button', { name: '橡皮 (E)' })
+      fireEvent.click(eraserBtn)
+      expect(eraserBtn).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.queryByRole('button', { name: '清屏' })).toBeNull()
+      fireEvent.click(eraserBtn)
+      expect(screen.getByRole('button', { name: '整笔擦' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '清屏' })).toBeInTheDocument()
+
       // Collapse floating HUD to compact drawing bar: keeps core tools (Select/Pen/Highlighter/Eraser/Undo) while hiding secondary/extended studio actions
       fireEvent.click(screen.getByRole('button', { name: '收起工具栏' }))
       expect(screen.getByRole('button', { name: '选择工具 (V)' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: '橡皮 (E)' })).toBeInTheDocument()
+      const compactEraserBtn = screen.getByRole('button', { name: '橡皮 (E)' })
+      expect(compactEraserBtn).toBeInTheDocument()
+      // 2nd click on Eraser while collapsed ALSO opens the Eraser mode & clear menu!
+      fireEvent.click(compactEraserBtn)
+      expect(screen.getByRole('button', { name: '清屏' })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: '撤销 (Ctrl+Z)' })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: '背景与导出' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: '展开工具栏' }))

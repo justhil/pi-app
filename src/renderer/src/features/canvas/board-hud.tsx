@@ -293,10 +293,12 @@ export interface BoardHudProps {
   // Layers & history
   userStrokeCount: number
   aiStrokeCount: number
+  hasBoardContent?: boolean
   showAiLayer: boolean
   onToggleAiLayer: () => void
   onClearUserStrokes: () => void
   onClearAiStrokes: () => void
+  onClearBoard?: () => void
   canUndo: boolean
   canRedo: boolean
   onUndo: () => void
@@ -508,7 +510,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
   const shellSurfaceCls =
     'border-[color:var(--border-base)] bg-[var(--bg-base)]/95 text-[var(--text-primary)] shadow-xl backdrop-blur-md'
 
-  const secondaryDrawers = !collapsed ? (
+  const secondaryDrawers = openDrawer !== null ? (
     <>
       {openDrawer === 'brush' ? (
         <div
@@ -834,6 +836,20 @@ export function BoardFloatingHud(props: BoardHudProps) {
             <Trash2 className="h-3 w-3" />
             <span>清除手写 ({props.userStrokeCount})</span>
           </button>
+          {props.onClearBoard ? (
+            <button
+              type="button"
+              disabled={!props.hasBoardContent}
+              onClick={() => {
+                props.onClearBoard?.()
+                setOpenDrawer(null)
+              }}
+              className="inline-flex h-6 items-center gap-1 rounded-md border border-destructive/45 bg-destructive/15 px-2 text-[10.5px] font-medium text-destructive hover:bg-destructive/25 disabled:opacity-40"
+            >
+              <Trash2 className="h-3 w-3" />
+              <span>清屏</span>
+            </button>
+          ) : null}
           {props.aiStrokeCount > 0 ? (
             <button
               type="button"
@@ -1060,7 +1076,10 @@ export function BoardFloatingHud(props: BoardHudProps) {
               aria-label="选择工具 (V)"
               aria-pressed={props.toolMode === 'select' && !props.spacePressed}
               title="选择 / 移动 (V)"
-              onClick={() => props.onToolModeChange('select')}
+              onClick={() => {
+                props.onToolModeChange('select')
+                setOpenDrawer(null)
+              }}
               className={cn(
                 'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
                 props.toolMode === 'select' && !props.spacePressed
@@ -1074,8 +1093,15 @@ export function BoardFloatingHud(props: BoardHudProps) {
               type="button"
               aria-label={t('canvas:hud.tool.pen', '画笔 (P)')}
               aria-pressed={props.toolMode === 'pen'}
-              title={t('canvas:hud.tool.pen', '画笔 (P)')}
-              onClick={() => props.onToolModeChange('pen')}
+              title="画笔 (P · 再次点击调节笔刷与防抖)"
+              onClick={() => {
+                if (props.toolMode === 'pen') {
+                  setOpenDrawer((d) => (d === 'brush' ? null : 'brush'))
+                } else {
+                  props.onToolModeChange('pen')
+                  setOpenDrawer(null)
+                }
+              }}
               className={cn(
                 'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
                 props.toolMode === 'pen'
@@ -1095,8 +1121,15 @@ export function BoardFloatingHud(props: BoardHudProps) {
               type="button"
               aria-label="荧光笔 (M)"
               aria-pressed={props.toolMode === 'highlighter'}
-              title="荧光笔 (M)"
-              onClick={() => props.onToolModeChange('highlighter')}
+              title="荧光笔 (M · 再次点击调节粗细)"
+              onClick={() => {
+                if (props.toolMode === 'highlighter') {
+                  setOpenDrawer((d) => (d === 'brush' ? null : 'brush'))
+                } else {
+                  props.onToolModeChange('highlighter')
+                  setOpenDrawer(null)
+                }
+              }}
               className={cn(
                 'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
                 props.toolMode === 'highlighter'
@@ -1114,16 +1147,26 @@ export function BoardFloatingHud(props: BoardHudProps) {
               type="button"
               aria-label="橡皮 (E)"
               aria-pressed={props.toolMode === 'eraser'}
-              title="橡皮 (E)"
-              onClick={() => props.onToolModeChange('eraser')}
+              title="橡皮 (E · 选中后再次点击展开擦除方式与清屏)"
+              onClick={() => {
+                if (props.toolMode === 'eraser') {
+                  setOpenDrawer((d) => (d === 'eraser' ? null : 'eraser'))
+                } else {
+                  props.onToolModeChange('eraser')
+                  setOpenDrawer(null)
+                }
+              }}
               className={cn(
-                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
                 props.toolMode === 'eraser'
                   ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                   : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
               )}
             >
               <EraserGlyph className="h-3.5 w-3.5" />
+              {props.toolMode === 'eraser' ? (
+                <span className="absolute bottom-0.5 right-0.5 h-1 w-1 rounded-full bg-[var(--text-primary)] opacity-70" />
+              ) : null}
             </button>
 
             <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-base)]" />
@@ -1357,23 +1400,26 @@ export function BoardFloatingHud(props: BoardHudProps) {
               type="button"
               aria-label="橡皮 (E)"
               aria-pressed={props.toolMode === 'eraser'}
-              title="橡皮 (E)"
+              title="橡皮 (E · 选中后再次点击展开擦除方式与清屏)"
               onClick={() => {
                 if (props.toolMode === 'eraser') {
                   setOpenDrawer((d) => (d === 'eraser' ? null : 'eraser'))
                 } else {
                   props.onToolModeChange('eraser')
-                  setOpenDrawer('eraser')
+                  setOpenDrawer(null)
                 }
               }}
               className={cn(
-                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
                 props.toolMode === 'eraser'
                   ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
                   : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
               )}
             >
               <EraserGlyph className="h-3.5 w-3.5" />
+              {props.toolMode === 'eraser' ? (
+                <span className="absolute bottom-0.5 right-0.5 h-1 w-1 rounded-full bg-[var(--text-primary)] opacity-70" />
+              ) : null}
             </button>
 
             <button

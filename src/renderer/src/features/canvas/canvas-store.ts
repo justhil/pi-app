@@ -98,6 +98,7 @@ export interface CanvasAiRunState {
 interface CanvasState {
   surfaces: CanvasSurface[]
   activeSurfaceId: string | null
+  activeSurfaceIdBySession: Record<string, string>
   layoutMode: CanvasLayoutMode
   showAllSessions: boolean
   protocolDrawerOpen: boolean
@@ -114,6 +115,8 @@ interface CanvasState {
   removeSurface: (id: string) => boolean
   clearNonPinned: (scopeSessionFile?: string | null) => number
   selectSurface: (id: string) => void
+  restoreSessionActiveSurface: (sessionFile: string | null | undefined) => void
+  rebindSessionSurfaces: (fromSessionFile: string | null | undefined, toSessionFile: string) => void
   togglePinSurface: (id: string) => void
   setLayoutMode: (mode: CanvasLayoutMode) => void
   setShowAllSessions: (showAll: boolean) => void
@@ -256,13 +259,13 @@ function sanitizePayloadForPersist(kind: CanvasSurfaceKind, payload: CanvasSurfa
   return copy as unknown as CanvasSurfacePayload
 }
 
-/** Whether a surface belongs to the active session (or is globally pinned / unscoped). */
+/** Strict session visibility: pinned boards stay visible across sessions; otherwise exact sessionFile match. */
 export function isSurfaceVisibleInSession(
   surface: Pick<CanvasSurface, 'pinned' | 'sessionFile'>,
   currentSessionFile: string | null | undefined,
 ): boolean {
   if (surface.pinned) return true
-  if (!surface.sessionFile) return true
+  if (!surface.sessionFile) return !currentSessionFile
   if (!currentSessionFile) return false
   return sessionFilesEqual(surface.sessionFile, currentSessionFile)
 }
@@ -676,6 +679,7 @@ export const useCanvasStore = create<CanvasState>()(
     (set, get) => ({
       surfaces: [],
       activeSurfaceId: null,
+      activeSurfaceIdBySession: {},
       layoutMode: 'single',
       showAllSessions: false,
       protocolDrawerOpen: false,
@@ -723,9 +727,15 @@ export const useCanvasStore = create<CanvasState>()(
             idx >= 0
               ? s.surfaces.map((item, i) => (i === idx ? nextSurface : item))
               : [...s.surfaces, nextSurface]
+          const sessionBucket = nextSurface.sessionFile || '__draft__'
+          const nextActive = input.focus === false ? (s.activeSurfaceId ?? nextSurface.id) : nextSurface.id
           return {
             surfaces,
-            activeSurfaceId: input.focus === false ? (s.activeSurfaceId ?? nextSurface.id) : nextSurface.id,
+            activeSurfaceId: nextActive,
+            activeSurfaceIdBySession:
+              input.focus === false
+                ? s.activeSurfaceIdBySession
+                : { ...s.activeSurfaceIdBySession, [sessionBucket]: nextSurface.id },
           }
         })
         if (!suppressHubForwarding && hasDesktopBridge()) {
@@ -912,7 +922,55 @@ export const useCanvasStore = create<CanvasState>()(
         return removed
       },
 
-      selectSurface: (id) => set({ activeSurfaceId: id }),
+      selectSurface: (id) =>
+        set((s) => {
+          const target = s.surfaces.find((item) => item.id === id)
+          if (!target) return s
+          const sessionBucket =
+            useUIStore.getState().historySessionFile || target.sessionFile || '__draft__'
+          return {
+            activeSurfaceId: id,
+            activeSurfaceIdBySession: { ...s.activeSurfaceIdBySession, [sessionBucket]: id },
+          }
+        }),
+
+      restoreSessionActiveSurface: (sessionFile) =>
+        set((s) => {
+          const bucket = sessionFile || '__draft__'
+          const visible = selectVisibleSurfaces(s.surfaces, sessionFile, s.showAllSessions)
+          const remembered = s.activeSurfaceIdBySession[bucket]
+          const nextActive =
+            (remembered && visible.some((v) => v.id === remembered) ? remembered : null) ??
+            (s.activeSurfaceId && visible.some((v) => v.id === s.activeSurfaceId) ? s.activeSurfaceId : null) ??
+            visible[0]?.id ??
+            null
+          return nextActive === s.activeSurfaceId ? s : { activeSurfaceId: nextActive }
+        }),
+
+      rebindSessionSurfaces: (fromSessionFile, toSessionFile) => {
+        const target = toSessionFile.trim()
+        if (!target) return
+        set((s) => {
+          let changed = false
+          const surfaces = s.surfaces.map((item) => {
+            if (item.pinned) return item
+            const matches = fromSessionFile
+              ? Boolean(item.sessionFile && sessionFilesEqual(item.sessionFile, fromSessionFile))
+              : !item.sessionFile
+            if (!matches) return item
+            changed = true
+            return { ...item, sessionFile: target }
+          })
+          if (!changed) return s
+          const oldBucket = fromSessionFile || '__draft__'
+          const nextMap = { ...s.activeSurfaceIdBySession }
+          if (nextMap[oldBucket] && !nextMap[target]) {
+            nextMap[target] = nextMap[oldBucket]
+          }
+          delete nextMap[oldBucket]
+          return { surfaces, activeSurfaceIdBySession: nextMap }
+        })
+      },
 
       togglePinSurface: (id) => {
         let nextPinned: boolean | undefined

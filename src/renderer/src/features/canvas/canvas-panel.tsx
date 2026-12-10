@@ -254,9 +254,29 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
 
   const mountLocalMediaPaths = async (paths: string[]) => {
     const registered: Array<{ absPath: string; fileName: string; mediaKind: 'audio' | 'video' | 'image' }> = []
+    const ws = getActiveCanvasWorkspaceRoot()
+    const sessionFile = historySessionFile ?? getActiveCanvasSessionFile()
     for (const filePath of paths) {
+      const inferred = inferMediaKindFromPath(filePath)
+      if (inferred === 'image') {
+        const ingested = await ipcClient.invoke('canvas.asset.ingestFile', {
+          filePath,
+          sessionFile,
+          workspaceRoot: ws,
+        })
+        if (ingested?.ok && typeof ingested.assetPath === 'string') {
+          registered.push({
+            absPath: ingested.assetPath,
+            fileName: String(ingested.fileName || filePath.split(/[\\/]/).pop() || 'image'),
+            mediaKind: 'image',
+          })
+          continue
+        }
+      }
       const res = await ipcClient.invoke('canvas.media.register', {
         filePath,
+        workspaceRoot: ws,
+        sessionFile,
         trustScope: 'user',
       })
       if (res?.ok && typeof res.absPath === 'string' && res.mediaKind) {

@@ -3,6 +3,8 @@ package dev.pi.remote.app.data
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import dev.pi.remote.crypto.KeyPair
+import dev.pi.remote.protocol.CanvasBoardBg
+import dev.pi.remote.protocol.CanvasBoardSnapshot
 import dev.pi.remote.protocol.CanvasPatchBody
 import dev.pi.remote.protocol.CapabilityRow
 import dev.pi.remote.protocol.ModelListResult
@@ -172,6 +174,9 @@ data class CanvasOutboxEntry(
     val boardId: String,
     val patch: CanvasPatchBody,
     val createdAt: Long,
+    /** Non-null when this board was created locally while offline/connecting and must be created on host first. */
+    val createTitle: String? = null,
+    val createBackground: CanvasBoardBg? = null,
 )
 
 @Serializable
@@ -232,6 +237,34 @@ class TimelineCache(private val root: File) {
 
     fun removeTimeline(hostId: String, key: String) {
         runCatching { File(hostDir(hostId), "turns/${name(key)}.json").delete() }
+    }
+
+    // ── Local-First Per-Session Canvas Board Cache ──
+
+    private fun canvasSessionDir(hostId: String, sessionKey: String): File =
+        File(hostDir(hostId), "canvas/${name(sessionKey)}")
+
+    private fun safeBoardFileName(boardId: String): String =
+        boardId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(80).ifEmpty { "board" }
+
+    fun loadCanvasBoards(hostId: String, sessionKey: String): List<CanvasBoardSnapshot> {
+        val dir = canvasSessionDir(hostId, sessionKey)
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return emptyList()
+        return files.mapNotNull { f ->
+            runCatching { RemoteJson.decodeFromString(CanvasBoardSnapshot.serializer(), f.readText()) }.getOrNull()
+        }.sortedByDescending { it.updatedAt }
+    }
+
+    fun saveCanvasBoard(hostId: String, sessionKey: String, board: CanvasBoardSnapshot) {
+        val dir = canvasSessionDir(hostId, sessionKey)
+        write(
+            File(dir, "${safeBoardFileName(board.id)}.json"),
+            RemoteJson.encodeToString(CanvasBoardSnapshot.serializer(), board),
+        )
+    }
+
+    fun removeCanvasBoard(hostId: String, sessionKey: String, boardId: String) {
+        runCatching { File(canvasSessionDir(hostId, sessionKey), "${safeBoardFileName(boardId)}.json").delete() }
     }
 
     private fun pruneTimelines(turnsDir: File) {

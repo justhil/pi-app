@@ -87,7 +87,7 @@ describe('canvas-stroke-engine (1-Euro stabilizer, kinematic prediction, multi-b
 
     // Taper brush tapers smoothly from thick head to thin tip
     const taperRib = buildStrokeRibbon({ tool: 'pen', brush: 'taper', size: 8, points: broadPts, hasRealPressure: true })
-    expect(taperRib.halfWidths[2]).toBeGreaterThan(taperRib.halfWidths[22] * 2.2)
+    expect(taperRib.halfWidths[2]).toBeGreaterThan(taperRib.halfWidths[taperRib.pointCount - 3] * 2.2)
 
     // Fineliner holds exact uniform half-width regardless of pressure swings
     const variedPressurePts: CanvasInkPoint[] = Array.from({ length: 16 }, (_, i) => [i * 6, 20, (i % 3) * 0.4 + 0.1])

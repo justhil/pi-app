@@ -26,6 +26,7 @@ import dev.pi.remote.protocol.Base64Url
 import dev.pi.remote.protocol.CapabilityRow
 import dev.pi.remote.protocol.CanvasAssetUploadResult
 import dev.pi.remote.protocol.CanvasBoardBg
+import dev.pi.remote.protocol.CanvasBoardSnapshot
 import dev.pi.remote.protocol.CanvasCaptureRequestEvent
 import dev.pi.remote.protocol.CanvasCloseResult
 import dev.pi.remote.protocol.CanvasCreateResult
@@ -1035,8 +1036,63 @@ class RemoteRepository(
     suspend fun toolDetail(key: String, toolCallId: String): ToolDetailResult? = runCatching { api?.toolDetail(key, toolCallId) }.getOrNull()
     suspend fun createSession(projectId: String, caps: List<String>?): String? = runCatching { api?.create(projectId, caps)?.sessionKey }.getOrNull()
 
-    val canWrite: Boolean get() = (hello?.role ?: _active.value?.role) == "operator"
+    // Default to writable while connecting/offline unless host explicitly assigned read-only `viewer` role
+    val canWrite: Boolean get() = (hello?.role ?: _active.value?.role ?: "operator") != "viewer"
     val supportsCanvas: Boolean get() = hello?.features?.contains("canvas") != false
+
+    // ── Local-First Per-Session Canvas Snapshot Cache ──
+
+    suspend fun loadLocalCanvasBoards(sessionKey: String): List<CanvasBoardSnapshot> {
+        val hostId = _active.value?.hostId ?: return emptyList()
+        return withContext(Dispatchers.IO) { cache.loadCanvasBoards(hostId, sessionKey) }
+    }
+
+    fun saveLocalCanvasBoard(sessionKey: String, board: CanvasBoardSnapshot) {
+        val hostId = _active.value?.hostId ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching { cache.saveCanvasBoard(hostId, sessionKey, board) }
+        }
+    }
+
+    fun removeLocalCanvasBoard(sessionKey: String, boardId: String) {
+        val hostId = _active.value?.hostId ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching { cache.removeCanvasBoard(hostId, sessionKey, boardId) }
+        }
+    }
+
+    /**
+     * Queue creation of a locally-created board (e.g. drawn while connecting/offline) so it
+     * automatically materializes on Desktop `CanvasHub` as soon as the encrypted link comes up.
+     */
+    fun enqueueCanvasCreate(sessionKey: String, board: CanvasBoardSnapshot) {
+        saveLocalCanvasBoard(sessionKey, board)
+        val opId = "create-${board.id}-${UUID.randomUUID().toString().take(8)}"
+        val entry = CanvasOutboxEntry(
+            id = opId,
+            sessionKey = sessionKey,
+            boardId = board.id,
+            patch = CanvasPatchBody(
+                opId = opId,
+                actor = "mobile",
+                title = board.title,
+                background = board.background,
+                upsertNodes = board.nodes.takeIf { it.isNotEmpty() },
+                upsertStrokes = board.strokes.takeIf { it.isNotEmpty() },
+                upsertPages = board.pages?.takeIf { it.isNotEmpty() },
+            ),
+            createdAt = System.currentTimeMillis(),
+            createTitle = board.title,
+            createBackground = board.background,
+        )
+        setCanvasOutbox(_canvasOutbox.value + entry)
+        if (conn?.isReady == true) {
+            canvasFlushJob?.cancel()
+            canvasFlushJob = scope.launch(Dispatchers.Default) { drainCanvasOutbox() }
+        } else {
+            retry()
+        }
+    }
 
     // ── Spatial Canvas Sync & Assets ──
 
@@ -1156,10 +1212,16 @@ class RemoteRepository(
                 // Coalesce all contiguous queued patches targeting the exact same (sessionKey, boardId)
                 val batchIds = HashSet<String>()
                 val batchPatches = ArrayList<CanvasPatchBody>()
+                var pendingCreateTitle: String? = null
+                var pendingCreateBg: CanvasBoardBg? = null
                 for (item in list) {
                     if (item.sessionKey == head.sessionKey && item.boardId == head.boardId && batchPatches.size < 64) {
                         batchIds += item.id
                         batchPatches += item.patch
+                        if (pendingCreateTitle == null && item.createTitle != null) {
+                            pendingCreateTitle = item.createTitle
+                            pendingCreateBg = item.createBackground
+                        }
                     } else {
                         break
                     }
@@ -1167,13 +1229,55 @@ class RemoteRepository(
                 val mergedPatch = CanvasPatchCoalescer.merge(batchPatches, mergedOpId = batchPatches.last().opId) ?: break
 
                 try {
-                    val ack = a.canvasPatch(head.sessionKey, head.boardId, mergedPatch)
-                    setCanvasOutbox(_canvasOutbox.value.filterNot { it.id in batchIds })
-                    _canvasEvents.tryEmit(RemoteCanvasEvent.PatchAcked(head.boardId, ack.epoch, ack.seq))
+                    if (pendingCreateTitle != null) {
+                        val created = a.canvasCreate(
+                            sessionKey = head.sessionKey,
+                            title = pendingCreateTitle,
+                            boardId = head.boardId,
+                            background = pendingCreateBg ?: mergedPatch.background,
+                            nodes = mergedPatch.upsertNodes,
+                            pages = mergedPatch.upsertPages,
+                            strokes = mergedPatch.upsertStrokes,
+                        )
+                        setCanvasOutbox(_canvasOutbox.value.filterNot { it.id in batchIds })
+                        _canvasEvents.tryEmit(RemoteCanvasEvent.PatchAcked(head.boardId, created.epoch, created.seq))
+                    } else {
+                        val ack = a.canvasPatch(head.sessionKey, head.boardId, mergedPatch)
+                        setCanvasOutbox(_canvasOutbox.value.filterNot { it.id in batchIds })
+                        _canvasEvents.tryEmit(RemoteCanvasEvent.PatchAcked(head.boardId, ack.epoch, ack.seq))
+                    }
                 } catch (_: HostConnection.ConnectionLost) {
                     break
                 } catch (e: HostConnection.CallException) {
                     if (e.retryable) break
+                    // If host says `not_found` for a locally cached offline board, materialize it on host seamlessly!
+                    val isNotFound = e.message?.contains("not found", ignoreCase = true) == true
+                    if (isNotFound) {
+                        val hostId = _active.value?.hostId
+                        val localSnap = if (hostId != null) {
+                            withContext(Dispatchers.IO) {
+                                cache.loadCanvasBoards(hostId, head.sessionKey).firstOrNull { it.id == head.boardId }
+                            }
+                        } else null
+                        if (localSnap != null) {
+                            val recovered = runCatching {
+                                a.canvasCreate(
+                                    sessionKey = head.sessionKey,
+                                    title = localSnap.title,
+                                    boardId = localSnap.id,
+                                    background = localSnap.background,
+                                    nodes = localSnap.nodes.takeIf { it.isNotEmpty() },
+                                    pages = localSnap.pages?.takeIf { it.isNotEmpty() },
+                                    strokes = localSnap.strokes.takeIf { it.isNotEmpty() },
+                                )
+                            }.getOrNull()
+                            if (recovered != null) {
+                                setCanvasOutbox(_canvasOutbox.value.filterNot { it.id in batchIds })
+                                _canvasEvents.tryEmit(RemoteCanvasEvent.PatchAcked(head.boardId, recovered.epoch, recovered.seq))
+                                continue
+                            }
+                        }
+                    }
                     // Non-retryable error (e.g. board deleted on desktop): drop stale batch so queue doesn't jam
                     setCanvasOutbox(_canvasOutbox.value.filterNot { it.id in batchIds })
                     _notices.tryEmit(e.message ?: "canvas sync skipped")

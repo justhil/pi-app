@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, extname, isAbsolute, relative, resolve } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { dialog, protocol } from 'electron'
@@ -9,6 +9,11 @@ import type { CanvasMediaKind } from '@shared/canvas-types'
 import { wslPathToWindows } from '@shared/wsl-path'
 import { getAgentRuntimeConfig } from '../wsl/runtime-config'
 import { resolvePathUnderWorkspace } from '../workspace-fs'
+import {
+  getCanvasSessionsRoot,
+  parseCanvasAssetUri,
+  sessionScopeSlug,
+} from './canvas-assets'
 import { getMainWindow } from '../window'
 
 export const CANVAS_MEDIA_SCHEME = 'pi-canvas-media'
@@ -186,53 +191,79 @@ export interface RegisterCanvasMediaResult {
 export async function registerCanvasMediaPath(req: {
   filePath: string
   workspaceRoot?: string | null
+  sessionFile?: string | null
+  referencedPaths?: ReadonlySet<string>
+  allowAnySession?: boolean
+  sessionsRoot?: string
   trustScope?: 'user' | 'ai'
 }): Promise<RegisterCanvasMediaResult> {
   const trustScope = req.trustScope ?? 'ai'
-  const normalized = normalizeMediaInputPath(req.filePath)
-  if (!normalized) return { ok: false, error: 'empty_path' }
+  const rawInput = String(req.filePath || '').trim()
+  if (!rawInput) return { ok: false, error: 'empty_path' }
 
   let realTarget: string
-  const root = String(req.workspaceRoot ?? '').trim()
-  if (!isAbsolute(normalized)) {
-    if (!root) return { ok: false, error: 'missing_workspace_root' }
-    const resolved = await resolvePathUnderWorkspace(root, normalized)
-    if (!resolved.ok) return { ok: false, error: resolved.error }
-    realTarget = resolved.abs
-  } else {
-    try {
-      realTarget = await realpath(resolve(normalized))
-    } catch {
+  const parsedAssetUri = parseCanvasAssetUri(rawInput)
+  if (parsedAssetUri) {
+    const callerScope = sessionScopeSlug(req.sessionFile)
+    const scopeMatches = parsedAssetUri.scope === callerScope
+    const explicitlyReferenced = Boolean(req.referencedPaths?.has(rawInput))
+    if (!scopeMatches && !explicitlyReferenced && !req.allowAnySession) {
+      return { ok: false, error: 'outside_allowed_roots' }
+    }
+    const scopeDir = join(getCanvasSessionsRoot(req.sessionsRoot), parsedAssetUri.scope, 'assets')
+    const [scopeDirReal, targetReal] = await Promise.all([
+      realpath(scopeDir).catch(() => null),
+      realpath(join(scopeDir, parsedAssetUri.fileName)).catch(() => null),
+    ])
+    if (!scopeDirReal || !targetReal || !isInsideRoot(scopeDirReal, targetReal)) {
       return { ok: false, error: 'file_not_found' }
+    }
+    realTarget = targetReal
+  } else {
+    const normalized = normalizeMediaInputPath(rawInput)
+    if (!normalized) return { ok: false, error: 'empty_path' }
+
+    const root = String(req.workspaceRoot ?? '').trim()
+    if (!isAbsolute(normalized)) {
+      if (!root) return { ok: false, error: 'missing_workspace_root' }
+      const resolved = await resolvePathUnderWorkspace(root, normalized)
+      if (!resolved.ok) return { ok: false, error: resolved.error }
+      realTarget = resolved.abs
+    } else {
+      try {
+        realTarget = await realpath(resolve(normalized))
+      } catch {
+        return { ok: false, error: 'file_not_found' }
+      }
+    }
+
+    if (trustScope === 'ai' && !userApprovedRealPaths.has(realTarget)) {
+      const allowedCandidates = [
+        root,
+        tmpdir(),
+        resolve(homedir(), '.pi'),
+        resolve(homedir(), 'Downloads'),
+        resolve(homedir(), 'Desktop'),
+        resolve(homedir(), 'Pictures'),
+        resolve(homedir(), 'Music'),
+        resolve(homedir(), 'Videos'),
+      ].filter(Boolean)
+
+      const allowedRoots: string[] = []
+      for (const candidateRoot of allowedCandidates) {
+        try {
+          allowedRoots.push(await realpath(candidateRoot))
+        } catch {
+          /* ignore missing OS folder */
+        }
+      }
+      const allowed = allowedRoots.some((allowedRoot) => isInsideRoot(allowedRoot, realTarget))
+      if (!allowed) return { ok: false, error: 'outside_allowed_roots' }
     }
   }
 
   const format = detectCanvasMediaFormat(realTarget)
   if (!format) return { ok: false, error: 'unsupported_media_type' }
-
-  if (trustScope === 'ai' && !userApprovedRealPaths.has(realTarget)) {
-    const allowedCandidates = [
-      root,
-      tmpdir(),
-      resolve(homedir(), '.pi'),
-      resolve(homedir(), 'Downloads'),
-      resolve(homedir(), 'Desktop'),
-      resolve(homedir(), 'Pictures'),
-      resolve(homedir(), 'Music'),
-      resolve(homedir(), 'Videos'),
-    ].filter(Boolean)
-
-    const allowedRoots: string[] = []
-    for (const candidateRoot of allowedCandidates) {
-      try {
-        allowedRoots.push(await realpath(candidateRoot))
-      } catch {
-        /* ignore missing OS folder */
-      }
-    }
-    const allowed = allowedRoots.some((allowedRoot) => isInsideRoot(allowedRoot, realTarget))
-    if (!allowed) return { ok: false, error: 'outside_allowed_roots' }
-  }
 
   let info: Awaited<ReturnType<typeof stat>>
   try {

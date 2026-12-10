@@ -25,6 +25,8 @@ import {
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { isCanvasPopoutWindowMode } from './canvas-bridge'
+import { useCanvasStore } from './canvas-store'
 
 // ── Global Canvas Media Playback Mutex (never play two tracks over each other) ──
 
@@ -132,7 +134,14 @@ export function useCanvasMediaUrl(opts: {
   trustScope?: 'user' | 'ai'
   versionTag?: number
 }): CanvasMediaRegistrationState {
-  const workspaceRoot = useUIStore((s) => s.currentWorkspace)
+  const uiWorkspaceRoot = useUIStore((s) => s.currentWorkspace)
+  const uiSessionFile = useUIStore((s) => s.historySessionFile)
+  const mirroredWorkspaceRoot = useCanvasStore((s) => s.mirroredWorkspaceRoot)
+  const mirroredSessionFile = useCanvasStore((s) => s.mirroredSessionFile)
+  const showAllSessions = useCanvasStore((s) => s.showAllSessions)
+  const popout = isCanvasPopoutWindowMode()
+  const workspaceRoot = popout ? mirroredWorkspaceRoot : uiWorkspaceRoot
+  const sessionFile = popout ? mirroredSessionFile : uiSessionFile
   const [nonce, setNonce] = useState(0)
   const [state, setState] = useState<Omit<CanvasMediaRegistrationState, 'reload'>>(() => ({
     url: opts.src ?? '',
@@ -158,6 +167,8 @@ export function useCanvasMediaUrl(opts: {
       .invoke('canvas.media.register', {
         filePath,
         workspaceRoot: workspaceRoot || null,
+        sessionFile: sessionFile || null,
+        allowAnySession: showAllSessions,
         trustScope: opts.trustScope ?? 'ai',
       })
       .then((res) => {
@@ -196,7 +207,7 @@ export function useCanvasMediaUrl(opts: {
     return () => {
       cancelled = true
     }
-  }, [opts.filePath, opts.src, opts.trustScope, opts.versionTag, workspaceRoot, nonce])
+  }, [opts.filePath, opts.src, opts.trustScope, opts.versionTag, workspaceRoot, sessionFile, showAllSessions, nonce])
 
   return { ...state, reload }
 }

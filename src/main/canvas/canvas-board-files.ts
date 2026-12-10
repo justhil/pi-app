@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import type { BrowserWindow, OpenDialogOptions, SaveDialogOptions } from 'electron'
 import type { CanvasBoardDocumentV1, CanvasBoardPayload } from '@shared/canvas-types'
+import { getCanvasSessionsRoot, sessionScopeSlug } from './canvas-assets'
 import { resolveCanvasFilePath } from './canvas-file-service'
 import { resolvePathUnderWorkspace } from '../workspace-fs'
 import { getMainWindow } from '../window'
@@ -51,21 +52,46 @@ function ensureCanvasExtension(filePath: string): string {
 export function defaultCanvasBoardFilePath(input: {
   id: string
   title: string
+  sessionFile?: string | null
   workspaceRoot?: string | null
+  sessionsRoot?: string
 }): string {
   const fileName = `${sanitizeSlug(input.title)}-${shortStableId(input.id)}.canvas.json`
-  const ws = String(input.workspaceRoot ?? '').trim()
-  if (ws) {
-    return join(resolve(ws), '.pi-canvas', fileName)
+  const scope = sessionScopeSlug(input.sessionFile)
+  return join(getCanvasSessionsRoot(input.sessionsRoot), scope, 'boards', fileName)
+}
+
+/** Delete a board file ONLY if it resides inside the managed `~/.pi/desktop/canvas-sessions/` storage root. */
+export async function deleteManagedCanvasBoardFile(
+  filePath: string | null | undefined,
+  sessionsRoot?: string,
+): Promise<boolean> {
+  const raw = String(filePath ?? '').trim()
+  if (!raw || !isAbsolute(raw)) return false
+  const root = getCanvasSessionsRoot(sessionsRoot)
+  const [rootReal, targetReal] = await Promise.all([
+    realpath(root).catch(() => null),
+    realpath(raw).catch(() => null),
+  ])
+  if (!rootReal || !targetReal) return false
+  const c = process.platform === 'win32' ? targetReal.toLowerCase() : targetReal
+  const p = (process.platform === 'win32' ? rootReal.toLowerCase() : rootReal).replace(/[\\/]+$/, '')
+  if (c !== p && !c.startsWith(p + sep) && !c.startsWith(p + '/')) return false
+  try {
+    await unlink(targetReal)
+    return true
+  } catch {
+    return false
   }
-  return join(FALLBACK_DIR, fileName)
 }
 
 async function resolveSavePath(input: {
   filePath?: string | null
   id: string
   title: string
+  sessionFile?: string | null
   workspaceRoot?: string | null
+  sessionsRoot?: string
 }): Promise<{ ok: true; abs: string } | { ok: false; error: string }> {
   const raw = String(input.filePath ?? '').trim()
   if (!raw) {
@@ -74,7 +100,9 @@ async function resolveSavePath(input: {
       abs: defaultCanvasBoardFilePath({
         id: input.id,
         title: input.title,
+        sessionFile: input.sessionFile,
         workspaceRoot: input.workspaceRoot,
+        sessionsRoot: input.sessionsRoot,
       }),
     }
   }
@@ -99,22 +127,28 @@ export async function saveCanvasBoardDocument(req: {
   subtitle?: string
   payload: CanvasBoardPayload
   filePath?: string | null
+  sessionFile?: string | null
   workspaceRoot?: string | null
+  sessionsRoot?: string
 }): Promise<{ ok: boolean; filePath?: string; bytes?: number; error?: string }> {
   const target = await resolveSavePath({
     filePath: req.filePath ?? req.payload.filePath,
     id: req.id,
     title: req.title,
+    sessionFile: req.sessionFile,
     workspaceRoot: req.workspaceRoot,
+    sessionsRoot: req.sessionsRoot,
   })
   if (!target.ok) return { ok: false, error: target.error }
 
   const abs = target.abs
-  const doc: CanvasBoardDocumentV1 = {
+  const doc: CanvasBoardDocumentV1 & { sessionFile?: string | null; workspaceRoot?: string | null } = {
     version: 1,
     id: req.id,
     title: req.title,
     ...(req.subtitle ? { subtitle: req.subtitle } : {}),
+    ...(req.sessionFile !== undefined ? { sessionFile: req.sessionFile } : {}),
+    ...(req.workspaceRoot !== undefined ? { workspaceRoot: req.workspaceRoot } : {}),
     updatedAt: Date.now(),
     payload: {
       ...req.payload,

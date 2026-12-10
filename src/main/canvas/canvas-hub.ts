@@ -26,8 +26,13 @@ import {
   type CanvasSurfacePayload,
 } from '@shared/canvas-types'
 import { sessionFilesEqual } from '@shared/session-file-key'
-import { isWslWindowsPath } from '@shared/wsl-path'
-import { collectReferencedBoardAssetPaths, readCanvasBoardAsset } from './canvas-assets'
+import {
+  collectReferencedBoardAssetPaths,
+  deleteManagedCanvasBoardFile,
+  gcUnusedSessionAssets,
+  migrateSessionAssetVault,
+  readCanvasBoardAsset,
+} from './canvas-assets'
 
 export interface CanvasToolExecutionResult {
   content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]
@@ -88,18 +93,19 @@ export type CanvasHubListener = (
     | { type: 'capture-request'; requestId: string; boardId: string; sessionFile?: string | null },
 ) => void
 
-function isSurfaceVisibleForSession(
+export function isSurfaceVisibleForSession(
   surface: Pick<CanvasSurface, 'pinned' | 'sessionFile'>,
   sessionFile: string | null | undefined,
 ): boolean {
   if (surface.pinned) return true
-  if (!surface.sessionFile) return true
+  if (!surface.sessionFile) return !sessionFile
   if (!sessionFile) return false
   return sessionFilesEqual(surface.sessionFile, sessionFile)
 }
 
 export interface CanvasHubOptions {
   indexPath?: string
+  sessionsRoot?: string
   persistToDisk?: boolean
   broadcastToElectron?: (event: CanvasEvent) => void
   headlessRasterizer?: (svg: string) => Promise<{ data: string; mimeType: 'image/png' } | null>
@@ -125,12 +131,14 @@ export class CanvasHub {
   >()
 
   private readonly indexPath: string
+  private readonly sessionsRoot?: string
   private readonly persistToDisk: boolean
   private readonly broadcastToElectron: (event: CanvasEvent) => void
   private readonly headlessRasterizer: (svg: string) => Promise<{ data: string; mimeType: 'image/png' } | null>
 
   constructor(opts: CanvasHubOptions = {}) {
     this.indexPath = opts.indexPath ?? DEFAULT_INDEX_PATH
+    this.sessionsRoot = opts.sessionsRoot
     this.persistToDisk = opts.persistToDisk ?? true
     this.broadcastToElectron =
       opts.broadcastToElectron ??
@@ -227,56 +235,8 @@ export class CanvasHub {
     }
   }
 
-  /** Discover existing `.pi-canvas/*.canvas.json` files in a workspace on first access so CLI/desktop boards appear on mobile too. */
-  async discoverWorkspaceBoards(workspaceRoot: string | null | undefined, sessionFile?: string | null): Promise<void> {
+  async discoverWorkspaceBoards(_workspaceRoot: string | null | undefined, _sessionFile?: string | null): Promise<void> {
     await this.ensureHydrated()
-    const ws = String(workspaceRoot ?? '').trim()
-    if (!ws || !this.persistToDisk) return
-    const key = process.platform === 'win32' ? ws.toLowerCase() : ws
-    if (this.discoveredWorkspaces.has(key)) return
-    this.discoveredWorkspaces.add(key)
-
-    if (isWslWindowsPath(ws)) {
-      const { awaitWslVm } = await import('../wsl/wsl-env')
-      await awaitWslVm()
-    }
-    const dir = join(resolve(ws), '.pi-canvas')
-    const names = await readdir(dir).catch(() => [] as string[])
-    let added = false
-    for (const name of names) {
-      if (!name.toLowerCase().endsWith('.canvas.json')) continue
-      const fullPath = join(dir, name)
-      const alreadyLoaded = [...this.surfaces.values()].some((s) => {
-        const fp = (s.payload as CanvasBoardPayload).filePath
-        return fp && resolve(fp) === resolve(fullPath)
-      })
-      if (alreadyLoaded) continue
-      const { openCanvasBoardDocument } = await import('./canvas-board-files')
-      const opened = await openCanvasBoardDocument({
-        filePath: fullPath,
-        workspaceRoot: ws,
-        allowAnyPath: true,
-      }).catch(() => null)
-      if (!opened?.ok || !opened.document) continue
-      const doc: CanvasBoardDocumentV1 = opened.document
-      if (this.surfaces.has(doc.id)) continue
-      this.workspaceByBoard.set(doc.id, ws)
-      this.surfaces.set(doc.id, {
-        id: doc.id,
-        title: doc.title,
-        subtitle: doc.subtitle,
-        kind: 'board',
-        payload: normalizeBoardPayload(doc.payload),
-        source: 'user',
-        pinned: false,
-        sessionFile: sessionFile ?? null,
-        createdAt: doc.updatedAt || Date.now(),
-        updatedAt: doc.updatedAt || Date.now(),
-      })
-      if (!this.activeSurfaceId) this.activeSurfaceId = doc.id
-      added = true
-    }
-    if (added) this.scheduleIndexPersist()
   }
 
   private scheduleBoardPersist(boardId: string): void {
@@ -306,7 +266,9 @@ export class CanvasHub {
       subtitle: surface.subtitle,
       payload,
       filePath: payload.filePath ?? null,
+      sessionFile: surface.sessionFile ?? null,
       workspaceRoot: ws,
+      sessionsRoot: this.sessionsRoot,
     }).catch(() => null)
     if (saved?.ok && saved.filePath && payload.filePath !== saved.filePath) {
       payload.filePath = saved.filePath
@@ -448,7 +410,28 @@ export class CanvasHub {
     return this.workspaceByBoard.get(boardId) ?? null
   }
 
-  referencedAssetPathsForWorkspace(workspaceRoot: string | null | undefined): Set<string> {
+  isBoardAccessibleBySession(boardId: string, sessionFile?: string | null): boolean {
+    const s = this.surfaces.get(boardId)
+    if (!s) return false
+    return isSurfaceVisibleForSession(s, sessionFile)
+  }
+
+  referencedAssetPathsForSession(sessionFile?: string | null): Set<string> {
+    const out = new Set<string>()
+    for (const s of this.surfaces.values()) {
+      if (s.kind !== 'board') continue
+      if (!isSurfaceVisibleForSession(s, sessionFile)) continue
+      for (const p of collectReferencedBoardAssetPaths(s.payload as CanvasBoardPayload)) {
+        out.add(p)
+      }
+    }
+    return out
+  }
+
+  referencedAssetPathsForWorkspace(workspaceRoot: string | null | undefined, sessionFile?: string | null): Set<string> {
+    if (sessionFile !== undefined) {
+      return this.referencedAssetPathsForSession(sessionFile)
+    }
     const out = new Set<string>()
     const want = workspaceRoot ? resolve(workspaceRoot) : null
     for (const [id, s] of this.surfaces) {
@@ -460,6 +443,70 @@ export class CanvasHub {
       }
     }
     return out
+  }
+
+  async rebindSession(
+    fromSessionFile: string | null | undefined,
+    toSessionFile: string,
+    workspaceRoot?: string | null,
+  ): Promise<number> {
+    const target = toSessionFile.trim()
+    if (!target) return 0
+    const affected: CanvasSurface[] = []
+    for (const s of this.surfaces.values()) {
+      if (s.pinned) continue
+      const matches = fromSessionFile
+        ? Boolean(s.sessionFile && sessionFilesEqual(s.sessionFile, fromSessionFile))
+        : !s.sessionFile
+      if (matches) affected.push(s)
+    }
+    if (affected.length === 0) return 0
+
+    const rewrites = await migrateSessionAssetVault(fromSessionFile, target, this.sessionsRoot).catch(
+      () => new Map<string, string>(),
+    )
+    const rewriteUri = (u: string | undefined): string | undefined => (u ? (rewrites.get(u.trim()) ?? u) : u)
+
+    for (const s of affected) {
+      const oldFp = (s.payload as CanvasBoardPayload).filePath
+      const bp = s.payload as CanvasBoardPayload
+      const nextPayload: CanvasBoardPayload = {
+        ...bp,
+        filePath: undefined,
+        nodes: (bp.nodes ?? []).map((n) => ({
+          ...n,
+          filePath: rewriteUri(n.filePath),
+          compareFilePath: rewriteUri(n.compareFilePath),
+          poster: rewriteUri(n.poster),
+        })),
+        pages: bp.pages?.map((p) => ({
+          ...p,
+          backgroundFilePath: rewriteUri(p.backgroundFilePath),
+        })),
+      }
+      const nextSurface: CanvasSurface = {
+        ...s,
+        sessionFile: target,
+        payload: nextPayload,
+        updatedAt: Date.now(),
+      }
+      this.surfaces.set(s.id, nextSurface)
+      if (workspaceRoot) this.workspaceByBoard.set(s.id, workspaceRoot)
+      if (oldFp) void deleteManagedCanvasBoardFile(oldFp, this.sessionsRoot)
+      this.scheduleBoardPersist(s.id)
+    }
+
+    this.seq++
+    this.scheduleIndexPersist()
+    this.broadcastFullStateToElectron()
+    this.emit({
+      type: 'list-changed',
+      epoch: this.epoch,
+      seq: this.seq,
+      sessionFile: target,
+      workspaceRoot: workspaceRoot ?? null,
+    })
+    return affected.length
   }
 
   /** Seamless one-time migration / hydration of any surfaces still held in Renderer localStorage. */
@@ -773,12 +820,19 @@ export class CanvasHub {
     const existing = this.surfaces.get(boardId)
     if (!existing) return false
     const ws = this.workspaceByBoard.get(boardId) ?? null
+    const oldFilePath = (existing.payload as CanvasBoardPayload)?.filePath
+    const ownerSession = existing.sessionFile ?? null
     this.surfaces.delete(boardId)
+    this.workspaceByBoard.delete(boardId)
     this.viewersByBoard.delete(boardId)
     const timer = this.saveTimers.get(boardId)
     if (timer) {
       clearTimeout(timer)
       this.saveTimers.delete(boardId)
+    }
+    if (this.persistToDisk) {
+      if (oldFilePath) void deleteManagedCanvasBoardFile(oldFilePath, this.sessionsRoot)
+      void gcUnusedSessionAssets(ownerSession, this.referencedAssetPathsForSession(ownerSession), this.sessionsRoot)
     }
     if (this.activeSurfaceId === boardId) {
       const remaining = [...this.surfaces.keys()]
@@ -806,19 +860,32 @@ export class CanvasHub {
 
   clearNonPinned(scopeSessionFile?: string | null): string[] {
     const removed: string[] = []
+    const touchedSessions = new Set<string | null>()
     for (const [id, s] of this.surfaces) {
       if (s.pinned) continue
-      const inScope =
-        !scopeSessionFile || !s.sessionFile || sessionFilesEqual(s.sessionFile, scopeSessionFile)
+      const inScope = scopeSessionFile === undefined
+        ? true
+        : isSurfaceVisibleForSession(s, scopeSessionFile)
       if (inScope) {
+        const oldFilePath = (s.payload as CanvasBoardPayload)?.filePath
+        touchedSessions.add(s.sessionFile ?? null)
         this.surfaces.delete(id)
+        this.workspaceByBoard.delete(id)
         this.viewersByBoard.delete(id)
         const timer = this.saveTimers.get(id)
         if (timer) {
           clearTimeout(timer)
           this.saveTimers.delete(id)
         }
+        if (this.persistToDisk && oldFilePath) {
+          void deleteManagedCanvasBoardFile(oldFilePath, this.sessionsRoot)
+        }
         removed.push(id)
+      }
+    }
+    if (this.persistToDisk) {
+      for (const sf of touchedSessions) {
+        void gcUnusedSessionAssets(sf, this.referencedAssetPathsForSession(sf), this.sessionsRoot)
       }
     }
     if (removed.length > 0) {
@@ -910,8 +977,10 @@ export class CanvasHub {
     for (const refPath of refs) {
       const asset = await readCanvasBoardAsset({
         filePath: refPath,
+        sessionFile: surface.sessionFile ?? null,
         workspaceRoot: ws,
         referencedPaths: refs,
+        sessionsRoot: this.sessionsRoot,
       }).catch(() => null)
       if (asset && asset.mime.startsWith('image/')) {
         imageDataUrlsByPath[refPath] = `data:${asset.mime};base64,${Buffer.from(asset.bytes).toString('base64')}`

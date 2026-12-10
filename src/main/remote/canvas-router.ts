@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { nodeRect } from '@shared/canvas-board-engine'
+import { sessionFilesEqual } from '@shared/session-file-key'
 import type {
   CanvasBoardEdge,
   CanvasBoardNode,
@@ -224,17 +225,19 @@ function fromPatchWire(patch: CanvasPatchBodyWire): CanvasPatchOp {
 
 export class RemoteCanvasRouter {
   private readonly watchersByBoard = new Map<string, Set<HubClient>>()
-  private readonly listSubscribers = new Set<HubClient>()
+  private readonly listSubscribers = new Map<HubClient, string>()
   private readonly unsubHub: () => void
   private readonly fallbackAssetsDir?: string
+  private readonly sessionsRoot?: string
   private currentPatchOriginClientId: string | null = null
 
   constructor(
     readonly hub: CanvasHub,
     private readonly sessionHub: SessionHub,
-    opts: { fallbackAssetsDir?: string } = {},
+    opts: { fallbackAssetsDir?: string; sessionsRoot?: string } = {},
   ) {
     this.fallbackAssetsDir = opts.fallbackAssetsDir
+    this.sessionsRoot = opts.sessionsRoot
     this.unsubHub = hub.subscribe((ev) => {
       if (ev.type === 'patch') {
         const subs = this.watchersByBoard.get(ev.boardId)
@@ -246,16 +249,17 @@ export class RemoteCanvasRouter {
           updatedAt: Math.round(ev.surface.updatedAt),
           activePeerCount: ev.activePeerCount,
           patch: toPatchWire(ev.patch),
-          // Include full board snapshot when legacy/complex AI patches modified nodes via payloadPatch/autoLayout
           ...(ev.patch.payloadPatch || ev.patch.autoLayout ? { board: toBoardSnapshotWire(ev.surface) } : {}),
         }
         for (const client of subs) {
-          // Local-first: do not echo a client's own patch back over its local high-fidelity stroke state
           if (client.id === this.currentPatchOriginClientId) continue
           client.sendEvent('canvas.patch', payload)
         }
       } else if (ev.type === 'list-changed') {
-        for (const client of this.listSubscribers) {
+        for (const [client, subscribedSessionFile] of this.listSubscribers) {
+          if (ev.sessionFile && subscribedSessionFile && !sessionFilesEqual(ev.sessionFile, subscribedSessionFile)) {
+            continue
+          }
           client.sendEvent('canvas.listChanged', {
             epoch: ev.epoch,
             seq: ev.seq,
@@ -323,7 +327,7 @@ export class RemoteCanvasRouter {
   ): Promise<{ epoch: string; seq: number; activeBoardId?: string; boards: CanvasSummaryWire[] }> {
     const { entry, projectId } = await this.sessionHub.authorize(sessionKey)
     await this.hub.discoverWorkspaceBoards(projectId, entry.sessionFile)
-    this.listSubscribers.add(client)
+    this.listSubscribers.set(client, entry.sessionFile)
 
     const snap = this.hub.getSnapshot()
     const visible = this.hub.listForSession(entry.sessionFile, allSessions)
@@ -364,6 +368,9 @@ export class RemoteCanvasRouter {
   ): Promise<CanvasOpenResultWire> {
     const { entry, projectId } = await this.sessionHub.authorize(sessionKey)
     await this.hub.discoverWorkspaceBoards(projectId, entry.sessionFile)
+    if (!this.hub.isBoardAccessibleBySession(boardId, entry.sessionFile)) {
+      throw new RpcFail('not_found', `board "${boardId}" not found`)
+    }
 
     let set = this.watchersByBoard.get(boardId)
     if (!set) {
@@ -371,7 +378,7 @@ export class RemoteCanvasRouter {
       this.watchersByBoard.set(boardId, set)
     }
     set.add(client)
-    this.listSubscribers.add(client)
+    this.listSubscribers.set(client, entry.sessionFile)
     this.hub.watchBoard(client.id, boardId)
 
     const opened = this.hub.openBoard(boardId, cursor ?? null)
@@ -468,7 +475,7 @@ export class RemoteCanvasRouter {
       this.watchersByBoard.set(surface.id, set)
     }
     set.add(client)
-    this.listSubscribers.add(client)
+    this.listSubscribers.set(client, entry.sessionFile)
     this.hub.watchBoard(client.id, surface.id)
 
     return {
@@ -484,7 +491,10 @@ export class RemoteCanvasRouter {
     boardId: string,
     patchBody: CanvasPatchBodyWire,
   ): Promise<{ epoch: string; seq: number; updatedAt: number; duplicate?: boolean }> {
-    const { projectId } = await this.sessionHub.authorize(sessionKey)
+    const { entry, projectId } = await this.sessionHub.authorize(sessionKey)
+    if (!this.hub.isBoardAccessibleBySession(boardId, entry.sessionFile)) {
+      throw new RpcFail('not_found', `board "${boardId}" not found`)
+    }
     this.currentPatchOriginClientId = client.id
     let applied: ReturnType<CanvasHub['applyPatch']>
     try {
@@ -511,6 +521,9 @@ export class RemoteCanvasRouter {
       return { removed: this.hub.clearNonPinned(entry.sessionFile) }
     }
     if (!boardId) throw new RpcFail('bad_request', 'provide boardId or clearNonPinned: true')
+    if (!this.hub.isBoardAccessibleBySession(boardId, entry.sessionFile)) {
+      throw new RpcFail('not_found', `board "${boardId}" not found`)
+    }
     const ok = this.hub.removeSurface(boardId)
     return { removed: ok ? [boardId] : [] }
   }
@@ -521,7 +534,7 @@ export class RemoteCanvasRouter {
     mime: string,
     dataBase64: string,
   ): Promise<{ assetPath: string; sha256: string; size: number; mime: string }> {
-    const { projectId } = await this.sessionHub.authorize(sessionKey)
+    const { entry, projectId } = await this.sessionHub.authorize(sessionKey)
     const bytes = Buffer.from(dataBase64, 'base64')
     if (!bytes.length) throw new RpcFail('bad_request', 'empty asset')
     if (bytes.length > CANVAS_ASSET_MAX_BYTES) throw new RpcFail('bad_request', 'asset exceeds 16 MB limit')
@@ -529,7 +542,9 @@ export class RemoteCanvasRouter {
       bytes,
       mime,
       name,
+      sessionFile: entry.sessionFile,
       workspaceRoot: projectId,
+      sessionsRoot: this.sessionsRoot,
       fallbackAssetsDir: this.fallbackAssetsDir,
     })
     return {
@@ -541,12 +556,14 @@ export class RemoteCanvasRouter {
   }
 
   async getAsset(sessionKey: string, filePath: string): Promise<{ mime: string; data: string }> {
-    const { projectId } = await this.sessionHub.authorize(sessionKey)
-    const referenced = this.hub.referencedAssetPathsForWorkspace(projectId)
+    const { entry, projectId } = await this.sessionHub.authorize(sessionKey)
+    const referenced = this.hub.referencedAssetPathsForSession(entry.sessionFile)
     const loaded = await readCanvasBoardAsset({
       filePath,
+      sessionFile: entry.sessionFile,
       workspaceRoot: projectId,
       referencedPaths: referenced,
+      sessionsRoot: this.sessionsRoot,
     })
     if (!loaded) throw new RpcFail('not_found', 'canvas asset not found or unauthorized')
     return {

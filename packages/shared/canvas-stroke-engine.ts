@@ -22,15 +22,14 @@ export interface StabilizePresetSpec {
 
 export const STABILIZE_PRESETS: readonly StabilizePresetSpec[] = [
   { level: 0, label: '关', trailDp: 0, crossoverDpPerS: 0 },
-  { level: 1, label: '轻', trailDp: 5.5, crossoverDpPerS: 2 * Math.PI * 11.0 },
-  { level: 2, label: '稳', trailDp: 12.0, crossoverDpPerS: 2 * Math.PI * 9.0 },
-  { level: 3, label: '强', trailDp: 20.0, crossoverDpPerS: 2 * Math.PI * 7.0 },
+  { level: 1, label: '轻', trailDp: 1.4, crossoverDpPerS: 2 * Math.PI * 14.0 },
+  { level: 2, label: '稳', trailDp: 3.2, crossoverDpPerS: 2 * Math.PI * 11.0 },
+  { level: 3, label: '强', trailDp: 6.5, crossoverDpPerS: 2 * Math.PI * 8.5 },
 ] as const
 
 /**
  * Pulled-string ("Lazy Brush") filter adapted from dulnan/lazy-brush (MIT).
- * Eliminates 60–125 Hz discrete integer-pixel stair-stepping on desktop mice and trackpads:
- * the brush moves only when the pointer pulls its virtual string taut (`distance > radiusWorld`).
+ * Only engaged at Level 3 (`强`) so Levels 1 & 2 NEVER introduce a deadzone that eats small handwritten strokes.
  */
 export class LazyStringFilter {
   x = 0
@@ -40,10 +39,9 @@ export class LazyStringFilter {
   constructor(readonly radiusWorld: number) {}
 
   static forLevel(level: StabilizeLevel, dpPerWorldUnit: number, isCoarseMouse = false): LazyStringFilter | null {
-    if (level <= 0) return null
-    const baseDp = level === 1 ? 1.6 : level === 2 ? 3.8 : 6.8
-    const effDp = isCoarseMouse ? baseDp * 1.25 : baseDp * 0.65
-    const r = effDp / Math.max(0.05, dpPerWorldUnit)
+    if (level < 3) return null
+    const baseDp = isCoarseMouse ? 2.4 : 1.5
+    const r = baseDp / Math.max(0.05, dpPerWorldUnit)
     return r > 0.15 ? new LazyStringFilter(r) : null
   }
 
@@ -786,7 +784,7 @@ export function buildStrokeRibbon(
   const smoothScale = Math.max(0.15, opts?.smoothScale ?? 1.0)
   const pts =
     !rawMode && !stroke.straight && stroke.points.length >= 4
-      ? densifyCentripetalCatmullRom(stroke.points, 5.5 * smoothScale, 3)
+      ? densifyCentripetalCatmullRom(stroke.points, 2.2 * smoothScale, 5)
       : stroke.points
   const n = pts.length
   if (n === 0) {
@@ -826,18 +824,45 @@ export function buildStrokeRibbon(
   }
 
   const shouldSmooth = !stroke.straight && !rawMode
-  const lambda = shouldSmooth ? SMOOTH_LEN * smoothScale : 0
-  const sx = shouldSmooth ? emaByArc(rawX, rawSteps, lambda) : rawX
-  const sy = shouldSmooth ? emaByArc(rawY, rawSteps, lambda) : rawY
-  if (finished && shouldSmooth && n >= 2) {
-    sx[n - 1] = rawX[n - 1]
-    sy[n - 1] = rawY[n - 1]
+  const lambda = shouldSmooth ? 1.8 * smoothScale : 0
+  let sx: Float64Array
+  let sy: Float64Array
+  if (shouldSmooth && n >= 3) {
+    // Curvature-preserving arc-length smoothing: smooths curves cleanly while preserving crisp corners (`> 38°`)
+    const baseSx = emaByArc(rawX, rawSteps, lambda)
+    const baseSy = emaByArc(rawY, rawSteps, lambda)
+    sx = new Float64Array(n)
+    sy = new Float64Array(n)
+    sx[0] = rawX[0]
+    sy[0] = rawY[0]
+    sx[n - 1] = finished ? rawX[n - 1] : baseSx[n - 1]
+    sy[n - 1] = finished ? rawY[n - 1] : baseSy[n - 1]
+    for (let i = 1; i < n - 1; i++) {
+      const ax = rawX[i] - rawX[i - 1]
+      const ay = rawY[i] - rawY[i - 1]
+      const bx = rawX[i + 1] - rawX[i]
+      const by = rawY[i + 1] - rawY[i]
+      const la = Math.hypot(ax, ay)
+      const lb = Math.hypot(bx, by)
+      let cornerBlend = 0
+      if (la > 1e-4 && lb > 1e-4) {
+        const cosA = Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb)))
+        if (cosA < 0.788) {
+          cornerBlend = Math.min(1, (0.788 - cosA) / 0.55)
+        }
+      }
+      sx[i] = baseSx[i] + (rawX[i] - baseSx[i]) * cornerBlend
+      sy[i] = baseSy[i] + (rawY[i] - baseSy[i]) * cornerBlend
+    }
+  } else {
+    sx = rawX
+    sy = rawY
   }
 
-  const sp = shouldSmooth ? emaByArc(rawP, rawSteps, lambda) : new Float64Array(rawP)
+  const sp = shouldSmooth ? emaByArc(rawP, rawSteps, Math.max(2.5, lambda * 1.5)) : new Float64Array(rawP)
   if (cfg.holdEnds && !isHighlighter && !rawMode) holdEndPressure(sp)
 
-  // Cumulative smoothed arc length & unit tangents
+  // Cumulative smoothed arc length & unit-sum bisector tangents (prevents normal twists on uneven steps)
   const smoothSteps = new Float64Array(n)
   const cumArc = new Float64Array(n)
   for (let i = 1; i < n; i++) {
@@ -851,10 +876,29 @@ export function buildStrokeRibbon(
   let lastTx = 1.0
   let lastTy = 0.0
   for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 1)
-    const b = Math.min(n - 1, i + 1)
-    const dx = sx[b] - sx[a]
-    const dy = sy[b] - sy[a]
+    let dx = 0
+    let dy = 0
+    if (i === 0) {
+      dx = sx[1] - sx[0]
+      dy = sy[1] - sy[0]
+    } else if (i === n - 1) {
+      dx = sx[n - 1] - sx[n - 2]
+      dy = sy[n - 1] - sy[n - 2]
+    } else {
+      const ax = sx[i] - sx[i - 1]
+      const ay = sy[i] - sy[i - 1]
+      const bx = sx[i + 1] - sx[i]
+      const by = sy[i + 1] - sy[i]
+      const la = Math.hypot(ax, ay)
+      const lb = Math.hypot(bx, by)
+      if (la > 1e-5 && lb > 1e-5) {
+        dx = ax / la + bx / lb
+        dy = ay / la + by / lb
+      } else {
+        dx = sx[i + 1] - sx[i - 1]
+        dy = sy[i + 1] - sy[i - 1]
+      }
+    }
     const len = Math.hypot(dx, dy)
     if (len > 1e-6) {
       lastTx = dx / len
@@ -920,11 +964,11 @@ export function buildStrokeRibbon(
     }
   }
 
-  // Optional speed-thinning channel (skipped in pure raw mode so raw hardware input stays untouched)
+  // Only apply synthetic speed thinning on explicit `speed` brush (avoids lumpy Catmull-Rom width blobs on `gel` mouse handwriting)
   const speedMult = new Float64Array(n)
   speedMult.fill(1.0)
-  if (!rawMode && (cfg.speedStrength > 0 || (!stroke.hasRealPressure && cfg.pressureEnabled && !cfg.taperEnabled))) {
-    const strength = cfg.speedStrength > 0 ? cfg.speedStrength : 0.42
+  if (!rawMode && cfg.speedStrength > 0) {
+    const strength = cfg.speedStrength
     // Assume ~8ms per sample when timestamps aren't stored so step length directly reflects velocity
     const rawF = new Float64Array(n)
     const tau = new Float64Array(n)
@@ -993,21 +1037,31 @@ export function buildStrokeRibbon(
   }
 
   const centerline = new Float32Array(n * 2)
-  const halfWidths = new Float32Array(n)
+  const rawHalfWidths = new Float64Array(n)
   const leftRail = new Float32Array(n * 2)
   const rightRail = new Float32Array(n * 2)
 
   for (let i = 0; i < n; i++) {
     const pEff =
-      cfg.pressureEnabled && stroke.hasRealPressure !== false
+      cfg.pressureEnabled && stroke.hasRealPressure === true
         ? rawMode
           ? sp[i]
           : logisticEase(sp[i])
-        : 1.0
+        : 0.72
     const m = cfg.pressureMinFactor
-    const wBase = baseWidth * (m + (1.0 - m) * pEff)
-    const hw = Math.max(0.35, (wBase * dirTerm[i] * speedMult[i] * taperMult[i]) / 2.0)
+    let wBase = baseWidth * (m + (1.0 - m) * pEff) * dirTerm[i] * speedMult[i] * taperMult[i]
+    if (!rawMode && !isHighlighter && stroke.hasRealPressure !== true && brushId === 'gel' && totalArc > baseWidth * 2) {
+      const startFrac = Math.min(1, cumArc[i] / Math.max(baseWidth * 1.6, 5.5))
+      const endFrac = Math.min(1, (totalArc - cumArc[i]) / Math.max(baseWidth * 1.8, 6.5))
+      wBase *= 0.74 + 0.26 * Math.min(startFrac, endFrac)
+    }
+    rawHalfWidths[i] = Math.max(0.35, wBase * 0.5)
+  }
 
+  const smoothHw = shouldSmooth && n >= 3 ? emaByArc(rawHalfWidths, smoothSteps, 5.5 * smoothScale) : rawHalfWidths
+  const halfWidths = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    const hw = smoothHw[i]
     const cx = sx[i]
     const cy = sy[i]
     const nx = -ty[i]

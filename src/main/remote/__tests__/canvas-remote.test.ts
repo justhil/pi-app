@@ -63,7 +63,7 @@ describe('RemoteGateway encrypted spatial Canvas sync', () => {
     const phoneA = await pairPhone('Tablet-Stylus')
     const phoneB = await pairPhone('Phone-Companion')
 
-    // 1. Upload a persistent exam page image asset into `<workspace>/.pi-canvas/assets/`
+    // 1. Upload a persistent exam page image asset into the session's managed asset vault (`canvas-asset://<scope>/...`)
     const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
     const uploaded = await phoneA.call('canvas.asset.upload', {
       sessionKey,
@@ -71,7 +71,7 @@ describe('RemoteGateway encrypted spatial Canvas sync', () => {
       mime: 'image/png',
       data: pngBase64,
     })
-    expect(uploaded.assetPath).toMatch(/^\.pi-canvas\/assets\/[0-9a-f]{16}-exam-q1\.png$/)
+    expect(uploaded.assetPath).toMatch(/^canvas-asset:\/\/s-[0-9a-f]{16}\/[0-9a-f]{16}-exam-q1\.png$/)
 
     // 2. Create paginated problem board on phoneA
     const created = await phoneA.call('canvas.create', {

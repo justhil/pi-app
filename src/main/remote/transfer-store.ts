@@ -159,11 +159,12 @@ export class RemoteTransferStore {
       }
     }
 
-    const { projectId } = await this.hub.authorize(entry.sessionKey!)
+    const { entry: sessEntry, projectId } = await this.hub.authorize(entry.sessionKey!)
     const saved = await saveCanvasBoardAsset({
       bytes: entry.buf,
       mime: entry.mime,
       name: entry.name,
+      sessionFile: sessEntry.sessionFile,
       workspaceRoot: projectId,
     })
     return {
@@ -190,10 +191,11 @@ export class RemoteTransferStore {
         cached = { bytes: file.bytes, mime: file.mime, expiresAt: this.now() + DOWNLOAD_CACHE_TTL_MS }
       } else {
         if (!p.sessionKey) throw new RpcFail('bad_request', 'sessionKey is required for canvasAsset download')
-        const { projectId } = await this.hub.authorize(p.sessionKey)
-        const referenced = this.canvas.hub.referencedAssetPathsForWorkspace(projectId)
+        const { entry: sessEntry, projectId } = await this.hub.authorize(p.sessionKey)
+        const referenced = this.canvas.hub.referencedAssetPathsForSession(sessEntry.sessionFile)
         const loaded = await readCanvasBoardAsset({
           filePath: p.path,
+          sessionFile: sessEntry.sessionFile,
           workspaceRoot: projectId,
           referencedPaths: referenced,
         })

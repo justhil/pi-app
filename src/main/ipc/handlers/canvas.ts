@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, clipboard } from 'electron'
 import { z } from 'zod'
 import { registerHandlerWithSchema } from '../registry'
 import { resolveCanvasToolFromRenderer } from '../../canvas/canvas-tool-bridge'
@@ -42,7 +42,7 @@ import {
 } from '../../canvas/media-protocol'
 import { getMainWindow } from '../../window'
 import { canvasHub } from '../../canvas/canvas-hub'
-import { saveCanvasBoardAsset } from '../../canvas/canvas-assets'
+import { ingestLocalFileAsCanvasAsset, saveCanvasBoardAsset } from '../../canvas/canvas-assets'
 import type {
   CanvasBoardPayload,
   CanvasEphemeralStrokeFrame,
@@ -153,6 +153,8 @@ const svgToPngSchema = z.object({
 const fileReadSchema = z.object({
   filePath: z.string().min(1).max(2048),
   workspaceRoot: z.string().max(2048).nullable().optional(),
+  sessionFile: z.string().max(2048).nullable().optional(),
+  allowAnySession: z.boolean().optional(),
   mode: z.enum(['auto', 'text', 'image']).optional(),
 })
 
@@ -170,6 +172,8 @@ const fileUnwatchSchema = z.object({
 const mediaRegisterSchema = z.object({
   filePath: z.string().min(1).max(2048),
   workspaceRoot: z.string().max(2048).nullable().optional(),
+  sessionFile: z.string().max(2048).nullable().optional(),
+  allowAnySession: z.boolean().optional(),
   trustScope: z.enum(['user', 'ai']).optional(),
 })
 
@@ -288,9 +292,13 @@ export function registerCanvasHandlers(): void {
   })
 
   registerHandlerWithSchema('ipc:canvas.file.read', fileReadSchema, async (req) => {
+    const referencedPaths = canvasHub.referencedAssetPathsForSession(req.sessionFile ?? null)
     return readCanvasFile({
       filePath: req.filePath,
       workspaceRoot: req.workspaceRoot,
+      sessionFile: req.sessionFile ?? null,
+      referencedPaths,
+      allowAnySession: req.allowAnySession,
       mode: req.mode,
     })
   })
@@ -395,9 +403,13 @@ export function registerCanvasHandlers(): void {
   })
 
   registerHandlerWithSchema('ipc:canvas.media.register', mediaRegisterSchema, async (req) => {
+    const referencedPaths = canvasHub.referencedAssetPathsForSession(req.sessionFile ?? null)
     return registerCanvasMediaPath({
       filePath: req.filePath,
       workspaceRoot: req.workspaceRoot,
+      sessionFile: req.sessionFile ?? null,
+      referencedPaths,
+      allowAnySession: req.allowAnySession,
       trustScope: req.trustScope,
     })
   })
@@ -429,9 +441,10 @@ export function registerCanvasHandlers(): void {
   registerHandlerWithSchema(
     'ipc:canvas.asset.put',
     z.object({
-      dataBase64: z.string().min(1).max(24_000_000),
+      dataBase64: z.string().min(1).max(34_000_000),
       mime: z.string().min(1).max(128),
       name: z.string().max(256).optional(),
+      sessionFile: z.string().max(2048).nullable().optional(),
       workspaceRoot: z.string().max(2048).nullable().optional(),
     }),
     async (req) => {
@@ -441,12 +454,70 @@ export function registerCanvasHandlers(): void {
           bytes,
           mime: req.mime,
           name: req.name,
+          sessionFile: req.sessionFile ?? null,
           workspaceRoot: req.workspaceRoot ?? null,
         })
         return { ok: true, ...saved }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
+    },
+  )
+
+  registerHandlerWithSchema(
+    'ipc:canvas.asset.ingestFile',
+    z.object({
+      filePath: z.string().min(1).max(2048),
+      sessionFile: z.string().max(2048).nullable().optional(),
+      workspaceRoot: z.string().max(2048).nullable().optional(),
+    }),
+    async (req) => {
+      try {
+        const saved = await ingestLocalFileAsCanvasAsset({
+          filePath: req.filePath,
+          sessionFile: req.sessionFile ?? null,
+          workspaceRoot: req.workspaceRoot ?? null,
+        })
+        return { ok: true, ...saved }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+
+  registerHandlerWithSchema('ipc:canvas.clipboard.readImage', adbEmptySchema, async () => {
+    try {
+      const img = clipboard.readImage()
+      if (!img || img.isEmpty()) return { ok: false, empty: true }
+      const size = img.getSize()
+      const png = img.toPNG()
+      if (!png || png.byteLength === 0) return { ok: false, empty: true }
+      return {
+        ok: true,
+        dataBase64: png.toString('base64'),
+        mime: 'image/png',
+        width: size.width,
+        height: size.height,
+      }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+
+  registerHandlerWithSchema(
+    'ipc:canvas.hub.rebindSession',
+    z.object({
+      fromSessionFile: z.string().max(2048).nullable().optional(),
+      toSessionFile: z.string().min(1).max(2048),
+      workspaceRoot: z.string().max(2048).nullable().optional(),
+    }),
+    async (req) => {
+      const rebound = await canvasHub.rebindSession(
+        req.fromSessionFile ?? null,
+        req.toSessionFile,
+        req.workspaceRoot ?? null,
+      )
+      return { ok: true, rebound }
     },
   )
 

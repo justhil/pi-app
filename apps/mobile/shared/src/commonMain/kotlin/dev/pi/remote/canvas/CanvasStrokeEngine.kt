@@ -34,9 +34,9 @@ object CanvasStrokeEngine {
         val crossoverDpPerS: Double,
     ) {
         OFF(0, "关", 0.0, 0.0),
-        LIGHT(1, "轻", 5.5, 2.0 * PI * 11.0),
-        BALANCED(2, "稳", 12.0, 2.0 * PI * 9.0),
-        STRONG(3, "强", 20.0, 2.0 * PI * 7.0),
+        LIGHT(1, "轻", 1.4, 2.0 * PI * 14.0),
+        BALANCED(2, "稳", 3.2, 2.0 * PI * 11.0),
+        STRONG(3, "强", 6.5, 2.0 * PI * 8.5),
         ;
 
         companion object {

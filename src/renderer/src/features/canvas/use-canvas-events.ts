@@ -210,6 +210,26 @@ export function useCanvasEvents(): void {
           if (state.rightPanelCollapsed !== prev.rightPanelCollapsed) {
             syncWatchedBoard()
           }
+          if (state.historySessionFile !== prev.historySessionFile) {
+            // When a new draft chat materializes into a real `.jsonl` session, seamlessly rebind any draft boards & assets!
+            if (!prev.historySessionFile && state.historySessionFile) {
+              const hasDraftBoards = useCanvasStore
+                .getState()
+                .surfaces.some((s) => !s.pinned && !s.sessionFile)
+              if (hasDraftBoards) {
+                useCanvasStore.getState().rebindSessionSurfaces(null, state.historySessionFile)
+                void ipcClient
+                  .invoke('canvas.hub.rebindSession', {
+                    fromSessionFile: null,
+                    toSessionFile: state.historySessionFile,
+                    workspaceRoot: state.currentWorkspace || null,
+                  })
+                  .catch(() => {})
+              }
+            }
+            useCanvasStore.getState().restoreSessionActiveSurface(state.historySessionFile)
+            syncWatchedBoard()
+          }
           if (state.currentWorkspace !== prev.currentWorkspace && state.currentWorkspace) {
             hydrateHub(state.currentWorkspace, state.historySessionFile)
           }

@@ -22,22 +22,28 @@ describe('Canvas visible .canvas.json atomic persistence', () => {
     }
   })
 
-  it('atomically saves and reloads a visible .canvas.json file under <workspace>/.pi-canvas and tracks write hash against echo loops', async () => {
+  it('atomically saves and reloads a session-isolated .canvas.json file under managed canvas-sessions vault and tracks write hash', async () => {
     const ws = await mkdtemp(join(tmpdir(), 'pi-canvas-doc-test-'))
+    const sessionsRoot = join(ws, 'sessions-vault')
     createdDirs.push(ws)
 
     const defaultPath = defaultCanvasBoardFilePath({
       id: 'board-math-01',
       title: '微积分刷题',
+      sessionFile: '/home/u/.pi/agent/sessions/math-1.jsonl',
       workspaceRoot: ws,
+      sessionsRoot,
     })
     expect(defaultPath.endsWith('.canvas.json')).toBe(true)
-    expect(defaultPath).toContain('.pi-canvas')
+    expect(defaultPath).toContain('boards')
+    expect(defaultPath).not.toContain('.pi-canvas')
 
     const saveRes = await saveCanvasBoardDocument({
       id: 'board-math-01',
       title: '微积分刷题',
+      sessionFile: '/home/u/.pi/agent/sessions/math-1.jsonl',
       workspaceRoot: ws,
+      sessionsRoot,
       payload: {
         layout: 'free',
         background: { pattern: 'grid', tone: 'paper' },
@@ -73,6 +79,7 @@ describe('Canvas visible .canvas.json atomic persistence', () => {
     const openRes = await openCanvasBoardDocument({
       filePath: saveRes.filePath!,
       workspaceRoot: ws,
+      allowAnyPath: true,
     })
     expect(openRes.ok).toBe(true)
     expect(openRes.document?.version).toBe(1)
