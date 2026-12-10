@@ -694,10 +694,14 @@ object InkInterop {
                 if (renderer != null && ink != null) {
                     if (s.tool == "highlighter") {
                         val layerId = canvas.saveLayer(0f, 0f, outW.toFloat(), outH.toFloat(), multiplyPaint)
-                        renderer.draw(canvas = canvas, stroke = ink, strokeToScreenTransform = worldToBitmap)
+                        canvas.withSave {
+                            concat(worldToBitmap)
+                            renderer.draw(canvas = this, stroke = ink, strokeToScreenTransform = worldToBitmap)
+                        }
                         canvas.restoreToCount(layerId)
                     } else {
                         canvas.withSave {
+                            concat(worldToBitmap)
                             renderer.draw(canvas = this, stroke = ink, strokeToScreenTransform = worldToBitmap)
                         }
                     }

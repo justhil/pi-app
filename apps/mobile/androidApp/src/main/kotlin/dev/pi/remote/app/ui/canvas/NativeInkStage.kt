@@ -383,10 +383,14 @@ fun NativeInkStage(
                 if (ink != null) {
                     if (wire.tool == "highlighter") {
                         val layer = nc.saveLayer(0f, 0f, size.width, size.height, highlighterLayerPaint)
-                        strokeRenderer.draw(canvas = nc, stroke = ink, strokeToScreenTransform = txMatrix)
+                        nc.withSave {
+                            concat(txMatrix)
+                            strokeRenderer.draw(canvas = this, stroke = ink, strokeToScreenTransform = txMatrix)
+                        }
                         nc.restoreToCount(layer)
                     } else {
                         nc.withSave {
+                            concat(txMatrix)
                             strokeRenderer.draw(canvas = this, stroke = ink, strokeToScreenTransform = txMatrix)
                         }
                     }
@@ -436,8 +440,18 @@ fun NativeInkStage(
                     }
                 }
                 if (tempInk != null) {
-                    nc.withSave {
-                        strokeRenderer.draw(canvas = this, stroke = tempInk, strokeToScreenTransform = worldToScreen)
+                    if (tempWire.tool == "highlighter") {
+                        val layer = nc.saveLayer(0f, 0f, size.width, size.height, highlighterLayerPaint)
+                        nc.withSave {
+                            concat(worldToScreen)
+                            strokeRenderer.draw(canvas = this, stroke = tempInk, strokeToScreenTransform = worldToScreen)
+                        }
+                        nc.restoreToCount(layer)
+                    } else {
+                        nc.withSave {
+                            concat(worldToScreen)
+                            strokeRenderer.draw(canvas = this, stroke = tempInk, strokeToScreenTransform = worldToScreen)
+                        }
                     }
                 } else if (tempWire.tool == "pen" || tempWire.tool == "highlighter") {
                     nc.withSave {
@@ -474,10 +488,14 @@ fun NativeInkStage(
                 if (snappedInk != null) {
                     if (preview.tool == "highlighter") {
                         val layer = nc.saveLayer(0f, 0f, size.width, size.height, highlighterLayerPaint)
-                        strokeRenderer.draw(canvas = nc, stroke = snappedInk, strokeToScreenTransform = worldToScreen)
+                        nc.withSave {
+                            concat(worldToScreen)
+                            strokeRenderer.draw(canvas = this, stroke = snappedInk, strokeToScreenTransform = worldToScreen)
+                        }
                         nc.restoreToCount(layer)
                     } else {
                         nc.withSave {
+                            concat(worldToScreen)
                             strokeRenderer.draw(canvas = this, stroke = snappedInk, strokeToScreenTransform = worldToScreen)
                         }
                     }
