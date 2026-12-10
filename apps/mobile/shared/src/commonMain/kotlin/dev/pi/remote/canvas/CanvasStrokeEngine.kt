@@ -556,7 +556,7 @@ object CanvasStrokeEngine {
     private const val MAX_GAP_ARC = 4.5
     private const val MIN_SIMPLIFY_ARC = 10.0
 
-    private fun round1(v: Double): Double = round(v * 10.0) / 10.0
+    private fun round1(v: Double): Double = round(v * 100.0) / 100.0
     private fun round3(v: Double): Double = round(v * 1000.0) / 1000.0
 
     fun simplifyStrokePoints(

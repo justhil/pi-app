@@ -225,6 +225,7 @@ export class RemoteCanvasRouter {
   private readonly listSubscribers = new Set<HubClient>()
   private readonly unsubHub: () => void
   private readonly fallbackAssetsDir?: string
+  private currentPatchOriginClientId: string | null = null
 
   constructor(
     readonly hub: CanvasHub,
@@ -247,6 +248,8 @@ export class RemoteCanvasRouter {
           ...(ev.patch.payloadPatch || ev.patch.autoLayout ? { board: toBoardSnapshotWire(ev.surface) } : {}),
         }
         for (const client of subs) {
+          // Local-first: do not echo a client's own patch back over its local high-fidelity stroke state
+          if (client.id === this.currentPatchOriginClientId) continue
           client.sendEvent('canvas.patch', payload)
         }
       } else if (ev.type === 'list-changed') {
@@ -266,11 +269,13 @@ export class RemoteCanvasRouter {
           actorId: ev.frame.actorId,
           strokeId: ev.frame.strokeId,
           tool: ev.frame.tool,
+          ...(ev.frame.brush ? { brush: ev.frame.brush } : {}),
           color: ev.frame.color,
           size: ev.frame.size,
           ...(typeof ev.frame.opacity === 'number' ? { opacity: ev.frame.opacity } : {}),
           ...(ev.frame.author ? { author: ev.frame.author } : {}),
           ...(ev.frame.layer ? { layer: ev.frame.layer } : {}),
+          ...(typeof ev.frame.straight === 'boolean' ? { straight: ev.frame.straight } : {}),
           points: ev.frame.points.map((pt) => [...pt]),
           ...(typeof ev.frame.ended === 'boolean' ? { ended: ev.frame.ended } : {}),
           at: Math.round(ev.frame.at),
@@ -472,12 +477,19 @@ export class RemoteCanvasRouter {
   }
 
   async patch(
+    client: HubClient,
     sessionKey: string,
     boardId: string,
     patchBody: CanvasPatchBodyWire,
   ): Promise<{ epoch: string; seq: number; updatedAt: number; duplicate?: boolean }> {
     const { projectId } = await this.sessionHub.authorize(sessionKey)
-    const applied = this.hub.applyPatch(boardId, fromPatchWire(patchBody), projectId)
+    this.currentPatchOriginClientId = client.id
+    let applied: ReturnType<CanvasHub['applyPatch']>
+    try {
+      applied = this.hub.applyPatch(boardId, fromPatchWire(patchBody), projectId)
+    } finally {
+      this.currentPatchOriginClientId = null
+    }
     if (!applied) throw new RpcFail('not_found', `board "${boardId}" not found`)
     return {
       epoch: this.hub.epoch,
@@ -549,11 +561,13 @@ export class RemoteCanvasRouter {
       actorId: client.id,
       strokeId: frame.strokeId,
       tool: frame.tool,
+      ...(frame.brush ? { brush: frame.brush } : {}),
       color: frame.color,
       size: frame.size,
       opacity: frame.opacity,
       author: frame.author,
       layer: frame.layer,
+      ...(typeof frame.straight === 'boolean' ? { straight: frame.straight } : {}),
       points: frame.points.map((pt) => [pt[0], pt[1], pt[2] ?? 0.5] as CanvasInkPoint),
       ended: frame.ended,
       at: frame.at,

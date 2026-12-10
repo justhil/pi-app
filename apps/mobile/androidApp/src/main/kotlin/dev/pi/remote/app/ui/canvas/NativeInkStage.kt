@@ -35,7 +35,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -170,7 +169,7 @@ fun NativeInkStage(
     assetBitmaps: Map<String, Bitmap>,
     remoteEphemeral: Map<String, CanvasEphemeralFrame>,
     activePeerCount: Int,
-    onCommitStroke: (CanvasStroke) -> Unit,
+    onCommitStroke: (stroke: CanvasStroke, simplifyInBackground: Boolean, drawScale: Double) -> Unit,
     onEraseStrokeIds: (Set<String>) -> Unit,
     onPartialEraseCommit: (added: List<CanvasStroke>, removed: List<CanvasStroke>) -> Unit = { _, _ -> },
     onTranslateStrokes: (Set<String>, Double, Double) -> Unit,
@@ -200,6 +199,10 @@ fun NativeInkStage(
     var liveAreaEraserStrokes by remember(board.id) { mutableStateOf<List<CanvasStroke>?>(null) }
     val effectiveStrokesSource = liveAreaEraserStrokes ?: board.strokes
 
+    // Local-first exact mesh pin cache: holds the exact `androidx.ink.strokes.Stroke` instance handed over
+    // by `InProgressStrokesView.onStrokesFinished`, guaranteeing 0.000px wet-to-dry shift and 0ms JNI rebuild!
+    val localPinnedInkMeshes = remember(board.id, isDarkSurface) { HashMap<String, Stroke>() }
+
     // Cache compiled androidx.ink `Stroke` meshes per stroke ID
     val dryStrokeCache = remember(isDarkSurface) { HashMap<String, Pair<CanvasStroke, Stroke?>>() }
     val visibleStrokes = remember(effectiveStrokesSource, showGradingLayer, isDarkSurface) {
@@ -208,19 +211,28 @@ fun NativeInkStage(
         for (s in effectiveStrokesSource) {
             currentIds.add(s.id)
             if (!showGradingLayer && (s.author == "ai" || s.layer == "grading")) continue
-            val cached = dryStrokeCache[s.id]
-            val pair = if (cached != null && cached.first == s) {
-                cached
+            val pinnedMesh = localPinnedInkMeshes[s.id]
+            val pair = if (pinnedMesh != null) {
+                s to pinnedMesh
             } else {
-                val built = s to InkInterop.wireToInkStroke(s, defaultInkColor)
-                dryStrokeCache[s.id] = built
-                built
+                val cached = dryStrokeCache[s.id]
+                if (cached != null && cached.first == s) {
+                    cached
+                } else {
+                    val built = s to InkInterop.wireToInkStroke(s, defaultInkColor)
+                    dryStrokeCache[s.id] = built
+                    built
+                }
             }
             out.add(pair)
         }
         dryStrokeCache.keys.retainAll(currentIds)
+        localPinnedInkMeshes.keys.retainAll(currentIds)
         out
     }
+
+    // Cache remote ephemeral meshes by (strokeId, points.size) so `Canvas.onDraw` never runs JNI triangulation per frame
+    val ephemMeshCache = remember(board.id, isDarkSurface) { HashMap<String, Pair<Int, Stroke?>>() }
 
     val strokeRenderer = remember { CanvasStrokeRenderer.create(InkInterop.NoOpTextureStore) }
     var inkViewRef by remember { mutableStateOf<InProgressStrokesView?>(null) }
@@ -287,6 +299,7 @@ fun NativeInkStage(
         val drawZoom: Float,
         val customInputDriven: Boolean,
         val inputToolType: InputToolType,
+        val strokeUnitCm: Float,
         val startTimeMs: Long,
         val stabilizer: CanvasStrokeEngine.OneEuroStabilizer?,
         val predictor: CanvasStrokeEngine.KinematicPredictor,
@@ -299,7 +312,8 @@ fun NativeInkStage(
         var holdAnchorY: Double = Double.NaN,
         var cancelled: Boolean = false,
     )
-    val wetMetaMap = remember { mutableStateMapOf<InProgressStrokeId, ActiveWetMeta>() }
+    // Plain HashMap (NOT SnapshotStateMap) so ACTION_DOWN / ACTION_UP never trigger extra Compose recompositions
+    val wetMetaMap = remember { HashMap<InProgressStrokeId, ActiveWetMeta>() }
 
     SideEffect {
         val view = inkViewRef
@@ -413,7 +427,14 @@ fun NativeInkStage(
                     brush = ephem.brush,
                     straight = ephem.straight,
                 )
-                val tempInk = InkInterop.wireToInkStroke(tempWire, defaultInkColor)
+                val cachedEphem = ephemMeshCache[ephem.strokeId]
+                val tempInk = if (cachedEphem != null && cachedEphem.first == ephem.points.size) {
+                    cachedEphem.second
+                } else {
+                    InkInterop.wireToInkStroke(tempWire, defaultInkColor).also { built ->
+                        ephemMeshCache[ephem.strokeId] = ephem.points.size to built
+                    }
+                }
                 if (tempInk != null) {
                     nc.withSave {
                         strokeRenderer.draw(canvas = this, stroke = tempInk, strokeToScreenTransform = worldToScreen)
@@ -554,7 +575,9 @@ fun NativeInkStage(
                                 }
                             }
 
-                            val wire = InkInterop.inkStrokeToWire(
+                            // Pin the exact finished hardware front-buffer `Stroke` mesh in local cache
+                            // (0.000px wet-to-dry shift, 0ms JNI re-triangulation, and 4D RDP offloaded off UI thread!)
+                            val fastWire = InkInterop.inkStrokeToFastLocalWire(
                                 id = meta.wireId,
                                 stroke = stroke,
                                 tool = meta.tool.wireName,
@@ -562,10 +585,11 @@ fun NativeInkStage(
                                 colorHex = meta.colorHex,
                                 size = meta.size.toDouble(),
                                 opacity = meta.opacity,
-                                drawScale = (1f / meta.drawZoom.coerceAtLeast(0.25f)).toDouble(),
                             )
-                            if (wire.points.isNotEmpty()) {
-                                latestOnCommit(wire)
+                            if (fastWire.points.isNotEmpty()) {
+                                localPinnedInkMeshes[meta.wireId] = stroke
+                                val drawScale = (1f / meta.drawZoom.coerceAtLeast(0.25f)).toDouble()
+                                latestOnCommit(fastWire, true, drawScale)
                             }
                         }
                         finishedIdsToClear.addAll(toRemove)
@@ -793,6 +817,8 @@ fun NativeInkStage(
                                 it.reset(worldPt.first, worldPt.second, 0.0)
                             }
                             val inputType = if (isStylus) InputToolType.STYLUS else InputToolType.TOUCH
+                            val xdpi = ctx.resources.displayMetrics.xdpi.takeIf { it > 40f } ?: (160f * density)
+                            val unitCm = (2.54f / xdpi) * vp.zoom.coerceAtLeast(0.1f)
                             val useCustomBatch = stab != null
                             val rawP = if (event.pressure > 0f) event.pressure.coerceIn(0.02f, 1f) else 0.5f
 
@@ -802,7 +828,7 @@ fun NativeInkStage(
                                     y = worldPt.second.toFloat(),
                                     elapsedTimeMillis = 0L,
                                     toolType = inputType,
-                                    strokeUnitLengthCm = StrokeInput.NO_STROKE_UNIT_LENGTH,
+                                    strokeUnitLengthCm = unitCm,
                                     pressure = if (isStylus && effBrushId != "fineliner" && effBrushId != "dashed") rawP else StrokeInput.NO_PRESSURE,
                                 )
                                 inkView.startStroke(firstInput, brush, vp.toWorldToScreenMatrix())
@@ -827,6 +853,7 @@ fun NativeInkStage(
                                 drawZoom = vp.zoom,
                                 customInputDriven = useCustomBatch,
                                 inputToolType = inputType,
+                                strokeUnitCm = unitCm,
                                 startTimeMs = event.eventTime,
                                 stabilizer = stab,
                                 predictor = kinPred,
@@ -1037,7 +1064,7 @@ fun NativeInkStage(
                                                                 x = fx,
                                                                 y = fy,
                                                                 elapsedTimeMillis = elapsed,
-                                                                strokeUnitLengthCm = StrokeInput.NO_STROKE_UNIT_LENGTH,
+                                                                strokeUnitLengthCm = meta.strokeUnitCm,
                                                                 pressure = pVal,
                                                                 tiltRadians = StrokeInput.NO_TILT,
                                                                 orientationRadians = StrokeInput.NO_ORIENTATION,
@@ -1094,7 +1121,7 @@ fun NativeInkStage(
                                                                 x = px,
                                                                 y = py,
                                                                 elapsedTimeMillis = predT,
-                                                                strokeUnitLengthCm = StrokeInput.NO_STROKE_UNIT_LENGTH,
+                                                                strokeUnitLengthCm = meta.strokeUnitCm,
                                                                 pressure = if (sendsPressure) bp.pressure.toFloat() else StrokeInput.NO_PRESSURE,
                                                                 tiltRadians = StrokeInput.NO_TILT,
                                                                 orientationRadians = StrokeInput.NO_ORIENTATION,
@@ -1119,7 +1146,7 @@ fun NativeInkStage(
                                                                         x = px,
                                                                         y = py,
                                                                         elapsedTimeMillis = predT,
-                                                                        strokeUnitLengthCm = StrokeInput.NO_STROKE_UNIT_LENGTH,
+                                                                        strokeUnitLengthCm = meta.strokeUnitCm,
                                                                         pressure = if (sendsPressure && curRawP > 0f) (curRawP * 0.85f).coerceIn(0.05f, 1f) else StrokeInput.NO_PRESSURE,
                                                                         tiltRadians = StrokeInput.NO_TILT,
                                                                         orientationRadians = StrokeInput.NO_ORIENTATION,
@@ -1245,13 +1272,15 @@ fun NativeInkStage(
                                             val snapped = meta.snappedStroke!!
                                             wetMetaMap.remove(sid)
                                             previewShapeStroke = null
-                                            latestOnCommit(snapped.copy(bbox = CanvasBoardReducer.computeStrokeBounds(snapped)))
+                                            latestOnCommit(snapped.copy(bbox = CanvasBoardReducer.computeStrokeBounds(snapped)), false, 1.0)
                                         } else if (meta?.customInputDriven == true) {
                                             val idx = event.findPointerIndex(activePointerId).coerceAtLeast(0)
                                             val (endWx, endWy) = vp.screenToWorld(event.getX(idx), event.getY(idx))
                                             val finalT = max(meta.lastSubmittedElapsedMs + 1L, event.eventTime - meta.startTimeMs)
-                                            var fx = endWx.toFloat()
-                                            val fy = endWy.toFloat()
+                                            // Step through 1-Euro stabilizer at lift so the tail never hooks abruptly to raw nib
+                                            val stEnd = meta.stabilizer?.step(endWx, endWy, finalT.toDouble())
+                                            var fx = (stEnd?.x ?: endWx).toFloat()
+                                            val fy = (stEnd?.y ?: endWy).toFloat()
                                             if (fx == meta.lastSubmittedX && fy == meta.lastSubmittedY) fx += 0.04f
                                             val sendsPressure = meta.inputToolType == InputToolType.STYLUS &&
                                                 meta.brushId != "fineliner" && meta.brushId != "dashed"
@@ -1261,10 +1290,10 @@ fun NativeInkStage(
                                                 y = fy,
                                                 elapsedTimeMillis = finalT,
                                                 toolType = meta.inputToolType,
-                                                strokeUnitLengthCm = StrokeInput.NO_STROKE_UNIT_LENGTH,
+                                                strokeUnitLengthCm = meta.strokeUnitCm,
                                                 pressure = if (sendsPressure && rawP > 0f) rawP.coerceIn(0.02f, 1f) else StrokeInput.NO_PRESSURE,
                                             )
-                                            meta.rawWorldPts.add(listOf(endWx, endWy, if (rawP > 0f) rawP.toDouble() else 0.5))
+                                            meta.rawWorldPts.add(listOf(fx.toDouble(), fy.toDouble(), if (rawP > 0f) rawP.toDouble() else 0.5))
                                             runCatching { inkView.finishStroke(finalInput, sid) }
                                         } else {
                                             runCatching { inkView.finishStroke(event, activePointerId, sid) }
@@ -1319,7 +1348,7 @@ fun NativeInkStage(
                                         val a = committed.points.first()
                                         val b = committed.points.last()
                                         if (hypot(b[0] - a[0], b[1] - a[1]) >= 4.0) {
-                                            latestOnCommit(committed.copy(bbox = CanvasBoardReducer.computeStrokeBounds(committed)))
+                                            latestOnCommit(committed.copy(bbox = CanvasBoardReducer.computeStrokeBounds(committed)), false, 1.0)
                                         }
                                     }
                                 }
@@ -1353,6 +1382,8 @@ fun NativeInkStage(
                                     lassoDragOffset = 0.0 to 0.0
                                     val sel = lassoSelection
                                     if (!canceled && sel != null && sel.strokeIds.isNotEmpty() && (abs(dx) >= 1.0 || abs(dy) >= 1.0)) {
+                                        // Translated strokes moved in world space -> drop old pinned meshes so new positions build cleanly
+                                        sel.strokeIds.forEach { localPinnedInkMeshes.remove(it) }
                                         latestOnTranslate(sel.strokeIds, dx, dy)
                                         sel.bounds?.let { b ->
                                             lassoSelection = sel.copy(

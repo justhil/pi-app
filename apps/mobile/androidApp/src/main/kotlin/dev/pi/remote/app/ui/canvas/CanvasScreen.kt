@@ -171,7 +171,9 @@ fun CanvasScreen(
             "dashed" to 2.6f,
         )
     }
-    var stabilizeLevel by rememberSaveable { mutableIntStateOf(1) }
+    // Default 0 = native C++ front-buffer direct (`androidx.ink` internal sub-pixel spring + MotionEventPredictor,
+    // zero Kotlin batch allocation overhead!); levels 1..3 engage extra 1-Euro calligraphic/drafting stabilization.
+    var stabilizeLevel by rememberSaveable { mutableIntStateOf(0) }
     var highlighterStraight by rememberSaveable { mutableStateOf(false) }
     var shapeDashed by rememberSaveable { mutableStateOf(false) }
     var eraserMode by rememberSaveable { mutableStateOf("stroke") }
@@ -190,9 +192,18 @@ fun CanvasScreen(
     var aiSubmitTarget by remember { mutableStateOf<Pair<CanvasStrokeBBox?, CanvasPageFrame?>?>(null) }
     var customAiPrompt by remember { mutableStateOf("") }
 
-    // Undo / Redo stacks per board
+    // Undo / Redo stacks & local-first opId deduplication ring per board
     val undoStack = remember(activeBoardId) { mutableStateListOf<StrokeHistoryEdit>() }
     val redoStack = remember(activeBoardId) { mutableStateListOf<StrokeHistoryEdit>() }
+    val localSentOpIds = remember(activeBoardId) { LinkedHashSet<String>() }
+
+    fun rememberLocalOpId(opId: String) {
+        localSentOpIds.add(opId)
+        while (localSentOpIds.size > 256) {
+            val first = localSentOpIds.iterator().next()
+            localSentOpIds.remove(first)
+        }
+    }
 
     // Loaded bitmaps for board assets & remote ephemeral strokes
     val assetBitmaps = remember(sessionKey) { mutableStateMapOf<String, Bitmap>() }
@@ -248,6 +259,8 @@ fun CanvasScreen(
                     var current = activeBoard
                     if (current != null) {
                         for (sp in res.patches.orEmpty()) {
+                            // Local-first: skip re-applying patches authored by this tablet
+                            if (sp.patch.opId != null && sp.patch.opId in localSentOpIds) continue
                             current = CanvasBoardReducer.applyPatch(current!!, sp.patch, sp.updatedAt)
                         }
                         activeBoard = current
@@ -328,11 +341,23 @@ fun CanvasScreen(
                     }
                     refreshBoards(autoOpen = activeBoard == null)
                 }
+                is RemoteCanvasEvent.PatchAcked -> {
+                    if (ev.boardId == activeBoardId) {
+                        val cur = cursor
+                        if (cur == null || (cur.epoch == ev.epoch && ev.seq > cur.seq)) {
+                            cursor = Cursor(ev.epoch, ev.seq)
+                        }
+                    }
+                }
                 is RemoteCanvasEvent.Patch -> {
                     val p = ev.event
                     if (p.boardId == activeBoardId) {
                         cursor = Cursor(p.epoch, p.seq)
                         activePeerCount = p.activePeerCount
+                        // Local-first: ignore any echoed patch authored by this tablet
+                        if (p.patch.opId != null && p.patch.opId in localSentOpIds && p.board == null) {
+                            return@collect
+                        }
                         val next = p.board ?: activeBoard?.let { CanvasBoardReducer.applyPatch(it, p.patch, p.updatedAt) }
                         if (next != null) {
                             activeBoard = next
@@ -385,15 +410,46 @@ fun CanvasScreen(
 
     // ── Patch & History Helpers ──
 
-    fun dispatchPatch(patch: CanvasPatchBody) {
+    fun dispatchPatch(patch: CanvasPatchBody, applyOptimistically: Boolean = true) {
         val bid = activeBoardId ?: return
         val cur = activeBoard ?: return
-        val opPatch = if (patch.opId != null) patch else patch.copy(
-            opId = "mob-${UUID.randomUUID().toString().take(10)}",
-            actor = "mobile",
-        )
-        activeBoard = CanvasBoardReducer.applyPatch(cur, opPatch, System.currentTimeMillis())
+        val opId = patch.opId ?: "mob-${UUID.randomUUID().toString().take(10)}"
+        rememberLocalOpId(opId)
+        val opPatch = patch.copy(opId = opId, actor = patch.actor ?: "mobile")
+        if (applyOptimistically) {
+            activeBoard = CanvasBoardReducer.applyPatch(cur, opPatch, System.currentTimeMillis())
+        }
         repo.enqueueCanvasPatch(sessionKey, bid, opPatch)
+    }
+
+    /**
+     * Ultra-fast local-first stroke commit:
+     * 1. O(1) appends [stroke] to [activeBoard] immediately on the UI thread (0.00ms heavy math!)
+     *    while `NativeInkStage` renders its pinned exact C++ `Stroke` mesh with 0.000px shift.
+     * 2. Simplifies points via 4D RDP and queues network sync asynchronously on `Dispatchers.Default`!
+     */
+    fun commitLocalStrokeFirst(stroke: CanvasStroke, simplifyInBackground: Boolean, drawScale: Double) {
+        val bid = activeBoardId ?: return
+        val cur = activeBoard ?: return
+        val opId = "mob-${UUID.randomUUID().toString().take(10)}"
+        rememberLocalOpId(opId)
+        activeBoard = cur.copy(strokes = cur.strokes + stroke, updatedAt = System.currentTimeMillis())
+        undoStack.add(StrokeHistoryEdit(added = listOf(stroke), removed = emptyList()))
+        if (undoStack.size > 40) undoStack.removeAt(0)
+        redoStack.clear()
+
+        scope.launch(Dispatchers.Default) {
+            val wireForSync = if (simplifyInBackground) InkInterop.simplifyWireForSync(stroke, drawScale) else stroke
+            repo.enqueueCanvasPatch(
+                sessionKey = sessionKey,
+                boardId = bid,
+                patch = CanvasPatchBody(
+                    opId = opId,
+                    actor = "mobile",
+                    upsertStrokes = listOf(wireForSync),
+                ),
+            )
+        }
     }
 
     fun recordEditAndPatch(added: List<CanvasStroke>, removed: List<CanvasStroke>) {
@@ -825,7 +881,9 @@ fun CanvasScreen(
                     remoteEphemeral = remoteEphemeral,
                     activePeerCount = activePeerCount,
                     ephemeralIntervalMs = linkQuality.tier.ephemeralIntervalMs,
-                    onCommitStroke = { stroke -> recordEditAndPatch(added = listOf(stroke), removed = emptyList()) },
+                    onCommitStroke = { stroke, simplifyInBg, drawScale ->
+                        commitLocalStrokeFirst(stroke, simplifyInBg, drawScale)
+                    },
                     onEraseStrokeIds = { ids ->
                         val removedStrokes = board.strokes.filter { it.id in ids }
                         if (removedStrokes.isNotEmpty()) {

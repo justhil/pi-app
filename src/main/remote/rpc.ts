@@ -267,7 +267,7 @@ export class RemoteRpc {
         return {}
       },
       'canvas.create': async (caller, p) => canvas.create(caller, p),
-      'canvas.patch': async (_c, p) => canvas.patch(p.sessionKey, p.boardId, p.patch),
+      'canvas.patch': async (caller, p) => canvas.patch(caller, p.sessionKey, p.boardId, p.patch),
       'canvas.close': async (_c, p) => canvas.close(p.sessionKey, p.boardId, p.clearNonPinned),
       'canvas.asset.upload': async (_c, p) => canvas.uploadAsset(p.sessionKey, p.name, p.mime, p.data),
       'canvas.asset.get': async (_c, p) => canvas.getAsset(p.sessionKey, p.path),

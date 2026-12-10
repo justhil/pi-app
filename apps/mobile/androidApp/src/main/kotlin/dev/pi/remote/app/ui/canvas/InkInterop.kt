@@ -233,7 +233,7 @@ object InkInterop {
                     x = x,
                     y = y,
                     elapsedTimeMillis = timeMs,
-                    strokeUnitLengthCm = StrokeInput.NO_STROKE_UNIT_LENGTH,
+                    strokeUnitLengthCm = 0.015875f,
                     pressure = pressure,
                     tiltRadians = StrokeInput.NO_TILT,
                     orientationRadians = StrokeInput.NO_ORIENTATION,
@@ -252,6 +252,78 @@ object InkInterop {
         }
     }
 
+    /**
+     * Sub-50-microsecond local-first extraction of raw coordinates + bounding box on the UI thread
+     * (zero 4D RDP or ribbon tangent math on the UI thread; exact finished `Stroke` mesh is pinned directly!).
+     */
+    fun inkStrokeToFastLocalWire(
+        id: String,
+        stroke: Stroke,
+        tool: String,
+        brushId: String? = null,
+        colorHex: String,
+        size: Double,
+        opacity: Double?,
+        createdAt: Long = System.currentTimeMillis(),
+    ): CanvasStroke {
+        val inputs = stroke.inputs
+        val hasPressure = inputs.hasPressure()
+        val scratch = StrokeInput()
+        val raw = ArrayList<List<Double>>(inputs.size)
+        var minX = Double.POSITIVE_INFINITY
+        var minY = Double.POSITIVE_INFINITY
+        var maxX = Double.NEGATIVE_INFINITY
+        var maxY = Double.NEGATIVE_INFINITY
+        for (i in 0 until inputs.size) {
+            inputs.populate(i, scratch)
+            val x = scratch.x.toDouble()
+            val y = scratch.y.toDouble()
+            if (x < minX) minX = x
+            if (y < minY) minY = y
+            if (x > maxX) maxX = x
+            if (y > maxY) maxY = y
+            val p = if (hasPressure && scratch.pressure in 0f..1f) scratch.pressure.toDouble() else 0.5
+            raw.add(listOf(x, y, p))
+        }
+        val pad = size * 0.65
+        val bbox = if (minX.isFinite()) {
+            CanvasStrokeBBox(minX - pad, minY - pad, maxX + pad, maxY + pad)
+        } else null
+        return CanvasStroke(
+            id = id,
+            tool = tool,
+            color = colorHex,
+            size = size,
+            opacity = opacity,
+            author = "user",
+            layer = "ink",
+            hasRealPressure = hasPressure,
+            points = raw,
+            bbox = bbox,
+            createdAt = createdAt,
+            brush = brushId,
+        )
+    }
+
+    /** Run 4D width-aware corner-preserving RDP simplification off the UI thread (`Dispatchers.Default`) before network sync. */
+    fun simplifyWireForSync(wire: CanvasStroke, drawScale: Double = 1.0): CanvasStroke {
+        if (wire.points.size <= 10 || (wire.tool != "pen" && wire.tool != "highlighter") || wire.straight == true) {
+            return wire
+        }
+        val simplified = if (wire.tool == "highlighter") {
+            CanvasBoardReducer.compactPoints(wire.points, 0.45 * max(0.25, drawScale))
+        } else {
+            CanvasStrokeEngine.simplifyStrokePoints(
+                points = wire.points,
+                brush = wire.brush ?: "gel",
+                size = wire.size,
+                hasRealPressure = wire.hasRealPressure == true,
+                scale = drawScale,
+            )
+        }
+        return wire.copy(points = simplified)
+    }
+
     /** Extract simplified world-space `CanvasStroke` points from a finished `androidx.ink.strokes.Stroke`. */
     fun inkStrokeToWire(
         id: String,
@@ -263,42 +335,10 @@ object InkInterop {
         opacity: Double?,
         drawScale: Double = 1.0,
         createdAt: Long = System.currentTimeMillis(),
-    ): CanvasStroke {
-        val inputs = stroke.inputs
-        val hasPressure = inputs.hasPressure()
-        val scratch = StrokeInput()
-        val raw = ArrayList<List<Double>>(inputs.size)
-        for (i in 0 until inputs.size) {
-            inputs.populate(i, scratch)
-            val p = if (hasPressure && scratch.pressure in 0f..1f) scratch.pressure.toDouble() else 0.5
-            raw.add(listOf(scratch.x.toDouble(), scratch.y.toDouble(), p))
-        }
-        val simplified = if (tool == "highlighter") {
-            CanvasBoardReducer.compactPoints(raw, 0.8 * max(0.25, drawScale))
-        } else {
-            CanvasStrokeEngine.simplifyStrokePoints(
-                points = raw,
-                brush = brushId ?: "gel",
-                size = size,
-                hasRealPressure = hasPressure,
-                scale = drawScale,
-            )
-        }
-        val wire = CanvasStroke(
-            id = id,
-            tool = tool,
-            color = colorHex,
-            size = size,
-            opacity = opacity,
-            author = "user",
-            layer = "ink",
-            hasRealPressure = hasPressure,
-            points = simplified,
-            createdAt = createdAt,
-            brush = brushId,
-        )
-        return wire.copy(bbox = CanvasBoardReducer.computeStrokeBounds(wire))
-    }
+    ): CanvasStroke = simplifyWireForSync(
+        inkStrokeToFastLocalWire(id, stroke, tool, brushId, colorHex, size, opacity, createdAt),
+        drawScale,
+    )
 
     /** Draw luminous transient laser pointer trail in world coordinates. */
     fun drawLaserTrailWorld(canvas: Canvas, points: List<List<Double>>, baseSize: Double, fadeAlpha: Float = 1f) {

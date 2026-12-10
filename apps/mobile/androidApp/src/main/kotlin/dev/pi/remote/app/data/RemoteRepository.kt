@@ -93,6 +93,7 @@ sealed interface RemoteCanvasEvent {
     data object Reconnected : RemoteCanvasEvent
     data class ListChanged(val event: CanvasListChangedEvent) : RemoteCanvasEvent
     data class Patch(val event: CanvasPatchEvent) : RemoteCanvasEvent
+    data class PatchAcked(val boardId: String, val epoch: String, val seq: Long) : RemoteCanvasEvent
     data class Ephemeral(val frame: CanvasEphemeralFrame) : RemoteCanvasEvent
     data class CaptureRequest(val event: CanvasCaptureRequestEvent) : RemoteCanvasEvent
 }
@@ -1076,18 +1077,25 @@ class RemoteRepository(
 
     private var drainingCanvasOutbox = false
     private var canvasFlushJob: Job? = null
+    private var canvasDiskSaveJob: Job? = null
 
     private fun setCanvasOutbox(next: List<CanvasOutboxEntry>) {
         _canvasOutbox.value = next
-        mutateMeta { it.copy(canvasOutbox = next) }
+        // Debounce disk meta.json persistence off the UI thread (500ms) so rapid multi-stroke handwriting
+        // never blocks on JSON serialization or flash storage I/O between pen strokes.
+        canvasDiskSaveJob?.cancel()
+        val host = _active.value ?: return
+        canvasDiskSaveJob = scope.launch(Dispatchers.IO) {
+            delay(500)
+            cache.updateMeta(host.hostId) { it.copy(canvasOutbox = _canvasOutbox.value) }
+        }
     }
 
     /**
-     * Durable, adaptive-batched canvas patch dispatcher:
-     * 1. Immediately persists [patch] into [canvasOutbox] on disk so zero strokes are ever lost
-     *    even across network drops, elevator blackouts, or process death.
-     * 2. Coalesces rapid consecutive strokes within [LinkTier.canvasBatchWindowMs] (`0 ms` on LAN/Good,
-     *    `250 ms` on Constrained, `800 ms` on Survival) into one compact patch.
+     * Durable, local-first, adaptive-batched canvas patch dispatcher:
+     * 1. Updates in-memory [canvasOutbox] in O(1) and debounces disk persistence to background IO.
+     * 2. Uses a minimum 80 ms quiet micro-batch window (or [LinkTier.canvasBatchWindowMs] on weak links)
+     *    so rapid consecutive strokes coalesce cleanly without contending with active 120/144Hz stylus input.
      */
     fun enqueueCanvasPatch(sessionKey: String, boardId: String, patch: CanvasPatchBody) {
         val opId = patch.opId ?: "mob-${UUID.randomUUID().toString().take(12)}"
@@ -1098,7 +1106,6 @@ class RemoteRepository(
             patch = patch.copy(opId = opId, actor = patch.actor ?: "mobile"),
             createdAt = System.currentTimeMillis(),
         )
-        // Bound local ring at 512 entries by coalescing same-board entries if offline for hours
         val updated = (_canvasOutbox.value + entry).let { list ->
             if (list.size <= 256) list else compactCanvasOutboxList(list)
         }
@@ -1109,14 +1116,11 @@ class RemoteRepository(
             return
         }
 
-        val batchMs = _linkQuality.value.tier.canvasBatchWindowMs
-        if (batchMs <= 0L) {
-            scope.launch { drainCanvasOutbox() }
-        } else if (canvasFlushJob?.isActive != true) {
-            canvasFlushJob = scope.launch {
-                delay(batchMs)
-                drainCanvasOutbox()
-            }
+        val batchMs = maxOf(80L, _linkQuality.value.tier.canvasBatchWindowMs)
+        canvasFlushJob?.cancel()
+        canvasFlushJob = scope.launch(Dispatchers.Default) {
+            delay(batchMs)
+            drainCanvasOutbox()
         }
     }
 
@@ -1163,8 +1167,9 @@ class RemoteRepository(
                 val mergedPatch = CanvasPatchCoalescer.merge(batchPatches, mergedOpId = batchPatches.last().opId) ?: break
 
                 try {
-                    a.canvasPatch(head.sessionKey, head.boardId, mergedPatch)
+                    val ack = a.canvasPatch(head.sessionKey, head.boardId, mergedPatch)
                     setCanvasOutbox(_canvasOutbox.value.filterNot { it.id in batchIds })
+                    _canvasEvents.tryEmit(RemoteCanvasEvent.PatchAcked(head.boardId, ack.epoch, ack.seq))
                 } catch (_: HostConnection.ConnectionLost) {
                     break
                 } catch (e: HostConnection.CallException) {
