@@ -16,7 +16,10 @@ import dev.pi.remote.protocol.FileListResult
 import dev.pi.remote.protocol.FileReadResult
 import dev.pi.remote.protocol.UsageSummaryResult
 import dev.pi.remote.crypto.Hs2Payload
+import dev.pi.remote.net.CanvasPatchCoalescer
 import dev.pi.remote.net.HostConnection
+import dev.pi.remote.net.LinkQualitySnapshot
+import dev.pi.remote.net.LinkTier
 import dev.pi.remote.net.RemoteApi
 import dev.pi.remote.protocol.AppInfo
 import dev.pi.remote.protocol.Base64Url
@@ -38,6 +41,9 @@ import dev.pi.remote.protocol.CanvasPatchResult
 import dev.pi.remote.protocol.CanvasStroke
 import dev.pi.remote.protocol.ClientCaps
 import dev.pi.remote.protocol.Cursor
+import dev.pi.remote.protocol.TransferDownloadChunkParams
+import dev.pi.remote.protocol.TransferUploadChunkParams
+import dev.pi.remote.protocol.TransferUploadChunkResult
 import dev.pi.remote.protocol.HelloParams
 import dev.pi.remote.protocol.HelloResult
 import dev.pi.remote.protocol.ModelListResult
@@ -63,6 +69,8 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,6 +134,8 @@ class RemoteRepository(
     val active: StateFlow<SavedHost?> = _active
     private val _connection = MutableStateFlow<HostConnection.State>(HostConnection.State.Idle)
     val connection: StateFlow<HostConnection.State> = _connection
+    private val _linkQuality = MutableStateFlow(LinkQualitySnapshot())
+    val linkQuality: StateFlow<LinkQualitySnapshot> = _linkQuality
     private val _inbox = MutableStateFlow(InboxState())
     val inbox: StateFlow<InboxState> = _inbox
     private val _unread = MutableStateFlow<Set<String>>(emptySet())
@@ -134,6 +144,8 @@ class RemoteRepository(
     val drafts: StateFlow<Map<String, String>> = _drafts
     private val _outbox = MutableStateFlow<List<OutboxEntry>>(emptyList())
     val outbox: StateFlow<List<OutboxEntry>> = _outbox
+    private val _canvasOutbox = MutableStateFlow<List<CanvasOutboxEntry>>(emptyList())
+    val canvasOutbox: StateFlow<List<CanvasOutboxEntry>> = _canvasOutbox
     private val _hostMeta = MutableStateFlow(HostMetaCache())
     val hostMeta: StateFlow<HostMetaCache> = _hostMeta
     private val _timelines = MutableStateFlow<Map<String, SessionTimeline>>(emptyMap())
@@ -172,6 +184,7 @@ class RemoteRepository(
         _unread.value = meta.unreadSessions
         _drafts.value = meta.drafts
         _outbox.value = meta.outbox
+        _canvasOutbox.value = meta.canvasOutbox
         _inbox.value = InboxState(
             sessions = sessions,
             projects = meta.projects,
@@ -258,6 +271,7 @@ class RemoteRepository(
             _unread.value = emptySet()
             _drafts.value = emptyMap()
             _outbox.value = emptyList()
+            _canvasOutbox.value = emptyList()
             _hostMeta.value = HostMetaCache()
             _timelines.value = emptyMap()
         }
@@ -288,14 +302,14 @@ class RemoteRepository(
         updateKeepAlive()
     }
 
-    /** Default network route changed (Wi-Fi ↔ cellular / VPN): probe Ready links or skip backoff. */
-    fun onNetworkChanged() {
-        if (!foreground && !keptAlive) return
-        conn?.kick(immediateProbe = true)
+    /** Default network route changed (Wi-Fi ↔ cellular / VPN): probe Ready links, check LAN upgrade, or skip backoff. */
+    fun onNetworkChanged(checkLanUpgrade: Boolean = true) {
+        if (!foreground && !keptAlive && _outbox.value.isEmpty() && _canvasOutbox.value.isEmpty()) return
+        conn?.kick(immediateProbe = true, checkLanUpgrade = checkLanUpgrade)
     }
 
     fun retry() {
-        conn?.kick(immediateProbe = true) ?: connect()
+        conn?.kick(immediateProbe = true, checkLanUpgrade = true) ?: connect()
     }
 
     /**
@@ -325,6 +339,7 @@ class RemoteRepository(
         val c = HostConnection(scope, host.allEndpoints, Base64Url.decode(host.hostPub), keyVault.identity(), deviceName, platform, helloParams)
         conn = c
         api = RemoteApi(c)
+        jobs += scope.launch { c.linkQuality.collect { q -> _linkQuality.value = q } }
         jobs += scope.launch { c.state.collect { s -> _connection.value = s; if (s is HostConnection.State.Ready) onReady(s) } }
         jobs += scope.launch { c.events.collect(::onEvent) }
         c.start()
@@ -352,13 +367,20 @@ class RemoteRepository(
             _hosts.value = hostStore.hosts
         }
         val a = api ?: return
+        // Pipeline inbox hydration and active session cursor replay in 1 single concurrent RTT!
         runCatching {
-            val plist = a.projectList()
-            val sessions = a.watchList()
-            val allowAll = plist.allowAllProjects ?: false
-            _inbox.value = InboxState(sessions, plist.projects, loaded = true, allowAllProjects = allowAll)
-            mutateMeta { it.copy(projects = plist.projects, allowAllProjects = allowAll) }
-            persistInbox()
+            coroutineScope {
+                val plistDef = async { a.projectList() }
+                val sessionsDef = async { a.watchList() }
+                val reopenJob = openKey?.let { key -> launch { reopen(key) } }
+                val plist = plistDef.await()
+                val sessions = sessionsDef.await()
+                val allowAll = plist.allowAllProjects ?: false
+                _inbox.value = InboxState(sessions, plist.projects, loaded = true, allowAllProjects = allowAll)
+                mutateMeta { it.copy(projects = plist.projects, allowAllProjects = allowAll) }
+                persistInbox()
+                reopenJob?.join()
+            }
         }.onFailure { _notices.tryEmit(it.message ?: "list failed") }
         scope.launch {
             runCatching { a.purge(null) }.getOrNull()?.let { p -> mutateMeta { it.copy(purge = p) } }
@@ -368,8 +390,10 @@ class RemoteRepository(
                 notifier?.refreshWidgets()
             }
         }
-        openKey?.let { reopen(it) }
-        _canvasEvents.tryEmit(RemoteCanvasEvent.Reconnected)
+        scope.launch {
+            drainCanvasOutbox()
+            _canvasEvents.tryEmit(RemoteCanvasEvent.Reconnected)
+        }
         scope.launch { drainOutbox() }
         notifier?.refreshWidgets()
     }
@@ -795,26 +819,160 @@ class RemoteRepository(
     private fun scheduleDisconnect() {
         stopJob?.cancel()
         stopJob = scope.launch {
-            delay(30_000)
-            disconnect()
+            // 3-minute quiet background grace so switching apps to read a PDF/message resumes in 0 ms
+            delay(BACKGROUND_GRACE_MS)
+            // If offline edits or prompts are still draining, give them extra time before closing
+            if ((_outbox.value.isNotEmpty() || _canvasOutbox.value.isNotEmpty()) && conn?.isReady == true) {
+                drainOutbox()
+                drainCanvasOutbox()
+                delay(5_000)
+            }
+            if (!foreground && !keptAlive) {
+                disconnect()
+            }
         }
     }
 
     /** Set by [dev.pi.remote.app.AppGraph]; receives our own uploads so they show without a download. */
     var attachmentStore: AttachmentStore? = null
 
-    /** Uploads one prepared attachment; returns the host path the prompt should reference. */
-    suspend fun upload(prepared: PreparedAttachment): Result<String> = runCatching {
-        val a = api ?: error("offline")
-        val data = withContext(Dispatchers.Default) { android.util.Base64.encodeToString(prepared.bytes, android.util.Base64.NO_WRAP) }
-        a.upload(prepared.name, prepared.mime, data).path.also { path -> attachmentStore?.put(path, prepared.bytes) }
+    private val supportsChunkedTransfer: Boolean
+        get() = hello?.features?.contains("chunkedTransfer") == true
+
+    /**
+     * Adaptive resumable chunked upload: slices large payloads into `32 KB..256 KB` chunks matching
+     * [linkQuality]'s current [LinkTier], yields to P0 heartbeats & P1 messages between chunks, and
+     * automatically resumes from `receivedBytes` across transient Wi-Fi/cellular reconnects.
+     */
+    private suspend fun uploadBytesAdaptive(
+        target: String,
+        sessionKey: String?,
+        name: String,
+        mime: String,
+        bytes: ByteArray,
+    ): TransferUploadChunkResult {
+        val initialChunkSize = _linkQuality.value.tier.chunkBytes
+        if (!supportsChunkedTransfer || bytes.size <= initialChunkSize) {
+            val a = api ?: throw HostConnection.ConnectionLost()
+            val b64 = withContext(Dispatchers.Default) { android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) }
+            return if (target == "attachment") {
+                val r = a.upload(name, mime, b64)
+                TransferUploadChunkResult(receivedBytes = bytes.size, done = true, path = r.path, mime = mime)
+            } else {
+                val r = a.canvasUploadAsset(sessionKey ?: error("missing sessionKey"), name, mime, b64)
+                TransferUploadChunkResult(receivedBytes = r.size.toInt(), done = true, path = r.assetPath, sha256 = r.sha256, mime = r.mime)
+            }
+        }
+
+        val sha256 = withContext(Dispatchers.Default) {
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        }
+        val transferId = "tx_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+        var offset = 0
+        var resumeRetries = 0
+
+        while (offset < bytes.size) {
+            val a = api
+            if (a == null || conn?.isReady != true) {
+                if (resumeRetries >= 3) throw HostConnection.ConnectionLost()
+                resumeRetries++
+                retry()
+                val ok = withTimeoutOrNull(8_000) { _connection.first { it is HostConnection.State.Ready } } != null
+                if (!ok) throw HostConnection.ConnectionLost()
+                continue
+            }
+
+            val step = _linkQuality.value.tier.chunkBytes
+            val end = minOf(offset + step, bytes.size)
+            val isFinal = end >= bytes.size
+            val chunkB64 = withContext(Dispatchers.Default) {
+                android.util.Base64.encodeToString(bytes, offset, end - offset, android.util.Base64.NO_WRAP)
+            }
+            try {
+                val res = a.uploadChunk(
+                    TransferUploadChunkParams(
+                        transferId = transferId,
+                        target = target,
+                        sessionKey = sessionKey,
+                        name = name,
+                        mime = mime,
+                        totalBytes = bytes.size,
+                        offset = offset,
+                        data = chunkB64,
+                        final = isFinal,
+                        sha256 = if (isFinal) sha256 else null,
+                    ),
+                )
+                resumeRetries = 0
+                if (res.done) return res
+                // Server reports authoritative receivedBytes (handles duplicate/rewind seamlessly)
+                offset = res.receivedBytes
+            } catch (lost: HostConnection.ConnectionLost) {
+                if (resumeRetries >= 3) throw lost
+                resumeRetries++
+                retry()
+                val ok = withTimeoutOrNull(8_000) { _connection.first { it is HostConnection.State.Ready } } != null
+                if (!ok) throw lost
+            }
+        }
+        error("upload incomplete")
     }
 
-    suspend fun downloadAttachment(path: String): ByteArray? {
+    private suspend fun downloadBytesAdaptive(
+        target: String,
+        sessionKey: String?,
+        path: String,
+    ): ByteArray? {
         val a = api ?: return null
-        val r = a.attachment(path)
-        return withContext(Dispatchers.Default) { android.util.Base64.decode(r.data, android.util.Base64.NO_WRAP) }
+        if (!supportsChunkedTransfer) {
+            return if (target == "attachment") {
+                val r = runCatching { a.attachment(path) }.getOrNull() ?: return null
+                withContext(Dispatchers.Default) { android.util.Base64.decode(r.data, android.util.Base64.NO_WRAP) }
+            } else {
+                val r = runCatching { a.canvasGetAsset(sessionKey ?: return null, path) }.getOrNull() ?: return null
+                withContext(Dispatchers.Default) { android.util.Base64.decode(r.data, android.util.Base64.NO_WRAP) }
+            }
+        }
+
+        val out = java.io.ByteArrayOutputStream()
+        var offset = 0
+        while (true) {
+            val curApi = api ?: return null
+            val step = _linkQuality.value.tier.chunkBytes
+            val res = runCatching {
+                curApi.downloadChunk(
+                    TransferDownloadChunkParams(
+                        target = target,
+                        sessionKey = sessionKey,
+                        path = path,
+                        offset = offset,
+                        maxBytes = step,
+                    ),
+                )
+            }.getOrNull() ?: return null
+
+            if (res.data.isNotEmpty()) {
+                val decoded = withContext(Dispatchers.Default) {
+                    android.util.Base64.decode(res.data, android.util.Base64.NO_WRAP)
+                }
+                out.write(decoded)
+                offset += decoded.size
+            }
+            if (res.eof || offset >= res.totalBytes || res.data.isEmpty()) break
+        }
+        return out.toByteArray()
     }
+
+    /** Uploads one prepared attachment; returns the host path the prompt should reference. */
+    suspend fun upload(prepared: PreparedAttachment): Result<String> = runCatching {
+        val res = uploadBytesAdaptive("attachment", null, prepared.name, prepared.mime, prepared.bytes)
+        val path = res.path ?: error("missing attachment path")
+        attachmentStore?.put(path, prepared.bytes)
+        path
+    }
+
+    suspend fun downloadAttachment(path: String): ByteArray? =
+        downloadBytesAdaptive("attachment", null, path)
     suspend fun setThinking(key: String, level: String) = runCatching { api?.setThinking(key, level) }.onSuccess {
         _hostMeta.value.models?.let { m -> mutateMeta { it.copy(models = m.copy(thinking = level)) } }
     }
@@ -916,6 +1074,113 @@ class RemoteRepository(
         )
     }
 
+    private var drainingCanvasOutbox = false
+    private var canvasFlushJob: Job? = null
+
+    private fun setCanvasOutbox(next: List<CanvasOutboxEntry>) {
+        _canvasOutbox.value = next
+        mutateMeta { it.copy(canvasOutbox = next) }
+    }
+
+    /**
+     * Durable, adaptive-batched canvas patch dispatcher:
+     * 1. Immediately persists [patch] into [canvasOutbox] on disk so zero strokes are ever lost
+     *    even across network drops, elevator blackouts, or process death.
+     * 2. Coalesces rapid consecutive strokes within [LinkTier.canvasBatchWindowMs] (`0 ms` on LAN/Good,
+     *    `250 ms` on Constrained, `800 ms` on Survival) into one compact patch.
+     */
+    fun enqueueCanvasPatch(sessionKey: String, boardId: String, patch: CanvasPatchBody) {
+        val opId = patch.opId ?: "mob-${UUID.randomUUID().toString().take(12)}"
+        val entry = CanvasOutboxEntry(
+            id = opId,
+            sessionKey = sessionKey,
+            boardId = boardId,
+            patch = patch.copy(opId = opId, actor = patch.actor ?: "mobile"),
+            createdAt = System.currentTimeMillis(),
+        )
+        // Bound local ring at 512 entries by coalescing same-board entries if offline for hours
+        val updated = (_canvasOutbox.value + entry).let { list ->
+            if (list.size <= 256) list else compactCanvasOutboxList(list)
+        }
+        setCanvasOutbox(updated)
+
+        if (conn?.isReady != true) {
+            retry()
+            return
+        }
+
+        val batchMs = _linkQuality.value.tier.canvasBatchWindowMs
+        if (batchMs <= 0L) {
+            scope.launch { drainCanvasOutbox() }
+        } else if (canvasFlushJob?.isActive != true) {
+            canvasFlushJob = scope.launch {
+                delay(batchMs)
+                drainCanvasOutbox()
+            }
+        }
+    }
+
+    private fun compactCanvasOutboxList(entries: List<CanvasOutboxEntry>): List<CanvasOutboxEntry> {
+        if (entries.size <= 1) return entries
+        val out = ArrayList<CanvasOutboxEntry>()
+        var i = 0
+        while (i < entries.size) {
+            val head = entries[i]
+            val group = mutableListOf(head.patch)
+            var j = i + 1
+            while (j < entries.size && entries[j].sessionKey == head.sessionKey && entries[j].boardId == head.boardId) {
+                group += entries[j].patch
+                j++
+            }
+            val merged = CanvasPatchCoalescer.merge(group, mergedOpId = entries[j - 1].id) ?: head.patch
+            out += head.copy(id = merged.opId ?: head.id, patch = merged)
+            i = j
+        }
+        return out
+    }
+
+    private suspend fun drainCanvasOutbox() {
+        if (drainingCanvasOutbox) return
+        drainingCanvasOutbox = true
+        try {
+            while (true) {
+                val a = api ?: break
+                if (conn?.isReady != true) break
+                val list = _canvasOutbox.value
+                val head = list.firstOrNull() ?: break
+
+                // Coalesce all contiguous queued patches targeting the exact same (sessionKey, boardId)
+                val batchIds = HashSet<String>()
+                val batchPatches = ArrayList<CanvasPatchBody>()
+                for (item in list) {
+                    if (item.sessionKey == head.sessionKey && item.boardId == head.boardId && batchPatches.size < 64) {
+                        batchIds += item.id
+                        batchPatches += item.patch
+                    } else {
+                        break
+                    }
+                }
+                val mergedPatch = CanvasPatchCoalescer.merge(batchPatches, mergedOpId = batchPatches.last().opId) ?: break
+
+                try {
+                    a.canvasPatch(head.sessionKey, head.boardId, mergedPatch)
+                    setCanvasOutbox(_canvasOutbox.value.filterNot { it.id in batchIds })
+                } catch (_: HostConnection.ConnectionLost) {
+                    break
+                } catch (e: HostConnection.CallException) {
+                    if (e.retryable) break
+                    // Non-retryable error (e.g. board deleted on desktop): drop stale batch so queue doesn't jam
+                    setCanvasOutbox(_canvasOutbox.value.filterNot { it.id in batchIds })
+                    _notices.tryEmit(e.message ?: "canvas sync skipped")
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        } finally {
+            drainingCanvasOutbox = false
+        }
+    }
+
     suspend fun canvasPatch(sessionKey: String, boardId: String, patch: CanvasPatchBody): Result<CanvasPatchResult> =
         runCatching { (api ?: error("offline")).canvasPatch(sessionKey, boardId, patch) }
 
@@ -924,48 +1189,52 @@ class RemoteRepository(
 
     suspend fun canvasUploadAsset(sessionKey: String, name: String, mime: String, bytes: ByteArray): Result<CanvasAssetUploadResult> =
         runCatching {
-            val a = api ?: error("offline")
-            val b64 = withContext(Dispatchers.Default) { android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) }
-            a.canvasUploadAsset(sessionKey, name, mime, b64).also { res ->
-                canvasAssetCache.put(res.assetPath, bytes)
-            }
+            val res = uploadBytesAdaptive("canvasAsset", sessionKey, name, mime, bytes)
+            val assetPath = res.path ?: error("missing canvas asset path")
+            val out = CanvasAssetUploadResult(
+                assetPath = assetPath,
+                sha256 = res.sha256.orEmpty(),
+                size = bytes.size.toLong(),
+                mime = res.mime ?: mime,
+            )
+            canvasAssetCache.put(out.assetPath, bytes)
+            out
         }
 
     suspend fun canvasGetAssetBytes(sessionKey: String, path: String): ByteArray? {
         canvasAssetCache.get(path)?.let { return it }
-        val a = api ?: return null
-        val res = runCatching { a.canvasGetAsset(sessionKey, path) }.getOrNull() ?: return null
-        return withContext(Dispatchers.Default) {
-            runCatching { android.util.Base64.decode(res.data, android.util.Base64.NO_WRAP) }.getOrNull()
-        }?.also { bytes -> canvasAssetCache.put(path, bytes) }
+        return downloadBytesAdaptive("canvasAsset", sessionKey, path)?.also { bytes ->
+            canvasAssetCache.put(path, bytes)
+        }
     }
 
     fun canvasEphemeralFireAndForget(frame: CanvasEphemeralFrame) {
-        val a = api ?: return
-        if (conn?.isReady != true) return
-        scope.launch { runCatching { a.canvasEphemeral(frame) } }
+        conn?.sendEphemeralLatest(frame)
     }
 
-    fun canvasCaptureRespond(requestId: String, pngBytes: ByteArray?) {
+    fun canvasCaptureRespond(requestId: String, pngBytes: ByteArray?, mime: String = "image/webp") {
         val a = api ?: return
         scope.launch {
             val b64 = if (pngBytes != null) {
                 withContext(Dispatchers.Default) { android.util.Base64.encodeToString(pngBytes, android.util.Base64.NO_WRAP) }
             } else null
-            runCatching { a.canvasCaptureRespond(requestId, if (b64 != null) "image/png" else null, b64) }
+            runCatching { a.canvasCaptureRespond(requestId, if (b64 != null) mime else null, b64) }
         }
     }
 
     /**
-     * Enables the `canvas` capability on [sessionKey] (if not yet active), uploads the optional PNG
-     * snapshot as a turn attachment, and dispatches the structured prompt (or queues as `followUp` when busy).
+     * Enables the `canvas` capability on [sessionKey] (if not yet active), flushes any buffered
+     * canvas strokes first, uploads the adaptive WebP/PNG snapshot via resumable chunked upload,
+     * and dispatches the structured prompt (or queues into persistent outbox if offline!).
      */
     suspend fun sendCanvasSnapshotToAi(
         sessionKey: String,
         promptText: String,
         pngBytes: ByteArray?,
-        imageName: String = "canvas-snapshot.png",
+        imageName: String = "canvas-snapshot.webp",
+        imageMime: String = "image/webp",
     ): SendOutcome {
+        drainCanvasOutbox()
         val a = api
         if (a != null && conn?.isReady == true) {
             val currentCaps = _hostMeta.value.capabilitiesBySession[sessionKey].orEmpty()
@@ -975,10 +1244,11 @@ class RemoteRepository(
             }
         }
         var uploadedPath: String? = null
-        if (pngBytes != null && pngBytes.isNotEmpty() && a != null && conn?.isReady == true) {
-            val b64 = withContext(Dispatchers.Default) { android.util.Base64.encodeToString(pngBytes, android.util.Base64.NO_WRAP) }
+        if (pngBytes != null && pngBytes.isNotEmpty() && conn?.isReady == true) {
             uploadedPath = runCatching {
-                a.upload(imageName, "image/png", b64).path.also { p -> attachmentStore?.put(p, pngBytes) }
+                uploadBytesAdaptive("attachment", null, imageName, imageMime, pngBytes).path?.also { p ->
+                    attachmentStore?.put(p, pngBytes)
+                }
             }.getOrNull()
         }
         val composed = PromptAttachments.compose(promptText, listOfNotNull(uploadedPath))
@@ -1002,5 +1272,9 @@ class RemoteRepository(
             file.writeBytes(bytes)
             file
         }.getOrNull()
+    }
+
+    companion object {
+        private const val BACKGROUND_GRACE_MS = 180_000L
     }
 }

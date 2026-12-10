@@ -153,6 +153,7 @@ fun NativeInkStage(
     assetBitmaps: Map<String, Bitmap>,
     remoteEphemeral: Map<String, CanvasEphemeralFrame>,
     activePeerCount: Int,
+    ephemeralIntervalMs: Long = 33L,
     onCommitStroke: (CanvasStroke) -> Unit,
     onEraseStrokeIds: (Set<String>) -> Unit,
     onTranslateStrokes: (Set<String>, Double, Double) -> Unit,
@@ -224,6 +225,7 @@ fun NativeInkStage(
     val latestCanWrite by rememberUpdatedState(canWrite)
     val latestDefaultInk by rememberUpdatedState(defaultInkColor)
     val latestPeerCount by rememberUpdatedState(activePeerCount)
+    val latestEphemeralIntervalMs by rememberUpdatedState(ephemeralIntervalMs)
     val latestOnCommit by rememberUpdatedState(onCommitStroke)
     val latestOnErase by rememberUpdatedState(onEraseStrokeIds)
     val latestOnTranslate by rememberUpdatedState(onTranslateStrokes)
@@ -812,9 +814,10 @@ fun NativeInkStage(
                                                     }
                                                 }
 
-                                                // 30fps live ephemeral nib streaming when >= 2 peers are watching
+                                                // Adaptive 60fps..10fps (or 0fps on Survival) live ephemeral nib streaming
+                                                val ephemMs = latestEphemeralIntervalMs
                                                 val nowMs = System.currentTimeMillis()
-                                                if (latestPeerCount >= 2 && nowMs - lastEphemeralAt >= 33L) {
+                                                if (latestPeerCount >= 2 && ephemMs > 0L && nowMs - lastEphemeralAt >= ephemMs) {
                                                     lastEphemeralAt = nowMs
                                                     latestOnEphemeral(
                                                         CanvasEphemeralFrame(

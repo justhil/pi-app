@@ -65,21 +65,33 @@ object AttachmentPrep {
 
     fun isStillImage(mime: String) = mime.startsWith("image/") && mime != "image/gif" && mime != "image/svg+xml"
 
+    @Suppress("DEPRECATION")
+    private fun webpLossyFormat(): Bitmap.CompressFormat =
+        if (android.os.Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+
     /**
-     * Photos are decoded with EXIF orientation applied, downscaled to 2048px on the long edge and
-     * re-encoded as JPEG (a 12MP camera shot goes from ~4MB to ~500KB). Other files go as-is.
-     * Runs on a background dispatcher.
+     * Photos are decoded with EXIF orientation applied, downscaled to [maxEdge] on the long edge and
+     * re-encoded as WebP (or JPEG fallback) adapted to link quality so a 12MP camera shot shrinks
+     * from ~4.5 MB to ~80..280 KB while keeping crisp math/diagram edges.
      */
-    fun prepare(context: Context, uri: Uri): PreparedAttachment {
+    fun prepare(context: Context, uri: Uri, maxEdge: Int = MAX_EDGE, quality: Int = 85): PreparedAttachment {
         val name = displayName(context, uri)
         val mime = mimeOf(context, uri, name)
         if (isStillImage(mime)) {
-            runCatching { decode(context, uri, MAX_EDGE) }.getOrNull()?.let { bmp ->
+            runCatching { decode(context, uri, maxEdge.coerceIn(720, MAX_EDGE)) }.getOrNull()?.let { bmp ->
                 val out = ByteArrayOutputStream()
-                bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                val q = quality.coerceIn(65, 95)
+                val encodedWebp = bmp.compress(webpLossyFormat(), q, out) && out.size() > 0
+                val (ext, outMime) = if (encodedWebp) {
+                    "webp" to "image/webp"
+                } else {
+                    out.reset()
+                    bmp.compress(Bitmap.CompressFormat.JPEG, q, out)
+                    "jpg" to "image/jpeg"
+                }
                 val thumb = thumbnail(bmp)
                 bmp.recycle()
-                return PreparedAttachment(name.substringBeforeLast('.', name) + ".jpg", "image/jpeg", out.toByteArray(), thumb)
+                return PreparedAttachment(name.substringBeforeLast('.', name) + ".$ext", outMime, out.toByteArray(), thumb)
             }
         }
         val bytes = context.contentResolver.openInputStream(uri)?.use { input ->

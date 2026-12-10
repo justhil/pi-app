@@ -3,6 +3,7 @@ package dev.pi.remote.app.data
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import dev.pi.remote.crypto.KeyPair
+import dev.pi.remote.protocol.CanvasPatchBody
 import dev.pi.remote.protocol.CapabilityRow
 import dev.pi.remote.protocol.ModelListResult
 import dev.pi.remote.protocol.ProjectInfo
@@ -165,6 +166,15 @@ data class OutboxEntry(
 )
 
 @Serializable
+data class CanvasOutboxEntry(
+    val id: String,
+    val sessionKey: String,
+    val boardId: String,
+    val patch: CanvasPatchBody,
+    val createdAt: Long,
+)
+
+@Serializable
 data class HostMetaCache(
     val projects: List<ProjectInfo> = emptyList(),
     val allowAllProjects: Boolean = false,
@@ -176,6 +186,7 @@ data class HostMetaCache(
     val unreadSessions: Set<String> = emptySet(),
     val drafts: Map<String, String> = emptyMap(),
     val outbox: List<OutboxEntry> = emptyList(),
+    val canvasOutbox: List<CanvasOutboxEntry> = emptyList(),
     val updatedAt: Long = 0,
 )
 

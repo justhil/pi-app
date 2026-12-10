@@ -32,7 +32,11 @@ object PdfPageImporter {
         val pages: List<CanvasPageFrame>,
     )
 
-    /** Render pages from a picked PDF URI into persistent `.pi-canvas/assets/` PNGs and return structured `CanvasPageFrame`s. */
+    @Suppress("DEPRECATION")
+    private fun webpLossyFormat(): Bitmap.CompressFormat =
+        if (android.os.Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+
+    /** Render pages from a picked PDF URI into persistent `.pi-canvas/assets/` WebP sheets (adaptive to link tier) and return structured `CanvasPageFrame`s. */
     suspend fun importPdfPages(
         context: Context,
         uri: Uri,
@@ -46,6 +50,9 @@ object PdfPageImporter {
             val rawName = AttachmentPrep.displayName(context, uri).removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "PDF 讲义" }
             val pfd = context.contentResolver.openFileDescriptor(uri, "r")
                 ?: error("Cannot open PDF file")
+            val tier = repo.linkQuality.value.tier
+            val rasterEdge = tier.imageMaxEdgePx.coerceIn(1080, PDF_RASTER_LONG_EDGE)
+            val webpQuality = tier.imageQuality.coerceIn(72, 92)
 
             pfd.use { descriptor ->
                 PdfRenderer(descriptor).use { renderer ->
@@ -57,10 +64,10 @@ object PdfPageImporter {
 
                     for (pageIdx in 0 until totalPages) {
                         onProgress(pageIdx + 1, totalPages)
-                        val (pngBytes, aspectH) = renderer.openPage(pageIdx).use { page ->
+                        val (webpBytes, aspectH) = renderer.openPage(pageIdx).use { page ->
                             val pw = page.width.coerceAtLeast(1)
                             val ph = page.height.coerceAtLeast(1)
-                            val scale = PDF_RASTER_LONG_EDGE.toFloat() / max(pw, ph).toFloat()
+                            val scale = rasterEdge.toFloat() / max(pw, ph).toFloat()
                             val bmpW = (pw * scale).roundToInt().coerceAtLeast(320)
                             val bmpH = (ph * scale).roundToInt().coerceAtLeast(320)
 
@@ -69,7 +76,7 @@ object PdfPageImporter {
                             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
 
                             val out = ByteArrayOutputStream()
-                            bitmap.compress(Bitmap.CompressFormat.PNG, 92, out)
+                            bitmap.compress(webpLossyFormat(), webpQuality, out)
                             val worldH = (PAGE_WORLD_WIDTH.toFloat() * ph.toFloat() / pw.toFloat()).roundToInt().coerceIn(360, 2400)
                             bitmap.recycle()
                             out.toByteArray() to worldH
@@ -77,9 +84,9 @@ object PdfPageImporter {
 
                         val uploaded = repo.canvasUploadAsset(
                             sessionKey = sessionKey,
-                            name = "$rawName-p${pageIdx + 1}.png",
-                            mime = "image/png",
-                            bytes = pngBytes,
+                            name = "$rawName-p${pageIdx + 1}.webp",
+                            mime = "image/webp",
+                            bytes = webpBytes,
                         ).getOrThrow()
 
                         val logicalIdx = startIndex + pageIdx
@@ -116,7 +123,8 @@ object PdfPageImporter {
         startY: Int = 48,
     ): Result<ImportedBoardSheets> = withContext(Dispatchers.IO) {
         runCatching {
-            val prep = AttachmentPrep.prepare(context, uri)
+            val tier = repo.linkQuality.value.tier
+            val prep = AttachmentPrep.prepare(context, uri, maxEdge = tier.imageMaxEdgePx, quality = tier.imageQuality)
             val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeByteArray(prep.bytes, 0, prep.bytes.size, opts)
             val imgW = opts.outWidth.coerceAtLeast(320)

@@ -112,5 +112,19 @@ class CanvasInkInteropTest {
         assertNotNull(decoded)
         assertTrue(decoded.width >= 300)
         assertTrue(decoded.height >= 400)
+
+        // Adaptive WebP mode shrinks wire size dramatically while decoding cleanly
+        val webpBytes = InkInterop.renderBoardRegionToPng(
+            board = board,
+            assetBitmaps = emptyMap(),
+            includeAiLayer = true,
+            maxEdgePx = 1080,
+            useWebp = true,
+            quality = 78,
+        )
+        assertTrue("WebP should be non-empty", webpBytes.isNotEmpty())
+        assertTrue("WebP (${webpBytes.size}B) should be smaller than PNG (${pngBytes.size}B)", webpBytes.size < pngBytes.size)
+        val decodedWebp = BitmapFactory.decodeByteArray(webpBytes, 0, webpBytes.size)
+        assertNotNull(decodedWebp)
     }
 }

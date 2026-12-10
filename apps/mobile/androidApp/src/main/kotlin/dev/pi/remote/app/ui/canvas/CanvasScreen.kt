@@ -75,6 +75,7 @@ import dev.pi.remote.app.ui.Segmented
 import dev.pi.remote.app.ui.Spinner
 import dev.pi.remote.canvas.CanvasBoardReducer
 import dev.pi.remote.net.HostConnection
+import dev.pi.remote.net.LinkTier
 import dev.pi.remote.protocol.CanvasBoardBg
 import dev.pi.remote.protocol.CanvasBoardSnapshot
 import dev.pi.remote.protocol.CanvasEphemeralFrame
@@ -117,6 +118,8 @@ fun CanvasScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val connection by repo.connection.collectAsState()
+    val linkQuality by repo.linkQuality.collectAsState()
+    val allCanvasOutbox by repo.canvasOutbox.collectAsState()
     val timelines by repo.timelines.collectAsState()
     val timeline = timelines[sessionKey]
     val aiRunning = timeline?.state?.running == true || timeline?.turns?.lastOrNull()?.running == true
@@ -320,11 +323,18 @@ fun CanvasScreen(
                     val b = activeBoard
                     if (b != null && req.boardId == b.id) {
                         val bitmapsCopy = HashMap(assetBitmaps)
+                        val tier = linkQuality.tier
                         launch(Dispatchers.Default) {
-                            val png = runCatching {
-                                InkInterop.renderBoardRegionToPng(board = b, assetBitmaps = bitmapsCopy)
+                            val webp = runCatching {
+                                InkInterop.renderBoardRegionToPng(
+                                    board = b,
+                                    assetBitmaps = bitmapsCopy,
+                                    maxEdgePx = tier.imageMaxEdgePx,
+                                    useWebp = true,
+                                    quality = tier.imageQuality,
+                                )
                             }.getOrNull()
-                            repo.canvasCaptureRespond(req.requestId, png)
+                            repo.canvasCaptureRespond(req.requestId, webp, mime = "image/webp")
                         }
                     }
                 }
@@ -346,11 +356,7 @@ fun CanvasScreen(
             actor = "mobile",
         )
         activeBoard = CanvasBoardReducer.applyPatch(cur, opPatch, System.currentTimeMillis())
-        scope.launch {
-            repo.canvasPatch(sessionKey, bid, opPatch)
-                .onSuccess { r -> cursor = Cursor(r.epoch, r.seq) }
-                .onFailure { e -> toastBanner = e.message }
-        }
+        repo.enqueueCanvasPatch(sessionKey, bid, opPatch)
     }
 
     fun recordEditAndPatch(added: List<CanvasStroke>, removed: List<CanvasStroke>) {
@@ -566,15 +572,19 @@ fun CanvasScreen(
     ) {
         val b = activeBoard ?: return
         val bitmapsSnapshot = HashMap(assetBitmaps)
+        val tier = linkQuality.tier
         busyStatus = context.getString(R.string.sending)
         scope.launch {
-            val pngBytes = withContext(Dispatchers.Default) {
+            val webpBytes = withContext(Dispatchers.Default) {
                 runCatching {
                     InkInterop.renderBoardRegionToPng(
                         board = b,
                         assetBitmaps = bitmapsSnapshot,
                         region = region,
                         includeAiLayer = showGradingLayer,
+                        maxEdgePx = tier.imageMaxEdgePx,
+                        useWebp = true,
+                        quality = tier.imageQuality,
                     )
                 }.getOrNull()
             }
@@ -584,14 +594,19 @@ fun CanvasScreen(
                 page = page,
                 instruction = instruction,
             )
-            repo.sendCanvasSnapshotToAi(
+            val outcome = repo.sendCanvasSnapshotToAi(
                 sessionKey = sessionKey,
                 promptText = fullPrompt,
-                pngBytes = pngBytes,
-                imageName = "${b.id}-snapshot.png",
+                pngBytes = webpBytes,
+                imageName = "${b.id}-snapshot.webp",
+                imageMime = "image/webp",
             )
             busyStatus = null
-            toastBanner = sentToastText
+            toastBanner = if (outcome is dev.pi.remote.app.data.SendOutcome.Queued) {
+                "已离线暂存，网络恢复后自动发送"
+            } else {
+                sentToastText
+            }
         }
     }
 
@@ -641,6 +656,27 @@ fun CanvasScreen(
                     ) {
                         Dot(Pi.c.ok, 5.dp)
                         Text(stringResource(R.string.canvas_peers_live, activePeerCount), style = Pi.t.small.copy(color = Pi.c.fg2))
+                    }
+                }
+                val boardOutboxCount = allCanvasOutbox.count { it.sessionKey == sessionKey && it.boardId == activeBoardId }
+                val linkBadge = when {
+                    !ready && boardOutboxCount > 0 -> Pi.c.warn to "暂存 $boardOutboxCount"
+                    boardOutboxCount > 0 && linkQuality.tier.level >= 2 -> Pi.c.fg3 to "${linkQuality.rttMs}ms · 待发 $boardOutboxCount"
+                    ready && linkQuality.tier == LinkTier.SURVIVAL -> Pi.c.warn to "${linkQuality.rttMs}ms · 极限保活"
+                    ready && linkQuality.tier == LinkTier.CONSTRAINED -> Pi.c.fg3 to "${linkQuality.rttMs}ms · 省流"
+                    else -> null
+                }
+                linkBadge?.let { (tint, label) ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Pi.c.surface)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Dot(tint, 5.dp)
+                        Text(label, style = Pi.t.small.copy(color = tint), maxLines = 1)
                     }
                 }
             }
@@ -741,6 +777,7 @@ fun CanvasScreen(
                     assetBitmaps = assetBitmaps,
                     remoteEphemeral = remoteEphemeral,
                     activePeerCount = activePeerCount,
+                    ephemeralIntervalMs = linkQuality.tier.ephemeralIntervalMs,
                     onCommitStroke = { stroke -> recordEditAndPatch(added = listOf(stroke), removed = emptyList()) },
                     onEraseStrokeIds = { ids ->
                         val removedStrokes = board.strokes.filter { it.id in ids }

@@ -314,12 +314,18 @@ object InkInterop {
      * High-DPI offscreen PNG rasterizer for AI grading/vision (`Send to AI` + `canvas.captureRequest`).
      * Always renders onto crisp white paper with dark ink so AI OCR/math vision reads handwriting at maximum contrast.
      */
+    @Suppress("DEPRECATION")
+    private fun webpLossyFormat(): Bitmap.CompressFormat =
+        if (android.os.Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+
     fun renderBoardRegionToPng(
         board: CanvasBoardSnapshot,
         assetBitmaps: Map<String, Bitmap>,
         region: CanvasStrokeBBox? = null,
         includeAiLayer: Boolean = board.hideGradingLayer != true,
         maxEdgePx: Int = 1800,
+        useWebp: Boolean = false,
+        quality: Int = 88,
     ): ByteArray {
         val target = region ?: computeBoardWorldBounds(board, includeAiLayer)
         val pad = 28.0
@@ -441,7 +447,12 @@ object InkInterop {
         }
 
         val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        if (useWebp) {
+            bmp.compress(webpLossyFormat(), quality.coerceIn(60, 96), out)
+        } else {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bmp.recycle()
         return out.toByteArray()
     }
 

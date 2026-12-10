@@ -138,10 +138,12 @@ fun SessionScreen(
 ) {
     val timelines by repo.timelines.collectAsState()
     val connection by repo.connection.collectAsState()
+    val linkQuality by repo.linkQuality.collectAsState()
     val inbox by repo.inbox.collectAsState()
     val settingsVersion by repo.settingsVersion.collectAsState()
     val pendingSends by repo.pendingSends.collectAsState()
     val allOutbox by repo.outbox.collectAsState()
+    val allCanvasOutbox by repo.canvasOutbox.collectAsState()
     val scope = rememberCoroutineScope()
     val timeline = timelines[sessionKey]
     val summary = inbox.sessions.firstOrNull { it.sessionKey == sessionKey }
@@ -180,7 +182,12 @@ fun SessionScreen(
     fun upload(id: String, uri: Uri) {
         update(id) { it.copy(status = Attachment.Status.Uploading, error = null) }
         scope.launch {
-            val prep = prepared[id] ?: runCatching { withContext(Dispatchers.IO) { AttachmentPrep.prepare(context, uri) } }
+            val tier = linkQuality.tier
+            val prep = prepared[id] ?: runCatching {
+                withContext(Dispatchers.IO) {
+                    AttachmentPrep.prepare(context, uri, maxEdge = tier.imageMaxEdgePx, quality = tier.imageQuality)
+                }
+            }
                 .onSuccess { prepared[id] = it }
                 .getOrElse { e ->
                     update(id) { it.copy(status = Attachment.Status.Failed, error = if (e is AttachmentTooLarge) tooLarge.replace("%s", e.name) else e.message) }
@@ -362,6 +369,18 @@ fun SessionScreen(
     val sessionOutbox = remember(allOutbox, sessionKey) {
         allOutbox.filter { it.sessionKey == sessionKey }
     }
+    val sessionCanvasOutboxCount = remember(allCanvasOutbox, sessionKey) {
+        allCanvasOutbox.count { it.sessionKey == sessionKey }
+    }
+    val linkHint = remember(connection, linkQuality, sessionCanvasOutboxCount) {
+        val isReady = connection is HostConnection.State.Ready
+        when {
+            !isReady && sessionCanvasOutboxCount > 0 -> "画板暂存 $sessionCanvasOutboxCount"
+            isReady && linkQuality.tier.level >= 3 -> "${linkQuality.rttMs}ms · 保活"
+            isReady && linkQuality.tier.level == 2 -> "${linkQuality.rttMs}ms · 省流"
+            else -> null
+        }
+    }
     val projectRoot = summary?.projectId.orEmpty()
     val parentUriHandler = LocalUriHandler.current
     val sessionUriHandler = remember(parentUriHandler, projectRoot) {
@@ -541,6 +560,7 @@ fun SessionScreen(
         onOpenSubagents = if (childSessions.isNotEmpty()) ({ subagentSheet = true }) else null,
         onOpenUsage = { usageSheet = true },
         onOpenCanvas = onOpenCanvas,
+        linkHint = linkHint,
         onAnswer = { resp -> scope.launch { repo.respondUi(sessionKey, resp) } },
         onSkip = { id -> scope.launch { repo.cancelUi(sessionKey, id) } },
         onDefer = { id -> deferred = deferred + id },
@@ -796,6 +816,7 @@ fun SessionContent(
     onOpenSubagents: (() -> Unit)? = null,
     onOpenUsage: (() -> Unit)? = null,
     onOpenCanvas: (() -> Unit)? = null,
+    linkHint: String? = null,
 ) {
     val showIntermediateMessages = LocalUiPrefs.current?.showIntermediateMessages?.collectAsState()?.value ?: false
     val turns = timeline?.turns.orEmpty()
@@ -878,7 +899,7 @@ fun SessionContent(
                     Dot(color, 6.dp)
                     Spacer(Modifier.width(6.dp))
                     val personaShort = lockedPersona?.substringBefore(" · ")?.takeIf { it.isNotBlank() }
-                    Text(listOfNotNull(project.takeIf { it.isNotEmpty() }, personaShort, text).joinToString(" · "), style = Pi.t.meta.copy(color = Pi.c.fg3), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(project.takeIf { it.isNotEmpty() }, personaShort, text, linkHint).joinToString(" · "), style = Pi.t.meta.copy(color = Pi.c.fg3), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             },
             onBack = onBack,
