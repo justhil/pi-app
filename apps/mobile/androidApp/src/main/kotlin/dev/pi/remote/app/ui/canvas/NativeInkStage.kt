@@ -88,6 +88,7 @@ import kotlin.math.round
 import kotlin.math.roundToInt
 
 enum class MobileCanvasTool(val wireName: String) {
+    SELECT("select"),
     HAND("hand"),
     PEN("pen"),
     HIGHLIGHTER("highlighter"),
@@ -153,8 +154,10 @@ fun NativeInkStage(
     viewport: CanvasViewport,
     onViewportChange: (CanvasViewport) -> Unit,
     activeTool: MobileCanvasTool,
+    selection: CanvasBoardReducer.LassoSelection?,
+    onSelectionChange: (CanvasBoardReducer.LassoSelection?) -> Unit,
     inkBrush: String = "gel",
-    stabilizePreset: CanvasStrokeEngine.StabilizePreset = CanvasStrokeEngine.StabilizePreset.LIGHT,
+    stabilizePreset: CanvasStrokeEngine.StabilizePreset = CanvasStrokeEngine.StabilizePreset.OFF,
     highlighterStraight: Boolean = false,
     shapeDashed: Boolean = false,
     eraserMode: String = "stroke",
@@ -172,11 +175,15 @@ fun NativeInkStage(
     onCommitStroke: (stroke: CanvasStroke, simplifyInBackground: Boolean, drawScale: Double) -> Unit,
     onEraseStrokeIds: (Set<String>) -> Unit,
     onPartialEraseCommit: (added: List<CanvasStroke>, removed: List<CanvasStroke>) -> Unit = { _, _ -> },
-    onTranslateStrokes: (Set<String>, Double, Double) -> Unit,
+    onTransformSelection: (CanvasBoardReducer.SelectionTransformDiff) -> Unit,
+    onDuplicateSelection: (CanvasBoardReducer.LassoSelection) -> Unit,
+    onDeleteSelection: (CanvasBoardReducer.LassoSelection) -> Unit,
+    onInspectOrEditNode: (CanvasNodeWire) -> Unit,
+    onFitWorldBox: (CanvasStrokeBBox) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onPublishEphemeral: (CanvasEphemeralFrame) -> Unit,
-    onSubmitRegionToAi: (region: CanvasStrokeBBox, page: CanvasPageFrame?, mode: String) -> Unit,
+    onSubmitRegionToAi: (region: CanvasStrokeBBox, page: CanvasPageFrame?, focusNodeIds: List<String>, mode: String) -> Unit,
     onStageSizeChanged: (IntSize) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -194,16 +201,12 @@ fun NativeInkStage(
     }
     val defaultInkColor = if (isDarkSurface) Color(0xFFF1F3F5) else Color(0xFF18181B)
     val defaultInkArgb = defaultInkColor.toArgb()
+    val accentArgb = Pi.c.blue.toArgb()
 
-    // Live working strokes override during active partial-area eraser drag
     var liveAreaEraserStrokes by remember(board.id) { mutableStateOf<List<CanvasStroke>?>(null) }
     val effectiveStrokesSource = liveAreaEraserStrokes ?: board.strokes
 
-    // Local-first exact mesh pin cache: holds the exact `androidx.ink.strokes.Stroke` instance handed over
-    // by `InProgressStrokesView.onStrokesFinished`, guaranteeing 0.000px wet-to-dry shift and 0ms JNI rebuild!
     val localPinnedInkMeshes = remember(board.id, isDarkSurface) { HashMap<String, Stroke>() }
-
-    // Cache compiled androidx.ink `Stroke` meshes per stroke ID
     val dryStrokeCache = remember(isDarkSurface) { HashMap<String, Pair<CanvasStroke, Stroke?>>() }
     val visibleStrokes = remember(effectiveStrokesSource, showGradingLayer, isDarkSurface) {
         val currentIds = HashSet<String>(effectiveStrokesSource.size)
@@ -231,25 +234,23 @@ fun NativeInkStage(
         out
     }
 
-    // Cache remote ephemeral meshes by (strokeId, points.size) so `Canvas.onDraw` never runs JNI triangulation per frame
     val ephemMeshCache = remember(board.id, isDarkSurface) { HashMap<String, Pair<Int, Stroke?>>() }
-
     val strokeRenderer = remember { CanvasStrokeRenderer.create(InkInterop.NoOpTextureStore) }
     var inkViewRef by remember { mutableStateOf<InProgressStrokesView?>(null) }
     val finishedIdsToClear = remember { mutableStateListOf<InProgressStrokeId>() }
 
-    // Live overlay state: geometric / straight-highlighter / snapped preview, active laser, fading lasers, eraser ring, lasso
+    // Live overlay state
     var previewShapeStroke by remember { mutableStateOf<CanvasStroke?>(null) }
     var activeLaserPoints by remember { mutableStateOf<List<List<Double>>>(emptyList()) }
     val fadingLasers = remember { mutableStateListOf<FadingLaserTrail>() }
     var laserClockMs by remember { mutableLongStateOf(0L) }
     var activeLassoPath by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
-    var lassoSelection by remember(board.id) { mutableStateOf<CanvasBoardReducer.LassoSelection?>(null) }
-    var lassoDragOffset by remember { mutableStateOf(0.0 to 0.0) }
+    var activeMarqueeBox by remember { mutableStateOf<CanvasStrokeBBox?>(null) }
+    var selectionDragOffset by remember { mutableStateOf(0.0 to 0.0) }
+    var selectionResizePreview by remember { mutableStateOf<CanvasStrokeBBox?>(null) }
     var eraserCursorWorld by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
 
-    // Animate 700ms laser pointer fade-out only while fading trails exist (0 idle CPU!)
     LaunchedEffect(fadingLasers.size) {
         while (fadingLasers.isNotEmpty()) {
             withFrameMillis {
@@ -260,12 +261,13 @@ fun NativeInkStage(
         }
     }
 
-    // Keep fresh lambdas/values accessible inside AndroidView's persistent OnTouchListener
     val latestBoard by rememberUpdatedState(board)
     val latestVisibleStrokes by rememberUpdatedState(visibleStrokes)
     val latestViewport by rememberUpdatedState(viewport)
     val latestOnViewport by rememberUpdatedState(onViewportChange)
     val latestTool by rememberUpdatedState(activeTool)
+    val latestSelection by rememberUpdatedState(selection)
+    val latestOnSelection by rememberUpdatedState(onSelectionChange)
     val latestBrush by rememberUpdatedState(inkBrush)
     val latestStabilize by rememberUpdatedState(stabilizePreset)
     val latestHlStraight by rememberUpdatedState(highlighterStraight)
@@ -284,7 +286,9 @@ fun NativeInkStage(
     val latestOnCommit by rememberUpdatedState(onCommitStroke)
     val latestOnErase by rememberUpdatedState(onEraseStrokeIds)
     val latestOnPartialErase by rememberUpdatedState(onPartialEraseCommit)
-    val latestOnTranslate by rememberUpdatedState(onTranslateStrokes)
+    val latestOnTransform by rememberUpdatedState(onTransformSelection)
+    val latestOnInspectNode by rememberUpdatedState(onInspectOrEditNode)
+    val latestOnFitBox by rememberUpdatedState(onFitWorldBox)
     val latestOnUndo by rememberUpdatedState(onUndo)
     val latestOnRedo by rememberUpdatedState(onRedo)
     val latestOnEphemeral by rememberUpdatedState(onPublishEphemeral)
@@ -312,7 +316,6 @@ fun NativeInkStage(
         var holdAnchorY: Double = Double.NaN,
         var cancelled: Boolean = false,
     )
-    // Plain HashMap (NOT SnapshotStateMap) so ACTION_DOWN / ACTION_UP never trigger extra Compose recompositions
     val wetMetaMap = remember { HashMap<InProgressStrokeId, ActiveWetMeta>() }
 
     SideEffect {
@@ -349,6 +352,11 @@ fun NativeInkStage(
                 isBlueprint = paperTone == "blueprint",
             )
 
+            val curSel = selection
+            val origSelBounds = curSel?.bounds
+            val resizeBox = selectionResizePreview
+            val isTranslatingSel = selectionDragOffset.first != 0.0 || selectionDragOffset.second != 0.0
+
             nc.withSave {
                 concat(worldToScreen)
                 drawPagesEdgesAndCards(
@@ -357,22 +365,36 @@ fun NativeInkStage(
                     assetBitmaps = assetBitmaps,
                     isDarkSurface = isDarkSurface,
                     defaultInkArgb = defaultInkArgb,
+                    selectedNodeIds = curSel?.nodeIds.orEmpty(),
+                    selectedPageIds = curSel?.pageIds.orEmpty(),
+                    dragDelta = selectionDragOffset,
+                    resizeFrom = origSelBounds,
+                    resizeTo = resizeBox,
                 )
             }
 
-            // Highlighter blend layer: MULTIPLY on light paper, SCREEN lift on dark paper (`xnotes` `highlighterInverse`)
             val highlighterLayerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 xfermode = PorterDuffXfermode(if (isDarkSurface) PorterDuff.Mode.SCREEN else PorterDuff.Mode.MULTIPLY)
             }
-            val draggingIds = if (lassoDragOffset.first != 0.0 || lassoDragOffset.second != 0.0) {
-                lassoSelection?.strokeIds.orEmpty()
-            } else emptySet()
+            val selectedStrokes = curSel?.strokeIds.orEmpty()
 
             for ((wire, ink) in visibleStrokes) {
-                val isDragged = wire.id in draggingIds
-                val txMatrix = if (isDragged) {
+                val inSel = wire.id in selectedStrokes
+                val txMatrix = if (inSel && resizeBox != null && origSelBounds != null) {
+                    val ow = (origSelBounds.maxX - origSelBounds.minX).coerceAtLeast(8.0).toFloat()
+                    val oh = (origSelBounds.maxY - origSelBounds.minY).coerceAtLeast(8.0).toFloat()
+                    val sx = ((resizeBox.maxX - resizeBox.minX).toFloat() / ow)
+                    val sy = ((resizeBox.maxY - resizeBox.minY).toFloat() / oh)
                     Matrix().apply {
-                        postTranslate(lassoDragOffset.first.toFloat(), lassoDragOffset.second.toFloat())
+                        postTranslate(-origSelBounds.minX.toFloat(), -origSelBounds.minY.toFloat())
+                        postScale(sx, sy)
+                        postTranslate(resizeBox.minX.toFloat(), resizeBox.minY.toFloat())
+                        postScale(zoom, zoom)
+                        postTranslate(latestViewport.panX, latestViewport.panY)
+                    }
+                } else if (inSel && isTranslatingSel) {
+                    Matrix().apply {
+                        postTranslate(selectionDragOffset.first.toFloat(), selectionDragOffset.second.toFloat())
                         postScale(zoom, zoom)
                         postTranslate(latestViewport.panX, latestViewport.panY)
                     }
@@ -466,7 +488,6 @@ fun NativeInkStage(
                 }
             }
 
-            // Local Live Laser & 700ms Fading Laser Trails
             if (activeLaserPoints.isNotEmpty() || fadingLasers.isNotEmpty()) {
                 val now = if (laserClockMs > 0L) laserClockMs else System.currentTimeMillis()
                 nc.withSave {
@@ -482,7 +503,6 @@ fun NativeInkStage(
                 }
             }
 
-            // Local Geometric Shape / Straight Highlighter / Snapped Hold-to-Shape Preview
             previewShapeStroke?.let { preview ->
                 val snappedInk = InkInterop.wireToInkStroke(preview, defaultInkColor)
                 if (snappedInk != null) {
@@ -512,15 +532,17 @@ fun NativeInkStage(
                 }
             }
 
-            // Active Lasso Loop, Selection Box & Eraser Ring
+            // Selection Bounding Box + 4 Corner Resize Handles + Active Marquee / Lasso + Eraser Ring
             nc.withSave {
                 concat(worldToScreen)
+                val invZ = 1f / zoom.coerceAtLeast(0.2f)
+
                 if (activeLassoPath.size >= 2) {
                     val lassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
-                        strokeWidth = 1.8f / zoom.coerceAtLeast(0.2f)
-                        color = android.graphics.Color.rgb(37, 99, 235)
-                        pathEffect = DashPathEffect(floatArrayOf(10f / zoom, 6f / zoom), 0f)
+                        strokeWidth = 1.6f * invZ
+                        color = accentArgb
+                        pathEffect = DashPathEffect(floatArrayOf(9f * invZ, 6f * invZ), 0f)
                     }
                     val path = Path().apply {
                         moveTo(activeLassoPath[0].first.toFloat(), activeLassoPath[0].second.toFloat())
@@ -531,28 +553,89 @@ fun NativeInkStage(
                     nc.drawPath(path, lassoPaint)
                 }
 
-                lassoSelection?.bounds?.let { b ->
-                    val dx = lassoDragOffset.first.toFloat()
-                    val dy = lassoDragOffset.second.toFloat()
-                    val rect = RectF(b.minX.toFloat() + dx, b.minY.toFloat() + dy, b.maxX.toFloat() + dx, b.maxY.toFloat() + dy)
-                    val boxFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                activeMarqueeBox?.let { mb ->
+                    val rect = RectF(mb.minX.toFloat(), mb.minY.toFloat(), mb.maxX.toFloat(), mb.maxY.toFloat())
+                    nc.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.FILL
-                        color = android.graphics.Color.argb(18, 37, 99, 235)
-                    }
-                    val boxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = (accentArgb and 0x00FFFFFF) or (20 shl 24)
+                    })
+                    nc.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
-                        strokeWidth = 1.8f / zoom.coerceAtLeast(0.2f)
-                        color = android.graphics.Color.rgb(37, 99, 235)
-                        pathEffect = DashPathEffect(floatArrayOf(10f / zoom, 6f / zoom), 0f)
+                        strokeWidth = 1.4f * invZ
+                        color = accentArgb
+                        pathEffect = DashPathEffect(floatArrayOf(8f * invZ, 5f * invZ), 0f)
+                    })
+                }
+
+                val liveBounds = resizeBox ?: curSel?.bounds?.let { b ->
+                    CanvasStrokeBBox(
+                        b.minX + selectionDragOffset.first,
+                        b.minY + selectionDragOffset.second,
+                        b.maxX + selectionDragOffset.first,
+                        b.maxY + selectionDragOffset.second,
+                    )
+                }
+                if (liveBounds != null) {
+                    val pad = 4f * invZ
+                    val rect = RectF(
+                        liveBounds.minX.toFloat() - pad,
+                        liveBounds.minY.toFloat() - pad,
+                        liveBounds.maxX.toFloat() + pad,
+                        liveBounds.maxY.toFloat() + pad,
+                    )
+                    nc.drawRoundRect(
+                        rect,
+                        6f * invZ,
+                        6f * invZ,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.FILL
+                            color = (accentArgb and 0x00FFFFFF) or (14 shl 24)
+                        },
+                    )
+                    nc.drawRoundRect(
+                        rect,
+                        6f * invZ,
+                        6f * invZ,
+                        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.STROKE
+                            strokeWidth = 1.5f * invZ
+                            color = accentArgb
+                            if (curSel?.hasObjects != true) {
+                                pathEffect = DashPathEffect(floatArrayOf(8f * invZ, 5f * invZ), 0f)
+                            }
+                        },
+                    )
+
+                    // Draw 4 corner resize handles when real board objects are selected and editable
+                    if (canWrite && curSel?.hasObjects == true) {
+                        val hs = 4.2f * density * invZ
+                        val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.FILL
+                            color = if (isDarkSurface) android.graphics.Color.rgb(24, 24, 28) else android.graphics.Color.WHITE
+                        }
+                        val handleBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.STROKE
+                            strokeWidth = 1.7f * invZ
+                            color = accentArgb
+                        }
+                        val corners = arrayOf(
+                            rect.left to rect.top,
+                            rect.right to rect.top,
+                            rect.left to rect.bottom,
+                            rect.right to rect.bottom,
+                        )
+                        for ((cx, cy) in corners) {
+                            val hr = RectF(cx - hs, cy - hs, cx + hs, cy + hs)
+                            nc.drawRoundRect(hr, 2.2f * invZ, 2.2f * invZ, handleFill)
+                            nc.drawRoundRect(hr, 2.2f * invZ, 2.2f * invZ, handleBorder)
+                        }
                     }
-                    nc.drawRoundRect(rect, 8f / zoom, 8f / zoom, boxFill)
-                    nc.drawRoundRect(rect, 8f / zoom, 8f / zoom, boxStroke)
                 }
 
                 eraserCursorWorld?.let { (ex, ey) ->
                     val erPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
-                        strokeWidth = 1.5f / zoom.coerceAtLeast(0.2f)
+                        strokeWidth = 1.5f * invZ
                         color = android.graphics.Color.argb(190, 225, 29, 72)
                     }
                     nc.drawCircle(ex.toFloat(), ey.toFloat(), latestEraserRadius / zoom.coerceAtLeast(0.25f), erPaint)
@@ -560,7 +643,7 @@ fun NativeInkStage(
             }
         }
 
-        // ── Layer 2: Hardware Front-Buffer Wet Ink + 1-Euro Stabilizer & Predicted Tip Arbitrator ──
+        // ── Layer 2: Hardware Front-Buffer Wet Ink + Unified Gesture & Object Manipulation Arbitrator ──
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -577,7 +660,6 @@ fun NativeInkStage(
                             val meta = wetMetaMap.remove(id) ?: continue
                             if (meta.cancelled || meta.snappedStroke != null) continue
 
-                            // Optional Scribble-to-Erase check (`xnotes` 5-pass sharp zig-zag scribble over ink)
                             if (latestScribbleErase && meta.tool == MobileCanvasTool.PEN && meta.rawWorldPts.size >= 12) {
                                 val dpPerWorld = (meta.drawZoom / density).toDouble().coerceAtLeast(0.05)
                                 val hitIds = CanvasStrokeEngine.detectScribbleErasedStrokeIds(
@@ -593,8 +675,6 @@ fun NativeInkStage(
                                 }
                             }
 
-                            // Pin the exact finished hardware front-buffer `Stroke` mesh in local cache
-                            // (0.000px wet-to-dry shift, 0ms JNI re-triangulation, and 4D RDP offloaded off UI thread!)
                             val fastWire = InkInterop.inkStrokeToFastLocalWire(
                                 id = meta.wireId,
                                 stroke = stroke,
@@ -618,7 +698,8 @@ fun NativeInkStage(
 
                 var activeStrokeId: InProgressStrokeId? = null
                 var activePointerId = MotionEvent.INVALID_POINTER_ID
-                var gestureMode = "none" // "wet_ink", "laser", "shape", "eraser", "lasso", "lasso_drag", "pan_1f", "pinch_2f"
+                // Modes: "wet_ink", "laser", "shape", "eraser", "lasso", "marquee", "sel_drag", "sel_resize", "pan_1f", "pinch_2f"
+                var gestureMode = "none"
                 var downTimeMs = 0L
                 var downScreenX = 0f
                 var downScreenY = 0f
@@ -636,13 +717,73 @@ fun NativeInkStage(
                 var shapeStartWorld = 0.0 to 0.0
                 var shapeWireId = ""
                 var laserWireId = ""
-                var lassoStartWorld = 0.0 to 0.0
+                var dragStartWorld = 0.0 to 0.0
+                var resizeCorner = -1 // 0=TL, 1=TR, 2=BL, 3=BR
+                var resizeStartBounds: CanvasStrokeBBox? = null
+                var resizeLockAspect = false
+                var lastSingleTapAtMs = 0L
+                var lastSingleTapX = 0f
+                var lastSingleTapY = 0f
                 var lastEphemeralAt = 0L
                 var holdSnapRunnable: Runnable? = null
 
                 fun cancelHoldTimer() {
                     holdSnapRunnable?.let { mainHandler.removeCallbacks(it) }
                     holdSnapRunnable = null
+                }
+
+                fun hitCornerHandle(sel: CanvasBoardReducer.LassoSelection?, wx: Double, wy: Double, zoom: Float): Int {
+                    if (!latestCanWrite || sel == null || !sel.hasObjects) return -1
+                    val b = sel.bounds ?: return -1
+                    val pad = 4.0 / zoom.coerceAtLeast(0.2f)
+                    val hitR = (22.0 * density) / zoom.coerceAtLeast(0.2f)
+                    val corners = arrayOf(
+                        (b.minX - pad) to (b.minY - pad),
+                        (b.maxX + pad) to (b.minY - pad),
+                        (b.minX - pad) to (b.maxY + pad),
+                        (b.maxX + pad) to (b.maxY + pad),
+                    )
+                    var bestIdx = -1
+                    var bestDist = hitR
+                    for (i in corners.indices) {
+                        val d = hypot(wx - corners[i].first, wy - corners[i].second)
+                        if (d <= bestDist) {
+                            bestDist = d
+                            bestIdx = i
+                        }
+                    }
+                    return bestIdx
+                }
+
+                fun computeResizedBounds(
+                    orig: CanvasStrokeBBox,
+                    corner: Int,
+                    wx: Double,
+                    wy: Double,
+                    lockAspect: Boolean,
+                ): CanvasStrokeBBox {
+                    val minW = 40.0
+                    val minH = 36.0
+                    val anchorX = if (corner == 0 || corner == 2) orig.maxX else orig.minX
+                    val anchorY = if (corner == 0 || corner == 1) orig.maxY else orig.minY
+                    val signX = if (corner == 0 || corner == 2) -1.0 else 1.0
+                    val signY = if (corner == 0 || corner == 1) -1.0 else 1.0
+
+                    var spanW = max(minW, (wx - anchorX) * signX)
+                    var spanH = max(minH, (wy - anchorY) * signY)
+                    if (lockAspect) {
+                        val origW = (orig.maxX - orig.minX).coerceAtLeast(16.0)
+                        val origH = (orig.maxY - orig.minY).coerceAtLeast(16.0)
+                        val ratio = origW / origH
+                        val scale = max(spanW / origW, spanH / origH)
+                        spanW = max(minW, origW * scale)
+                        spanH = max(minW / ratio.coerceAtLeast(0.2), origH * scale)
+                    }
+                    val xA = anchorX
+                    val xB = anchorX + signX * spanW
+                    val yA = anchorY
+                    val yB = anchorY + signY * spanH
+                    return CanvasStrokeBBox(min(xA, xB), min(yA, yB), max(xA, xB), max(yA, yB))
                 }
 
                 fun eraseAtWorld(wx: Double, wy: Double) {
@@ -677,7 +818,6 @@ fun NativeInkStage(
                         return
                     }
 
-                    // Whole-stroke eraser mode
                     val seg = MutableSegment(prev, curr)
                     val box = MutableParallelogram().populateFromSegmentAndPadding(seg, worldRadius.toFloat())
                     val newlyHit = HashSet<String>()
@@ -736,25 +876,70 @@ fun NativeInkStage(
                             val isTailEraser = toolType == MotionEvent.TOOL_TYPE_ERASER
                             val isBarrelButton = (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
                             val worldPt = vp.screenToWorld(event.x, event.y)
+                            val curSel = latestSelection
 
-                            val selBounds = lassoSelection?.bounds
-                            if (latestTool == MobileCanvasTool.LASSO &&
-                                selBounds != null &&
-                                lassoSelection?.strokeIds?.isNotEmpty() == true &&
-                                worldPt.first in selBounds.minX..selBounds.maxX &&
-                                worldPt.second in selBounds.minY..selBounds.maxY
-                            ) {
-                                gestureMode = "lasso_drag"
-                                lassoStartWorld = worldPt
-                                lassoDragOffset = 0.0 to 0.0
+                            // 1. Check active selection corner resize handles & interior drag (works in SELECT & LASSO!)
+                            if ((latestTool == MobileCanvasTool.SELECT || latestTool == MobileCanvasTool.LASSO) && curSel != null) {
+                                val corner = hitCornerHandle(curSel, worldPt.first, worldPt.second, vp.zoom)
+                                if (corner >= 0 && curSel.bounds != null) {
+                                    gestureMode = "sel_resize"
+                                    resizeCorner = corner
+                                    resizeStartBounds = curSel.bounds
+                                    val singleImg = curSel.singleNodeId?.let { nid ->
+                                        latestBoard.nodes.firstOrNull { it.id == nid }?.type == "image"
+                                    } == true
+                                    resizeLockAspect = singleImg || curSel.singlePageId != null
+                                    selectionResizePreview = curSel.bounds
+                                    return@setOnTouchListener true
+                                }
+                                val b = curSel.bounds
+                                if (latestCanWrite && curSel.hasObjects && b != null &&
+                                    worldPt.first in b.minX..b.maxX && worldPt.second in b.minY..b.maxY
+                                ) {
+                                    gestureMode = "sel_drag"
+                                    dragStartWorld = worldPt
+                                    selectionDragOffset = 0.0 to 0.0
+                                    return@setOnTouchListener true
+                                }
+                            }
+
+                            // 2. Pointer / Select tool: tap-and-drag any object immediately, or drag empty space for marquee
+                            if (latestTool == MobileCanvasTool.SELECT) {
+                                val hitTol = (12.0 * density) / vp.zoom.coerceAtLeast(0.25f)
+                                val hitObj = CanvasBoardReducer.hitTestPoint(
+                                    board = latestBoard,
+                                    wx = worldPt.first,
+                                    wy = worldPt.second,
+                                    toleranceWorld = hitTol,
+                                    includeAiLayer = showGradingLayer,
+                                )
+                                if (hitObj != null) {
+                                    latestOnSelection(hitObj)
+                                    if (latestCanWrite) {
+                                        gestureMode = "sel_drag"
+                                        dragStartWorld = worldPt
+                                        selectionDragOffset = 0.0 to 0.0
+                                    } else {
+                                        gestureMode = "pan_1f"
+                                        lastPanX = event.x
+                                        lastPanY = event.y
+                                    }
+                                } else {
+                                    latestOnSelection(null)
+                                    gestureMode = "marquee"
+                                    dragStartWorld = worldPt
+                                    activeMarqueeBox = null
+                                }
                                 return@setOnTouchListener true
                             }
 
-                            if (lassoSelection != null && latestTool != MobileCanvasTool.HAND) {
-                                lassoSelection = null
-                                lassoDragOffset = 0.0 to 0.0
+                            if (curSel != null && latestTool != MobileCanvasTool.HAND) {
+                                latestOnSelection(null)
+                                selectionDragOffset = 0.0 to 0.0
+                                selectionResizePreview = null
                             }
 
+                            // 3. Read-only / Hand tool / Stylus-only palm rejection on finger touch -> 1-finger pan
                             if (!latestCanWrite ||
                                 latestTool == MobileCanvasTool.HAND ||
                                 (latestPenOnly && !isStylus && !isTailEraser)
@@ -765,6 +950,7 @@ fun NativeInkStage(
                                 return@setOnTouchListener true
                             }
 
+                            // 4. Eraser (tail, barrel button, or Eraser tool)
                             if (isTailEraser || isBarrelButton || latestTool == MobileCanvasTool.ERASER) {
                                 gestureMode = "eraser"
                                 prevEraseWorld = null
@@ -776,12 +962,14 @@ fun NativeInkStage(
                                 return@setOnTouchListener true
                             }
 
+                            // 5. Freehand Lasso
                             if (latestTool == MobileCanvasTool.LASSO) {
                                 gestureMode = "lasso"
                                 activeLassoPath = listOf(worldPt)
                                 return@setOnTouchListener true
                             }
 
+                            // 6. Transient Laser Pointer
                             if (latestTool == MobileCanvasTool.LASER) {
                                 v.requestUnbufferedDispatch(event)
                                 gestureMode = "laser"
@@ -790,7 +978,7 @@ fun NativeInkStage(
                                 return@setOnTouchListener true
                             }
 
-                            // Geometric Shape tool OR Straight-Line Highlighter mode
+                            // 7. Geometric Shape or Straight-Line Highlighter
                             if (latestTool.isGeometricShape || (latestTool == MobileCanvasTool.HIGHLIGHTER && latestHlStraight)) {
                                 gestureMode = "shape"
                                 shapeStartWorld = worldPt
@@ -812,7 +1000,7 @@ fun NativeInkStage(
                                 return@setOnTouchListener true
                             }
 
-                            // Hardware Front-Buffer Wet Ink (`InProgressStrokesView`)
+                            // 8. Hardware Front-Buffer Wet Ink (`InProgressStrokesView`)
                             v.requestUnbufferedDispatch(event)
                             gestureMode = "wet_ink"
                             val wireId = "st-${UUID.randomUUID().toString().take(8)}"
@@ -903,10 +1091,13 @@ fun NativeInkStage(
                                         runCatching { inkView.cancelStroke(sid, event) }
                                     }
                                     activeStrokeId = null
-                                } else if ((gestureMode == "shape" || gestureMode == "lasso" || gestureMode == "eraser" || gestureMode == "laser") && isEarlyMultiTouch) {
+                                } else if (gestureMode != "wet_ink" && gestureMode != "pan_1f" && isEarlyMultiTouch) {
                                     previewShapeStroke = null
                                     activeLaserPoints = emptyList()
                                     activeLassoPath = emptyList()
+                                    activeMarqueeBox = null
+                                    selectionDragOffset = 0.0 to 0.0
+                                    selectionResizePreview = null
                                     eraserCursorWorld = null
                                     liveAreaEraserStrokes = null
                                     areaOriginalRemoved.clear()
@@ -951,6 +1142,31 @@ fun NativeInkStage(
                                     lastPanY = event.getY(idx)
                                     latestOnViewport(vp.copy(panX = vp.panX + dx, panY = vp.panY + dy))
                                 }
+                                "sel_drag" -> {
+                                    val idx = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
+                                    val cw = vp.screenToWorld(event.getX(idx), event.getY(idx))
+                                    if (maxFingerTravelPx > 4f * density) {
+                                        selectionDragOffset = (cw.first - dragStartWorld.first) to (cw.second - dragStartWorld.second)
+                                    }
+                                }
+                                "sel_resize" -> {
+                                    val orig = resizeStartBounds
+                                    if (orig != null && resizeCorner >= 0) {
+                                        val idx = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
+                                        val cw = vp.screenToWorld(event.getX(idx), event.getY(idx))
+                                        selectionResizePreview = computeResizedBounds(orig, resizeCorner, cw.first, cw.second, resizeLockAspect)
+                                    }
+                                }
+                                "marquee" -> {
+                                    val idx = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
+                                    val cw = vp.screenToWorld(event.getX(idx), event.getY(idx))
+                                    activeMarqueeBox = CanvasStrokeBBox(
+                                        min(dragStartWorld.first, cw.first),
+                                        min(dragStartWorld.second, cw.second),
+                                        max(dragStartWorld.first, cw.first),
+                                        max(dragStartWorld.second, cw.second),
+                                    )
+                                }
                                 "eraser" -> {
                                     val idx = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
                                     for (h in 0 until event.historySize) {
@@ -967,11 +1183,6 @@ fun NativeInkStage(
                                     if (last == null || hypot(cw.first - last.first, cw.second - last.second) >= 3.0 / vp.zoom) {
                                         activeLassoPath = activeLassoPath + cw
                                     }
-                                }
-                                "lasso_drag" -> {
-                                    val idx = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
-                                    val cw = vp.screenToWorld(event.getX(idx), event.getY(idx))
-                                    lassoDragOffset = (cw.first - lassoStartWorld.first) to (cw.second - lassoStartWorld.second)
                                 }
                                 "laser" -> {
                                     val idx = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
@@ -1048,7 +1259,6 @@ fun NativeInkStage(
                                             val predictedEv = predictor.predict()
                                             try {
                                                 if (!meta.customInputDriven) {
-                                                    // Fast zero-stabilizer path
                                                     inkView.addToStroke(event, activePointerId, sid, predictedEv)
                                                     for (h in 0 until event.historySize) {
                                                         val hw = vp.screenToWorld(event.getHistoricalX(idx, h), event.getHistoricalY(idx, h))
@@ -1059,7 +1269,6 @@ fun NativeInkStage(
                                                     val cp = event.getPressure(idx).let { if (it > 0f) it.toDouble().coerceIn(0.02, 1.0) else 0.5 }
                                                     meta.rawWorldPts.add(listOf(cw.first, cw.second, cp))
                                                 } else {
-                                                    // 1-Euro Stabilized `realBatch` + Zero-Lag Catch-up & Predicted `predictedBatch`!
                                                     val stab = meta.stabilizer!!
                                                     val realBatch = MutableStrokeInputBatch()
                                                     val sendsPressure = meta.inputToolType == InputToolType.STYLUS &&
@@ -1072,9 +1281,7 @@ fun NativeInkStage(
                                                         val st = stab.step(wx, wy, elapsed.toDouble())
                                                         var fx = st.x.toFloat()
                                                         val fy = st.y.toFloat()
-                                                        if (fx == meta.lastSubmittedX && fy == meta.lastSubmittedY) {
-                                                            fx += 0.04f
-                                                        }
+                                                        if (fx == meta.lastSubmittedX && fy == meta.lastSubmittedY) fx += 0.04f
                                                         val pVal = if (sendsPressure && rawP > 0f) rawP.coerceIn(0.02f, 1f) else StrokeInput.NO_PRESSURE
                                                         runCatching {
                                                             realBatch.add(
@@ -1112,7 +1319,6 @@ fun NativeInkStage(
                                                         event.eventTime,
                                                     )
 
-                                                    // Build predicted tip batch bridging `(stab.x, stab.y)` -> `(lastNibX, lastNibY)` -> predicted lookahead
                                                     val predBatch = MutableStrokeInputBatch()
                                                     var predT = meta.lastSubmittedElapsedMs
                                                     var predPrevX = meta.lastSubmittedX
@@ -1182,7 +1388,6 @@ fun NativeInkStage(
                                             }
 
                                             val cw = vp.screenToWorld(event.getX(idx), event.getY(idx))
-                                            // 280ms Hold-to-Snap geometric & cubic curve recognizer (supports BOTH pen & highlighter!)
                                             if ((meta.tool == MobileCanvasTool.PEN || meta.tool == MobileCanvasTool.HIGHLIGHTER) &&
                                                 meta.rawWorldPts.size >= 8
                                             ) {
@@ -1216,7 +1421,6 @@ fun NativeInkStage(
                                                 }
                                             }
 
-                                            // Adaptive rate (60fps / 30fps / 10fps / off) live ephemeral nib streaming
                                             val nowMs = System.currentTimeMillis()
                                             val interval = latestEphemInterval
                                             if (latestPeerCount >= 2 && interval > 0L && nowMs - lastEphemeralAt >= interval) {
@@ -1261,6 +1465,8 @@ fun NativeInkStage(
                             cancelHoldTimer()
                             val canceled = action == MotionEvent.ACTION_CANCEL
                             val durationMs = event.eventTime - downTimeMs
+                            val isQuickSingleTap = !canceled && maxPointerCountSeen == 1 &&
+                                durationMs <= 250L && maxFingerTravelPx <= 12f * density
 
                             if (!canceled && gestureMode == "pinch_2f" && durationMs <= 240L && maxFingerTravelPx <= 16f * density) {
                                 if (maxPointerCountSeen == 2) {
@@ -1269,6 +1475,32 @@ fun NativeInkStage(
                                 } else if (maxPointerCountSeen >= 3) {
                                     v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                     latestOnRedo()
+                                }
+                            }
+
+                            // Double-tap on a card / page in SELECT or HAND mode -> edit note / inspect card / zoom-to-fit image or page!
+                            if (isQuickSingleTap && (gestureMode == "sel_drag" || gestureMode == "pan_1f" || gestureMode == "marquee")) {
+                                val sinceLastTap = event.eventTime - lastSingleTapAtMs
+                                val tapDist = hypot(event.x - lastSingleTapX, event.y - lastSingleTapY)
+                                if (sinceLastTap in 40L..320L && tapDist <= 28f * density) {
+                                    lastSingleTapAtMs = 0L
+                                    val wPt = vp.screenToWorld(event.x, event.y)
+                                    val hit = CanvasBoardReducer.hitTestPoint(latestBoard, wPt.first, wPt.second, 14.0 / vp.zoom, showGradingLayer)
+                                    val node = hit?.singleNodeId?.let { nid -> latestBoard.nodes.firstOrNull { it.id == nid } }
+                                    val page = hit?.singlePageId?.let { pid -> latestBoard.pages?.firstOrNull { it.id == pid } }
+                                    if (node != null) {
+                                        if (node.type == "image" && hit.bounds != null) {
+                                            latestOnFitBox(hit.bounds!!)
+                                        } else {
+                                            latestOnInspectNode(node)
+                                        }
+                                    } else if (page != null && hit.bounds != null) {
+                                        latestOnFitBox(hit.bounds!!)
+                                    }
+                                } else {
+                                    lastSingleTapAtMs = event.eventTime
+                                    lastSingleTapX = event.x
+                                    lastSingleTapY = event.y
                                 }
                             }
 
@@ -1295,7 +1527,6 @@ fun NativeInkStage(
                                             val idx = event.findPointerIndex(activePointerId).coerceAtLeast(0)
                                             val (endWx, endWy) = vp.screenToWorld(event.getX(idx), event.getY(idx))
                                             val finalT = max(meta.lastSubmittedElapsedMs + 1L, event.eventTime - meta.startTimeMs)
-                                            // Step through 1-Euro stabilizer at lift so the tail never hooks abruptly to raw nib
                                             val stEnd = meta.stabilizer?.step(endWx, endWy, finalT.toDouble())
                                             var fx = (stEnd?.x ?: endWx).toFloat()
                                             val fy = (stEnd?.y ?: endWy).toFloat()
@@ -1391,22 +1622,52 @@ fun NativeInkStage(
                                             nodes = latestBoard.nodes,
                                             polygon = loop,
                                             includeAiLayer = showGradingLayer,
+                                            pages = latestBoard.pages.orEmpty(),
                                         )
-                                        lassoSelection = hit.takeIf { it.bounds != null }
+                                        latestOnSelection(hit.takeIf { it.bounds != null })
                                     }
                                 }
-                                "lasso_drag" -> {
-                                    val (dx, dy) = lassoDragOffset
-                                    lassoDragOffset = 0.0 to 0.0
-                                    val sel = lassoSelection
-                                    if (!canceled && sel != null && sel.strokeIds.isNotEmpty() && (abs(dx) >= 1.0 || abs(dy) >= 1.0)) {
-                                        // Translated strokes moved in world space -> drop old pinned meshes so new positions build cleanly
+                                "marquee" -> {
+                                    val mb = activeMarqueeBox
+                                    activeMarqueeBox = null
+                                    if (!canceled && mb != null) {
+                                        val hit = CanvasBoardReducer.hitTestMarquee(
+                                            board = latestBoard,
+                                            x0 = mb.minX,
+                                            y0 = mb.minY,
+                                            x1 = mb.maxX,
+                                            y1 = mb.maxY,
+                                            includeAiLayer = showGradingLayer,
+                                        )
+                                        latestOnSelection(hit.takeIf { it.bounds != null })
+                                    }
+                                }
+                                "sel_drag" -> {
+                                    val (dx, dy) = selectionDragOffset
+                                    selectionDragOffset = 0.0 to 0.0
+                                    val sel = latestSelection
+                                    if (!canceled && sel != null && sel.hasObjects && (abs(dx) >= 1.0 || abs(dy) >= 1.0)) {
                                         sel.strokeIds.forEach { localPinnedInkMeshes.remove(it) }
-                                        latestOnTranslate(sel.strokeIds, dx, dy)
-                                        sel.bounds?.let { b ->
-                                            lassoSelection = sel.copy(
-                                                bounds = CanvasStrokeBBox(b.minX + dx, b.minY + dy, b.maxX + dx, b.maxY + dy),
-                                            )
+                                        val diff = CanvasBoardReducer.translateSelection(latestBoard, sel, dx, dy)
+                                        if (diff.changed) {
+                                            latestOnTransform(diff)
+                                            latestOnSelection(sel.copy(bounds = diff.nextBounds))
+                                        }
+                                    }
+                                }
+                                "sel_resize" -> {
+                                    val orig = resizeStartBounds
+                                    val target = selectionResizePreview
+                                    resizeStartBounds = null
+                                    selectionResizePreview = null
+                                    resizeCorner = -1
+                                    val sel = latestSelection
+                                    if (!canceled && sel != null && orig != null && target != null && sel.hasObjects) {
+                                        sel.strokeIds.forEach { localPinnedInkMeshes.remove(it) }
+                                        val diff = CanvasBoardReducer.scaleSelection(latestBoard, sel, orig, target)
+                                        if (diff.changed) {
+                                            latestOnTransform(diff)
+                                            latestOnSelection(sel.copy(bounds = diff.nextBounds))
                                         }
                                     }
                                 }
@@ -1434,51 +1695,93 @@ fun NativeInkStage(
             }
         }
 
-        // ── Layer 3: Page Header Quick Actions (`P1 · 本页发 AI`) ──
+        // ── Layer 3: PDF Page Header Bar (tap title to select/manage page, tap `提问` to ask about this page) ──
         board.pages?.forEach { page ->
-            val topLeft = viewport.worldToScreen(page.x.toDouble(), page.y.toDouble())
+            val isPageSelected = selection?.pageIds?.contains(page.id) == true
+            val dx = if (isPageSelected) selectionDragOffset.first else 0.0
+            val dy = if (isPageSelected) selectionDragOffset.second else 0.0
+            val topLeft = viewport.worldToScreen(page.x.toDouble() + dx, page.y.toDouble() + dy)
             val pillX = topLeft.x.roundToInt()
             val pillY = (topLeft.y - 30f * density).roundToInt()
-            if (pillY > -40 && pillY < stageSize.height && pillX < stageSize.width) {
+            if (pillY > -36 && pillY < stageSize.height - 96 && pillX < stageSize.width - 40) {
                 Row(
                     modifier = Modifier
                         .offset { IntOffset(pillX.coerceAtLeast(8), pillY.coerceAtLeast(8)) }
                         .clip(RoundedCornerShape(8.dp))
                         .background(Pi.c.surface.copy(alpha = 0.94f))
-                        .border(0.75.dp, Pi.c.line, RoundedCornerShape(8.dp))
-                        .clickable {
-                            val pageBox = CanvasStrokeBBox(
-                                minX = page.x.toDouble(),
-                                minY = page.y.toDouble(),
-                                maxX = (page.x + page.w).toDouble(),
-                                maxY = (page.y + page.h).toDouble(),
-                            )
-                            onSubmitRegionToAi(pageBox, page, "grade")
-                        }
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                        .border(
+                            width = if (isPageSelected) 1.2.dp else 0.75.dp,
+                            color = if (isPageSelected) Pi.c.blue else Pi.c.line,
+                            shape = RoundedCornerShape(8.dp),
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = "P${page.index + 1}" + (page.title?.let { " · ${it.take(18)}" } ?: ""),
-                        style = Pi.t.meta.copy(color = Pi.c.fg2),
+                    val pageBox = CanvasStrokeBBox(
+                        minX = page.x.toDouble(),
+                        minY = page.y.toDouble(),
+                        maxX = (page.x + page.w).toDouble(),
+                        maxY = (page.y + page.h).toDouble(),
                     )
                     Text(
-                        text = "本页发 AI",
+                        text = "P${page.index + 1}" + (page.title?.let { " · ${it.take(16)}" } ?: ""),
+                        style = Pi.t.meta.copy(color = if (isPageSelected) Pi.c.blue else Pi.c.fg2),
+                        modifier = Modifier
+                            .clickable {
+                                onSelectionChange(
+                                    CanvasBoardReducer.LassoSelection(
+                                        strokeIds = emptySet(),
+                                        nodeIds = emptySet(),
+                                        pageIds = setOf(page.id),
+                                        bounds = pageBox,
+                                    ),
+                                )
+                            }
+                            .padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    )
+                    Box(Modifier.padding(vertical = 4.dp).background(Pi.c.line).padding(horizontal = 0.4.dp, vertical = 5.dp))
+                    Text(
+                        text = "提问",
                         style = Pi.t.meta.copy(color = Pi.c.blue),
+                        modifier = Modifier
+                            .clickable { onSubmitRegionToAi(pageBox, page, emptyList(), "sheet") }
+                            .padding(start = 7.dp, end = 9.dp, top = 4.dp, bottom = 4.dp),
                     )
                 }
             }
         }
 
-        // ── Layer 4: Contextual Floating Action Bar for Active Lasso Selection ──
-        lassoSelection?.bounds?.let { bounds ->
-            val dx = lassoDragOffset.first
-            val dy = lassoDragOffset.second
-            val screenBottomCenter = viewport.worldToScreen((bounds.minX + bounds.maxX) / 2.0 + dx, bounds.maxY + dy)
-            val barX = (screenBottomCenter.x - 135f * density).roundToInt().coerceIn(12, max(12, stageSize.width - (280f * density).roundToInt()))
-            val barY = (screenBottomCenter.y + 10f * density).roundToInt().coerceIn(12, max(12, stageSize.height - (124f * density).roundToInt()))
-            val effectiveRegion = CanvasStrokeBBox(bounds.minX + dx, bounds.minY + dy, bounds.maxX + dx, bounds.maxY + dy)
+        // ── Layer 4: Contextual Floating Action Bar for Active Selection ──
+        val activeSel = selection
+        val liveSelBounds = selectionResizePreview ?: activeSel?.bounds?.let { b ->
+            CanvasStrokeBBox(
+                b.minX + selectionDragOffset.first,
+                b.minY + selectionDragOffset.second,
+                b.maxX + selectionDragOffset.first,
+                b.maxY + selectionDragOffset.second,
+            )
+        }
+        if (activeSel != null && liveSelBounds != null && selectionResizePreview == null &&
+            abs(selectionDragOffset.first) < 2.0 && abs(selectionDragOffset.second) < 2.0
+        ) {
+            val singleNode = activeSel.singleNodeId?.let { nid -> board.nodes.firstOrNull { it.id == nid } }
+            val singlePage = activeSel.singlePageId?.let { pid -> board.pages?.firstOrNull { it.id == pid } }
+            val screenBottomCenter = viewport.worldToScreen(
+                (liveSelBounds.minX + liveSelBounds.maxX) / 2.0,
+                liveSelBounds.maxY,
+            )
+            val screenTopCenter = viewport.worldToScreen(
+                (liveSelBounds.minX + liveSelBounds.maxX) / 2.0,
+                liveSelBounds.minY,
+            )
+            val maxBottomY = max(56, stageSize.height - (142f * density).roundToInt())
+            val rawBelowY = (screenBottomCenter.y + 12f * density).roundToInt()
+            val barY = if (rawBelowY <= maxBottomY) {
+                rawBelowY.coerceAtLeast(52)
+            } else {
+                (screenTopCenter.y - 46f * density).roundToInt().coerceIn(52, maxBottomY)
+            }
+            val barX = (screenBottomCenter.x - 115f * density).roundToInt()
+                .coerceIn(12, max(12, stageSize.width - (240f * density).roundToInt()))
 
             Row(
                 modifier = Modifier
@@ -1486,27 +1789,25 @@ fun NativeInkStage(
                     .clip(RoundedCornerShape(10.dp))
                     .background(Pi.c.surface)
                     .border(1.dp, Pi.c.line, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                LassoActionChip("批改此区", Pi.c.blue) {
-                    onSubmitRegionToAi(effectiveRegion, null, "grade")
-                    lassoSelection = null
+                SelectionActionChip("提问", Pi.c.blue) {
+                    onSubmitRegionToAi(liveSelBounds, singlePage, activeSel.nodeIds.toList(), "sheet")
                 }
-                LassoActionChip("提示", Pi.c.fg) {
-                    onSubmitRegionToAi(effectiveRegion, null, "hint")
-                    lassoSelection = null
+                if (singleNode != null && singleNode.type != "image") {
+                    val label = if (singleNode.type == "note" && canWrite) "编辑" else "查看"
+                    SelectionActionChip(label, Pi.c.fg) {
+                        onInspectOrEditNode(singleNode)
+                    }
                 }
-                LassoActionChip("生代码/图", Pi.c.fg) {
-                    onSubmitRegionToAi(effectiveRegion, null, "sketch")
-                    lassoSelection = null
-                }
-                if (canWrite && lassoSelection?.strokeIds?.isNotEmpty() == true) {
-                    LassoActionChip("删除", Pi.c.bad) {
-                        val ids = lassoSelection?.strokeIds.orEmpty()
-                        lassoSelection = null
-                        onEraseStrokeIds(ids)
+                if (canWrite && activeSel.hasObjects) {
+                    SelectionActionChip("复制", Pi.c.fg) {
+                        onDuplicateSelection(activeSel)
+                    }
+                    SelectionActionChip("删除", Pi.c.bad) {
+                        onDeleteSelection(activeSel)
                     }
                 }
             }
@@ -1515,7 +1816,7 @@ fun NativeInkStage(
 }
 
 @Composable
-private fun LassoActionChip(label: String, tint: Color, onClick: () -> Unit) {
+private fun SelectionActionChip(label: String, tint: Color, onClick: () -> Unit) {
     Text(
         text = label,
         style = Pi.t.meta.copy(color = tint),
@@ -1592,12 +1893,44 @@ private fun drawPaperBackground(
     }
 }
 
+private fun mapBoxWithLiveTransform(
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+    selected: Boolean,
+    dragDelta: Pair<Double, Double>,
+    resizeFrom: CanvasStrokeBBox?,
+    resizeTo: CanvasStrokeBBox?,
+): RectF {
+    if (!selected) return RectF(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat())
+    if (resizeFrom != null && resizeTo != null) {
+        val ow = (resizeFrom.maxX - resizeFrom.minX).coerceAtLeast(8.0)
+        val oh = (resizeFrom.maxY - resizeFrom.minY).coerceAtLeast(8.0)
+        val sx = (resizeTo.maxX - resizeTo.minX) / ow
+        val sy = (resizeTo.maxY - resizeTo.minY) / oh
+        val nx = (resizeTo.minX + (x - resizeFrom.minX) * sx).toFloat()
+        val ny = (resizeTo.minY + (y - resizeFrom.minY) * sy).toFloat()
+        val nw = (w * sx).toFloat()
+        val nh = (h * sy).toFloat()
+        return RectF(nx, ny, nx + nw, ny + nh)
+    }
+    val dx = dragDelta.first.toFloat()
+    val dy = dragDelta.second.toFloat()
+    return RectF(x + dx, y + dy, x + w + dx, y + h + dy)
+}
+
 private fun drawPagesEdgesAndCards(
     nc: android.graphics.Canvas,
     board: CanvasBoardSnapshot,
     assetBitmaps: Map<String, Bitmap>,
     isDarkSurface: Boolean,
     defaultInkArgb: Int,
+    selectedNodeIds: Set<String>,
+    selectedPageIds: Set<String>,
+    dragDelta: Pair<Double, Double>,
+    resizeFrom: CanvasStrokeBBox?,
+    resizeTo: CanvasStrokeBBox?,
 ) {
     val pageFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -1614,7 +1947,13 @@ private fun drawPagesEdgesAndCards(
     }
 
     board.pages?.forEach { p ->
-        val rect = RectF(p.x.toFloat(), p.y.toFloat(), (p.x + p.w).toFloat(), (p.y + p.h).toFloat())
+        val rect = mapBoxWithLiveTransform(
+            p.x, p.y, p.w, p.h,
+            selected = p.id in selectedPageIds,
+            dragDelta = dragDelta,
+            resizeFrom = resizeFrom,
+            resizeTo = resizeTo,
+        )
         nc.drawRoundRect(rect, 10f, 10f, pageFill)
         p.backgroundFilePath?.let { path ->
             assetBitmaps[path]?.let { bmp ->
@@ -1626,7 +1965,17 @@ private fun drawPagesEdgesAndCards(
         nc.drawRoundRect(rect, 10f, 10f, pageBorder)
     }
 
-    val nodesById = board.nodes.associateBy { it.id }
+    val nodeRects = HashMap<String, RectF>(board.nodes.size)
+    for (n in board.nodes) {
+        nodeRects[n.id] = mapBoxWithLiveTransform(
+            n.x, n.y, n.w, n.h,
+            selected = n.id in selectedNodeIds,
+            dragDelta = dragDelta,
+            resizeFrom = resizeFrom,
+            resizeTo = resizeTo,
+        )
+    }
+
     if (board.edges.isNotEmpty()) {
         val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -1634,12 +1983,12 @@ private fun drawPagesEdgesAndCards(
             color = if (isDarkSurface) android.graphics.Color.argb(175, 175, 180, 195) else android.graphics.Color.argb(165, 95, 100, 115)
         }
         for (edge in board.edges) {
-            val a = nodesById[edge.from] ?: continue
-            val b = nodesById[edge.to] ?: continue
-            val x1 = a.x + a.w / 2f
-            val y1 = a.y + a.h / 2f
-            val x2 = b.x + b.w / 2f
-            val y2 = b.y + b.h / 2f
+            val a = nodeRects[edge.from] ?: continue
+            val b = nodeRects[edge.to] ?: continue
+            val x1 = a.centerX()
+            val y1 = a.centerY()
+            val x2 = b.centerX()
+            val y2 = b.centerY()
             val path = Path().apply {
                 moveTo(x1, y1)
                 val mx = (x1 + x2) / 2f
@@ -1664,7 +2013,7 @@ private fun drawPagesEdgesAndCards(
     val cards = board.nodes.filter { it.type != "group" }
 
     for (g in groups) {
-        val rect = RectF(g.x.toFloat(), g.y.toFloat(), (g.x + g.w).toFloat(), (g.y + g.h).toFloat())
+        val rect = nodeRects[g.id] ?: continue
         val (fill, stroke) = toneColors(g.tone, isDarkSurface, isGroup = true)
         nc.drawRoundRect(rect, 14f, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = fill })
         nc.drawRoundRect(rect, 14f, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.3f; color = stroke })
@@ -1674,27 +2023,28 @@ private fun drawPagesEdgesAndCards(
     }
 
     for (node in cards) {
-        drawBoardCard(nc, node, assetBitmaps, isDarkSurface, titlePaint, bodyPaint, normalBmpPaint)
+        val rect = nodeRects[node.id] ?: continue
+        drawBoardCard(nc, node, rect, assetBitmaps, isDarkSurface, titlePaint, bodyPaint, normalBmpPaint)
     }
 }
 
 private fun drawBoardCard(
     nc: android.graphics.Canvas,
     node: CanvasNodeWire,
+    rect: RectF,
     assetBitmaps: Map<String, Bitmap>,
     isDarkSurface: Boolean,
     titlePaint: Paint,
     bodyPaint: Paint,
     bmpPaint: Paint,
 ) {
-    val rect = RectF(node.x.toFloat(), node.y.toFloat(), (node.x + node.w).toFloat(), (node.y + node.h).toFloat())
     val (fill, stroke) = toneColors(node.tone, isDarkSurface, isGroup = false)
     nc.drawRoundRect(rect, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = fill })
     nc.drawRoundRect(rect, 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.25f; color = stroke })
 
     nc.withSave {
         clipRect(rect)
-        val header = node.title?.takeIf { it.isNotBlank() } ?: "[${node.type}] ${node.id}"
+        val header = node.title?.takeIf { it.isNotBlank() } ?: node.type
         drawText(header.take(56), rect.left + 14f, rect.top + 23f, titlePaint)
 
         val bmp = node.filePath?.let { assetBitmaps[it] }
@@ -1715,7 +2065,7 @@ private fun drawBoardCard(
             val textContent = when (node.type) {
                 "note" -> node.markdown ?: node.caption
                 "diagram" -> node.caption ?: node.code
-                else -> node.caption ?: node.markdown ?: node.filePath
+                else -> node.caption ?: node.markdown ?: node.code ?: node.filePath
             }.orEmpty()
             if (textContent.isNotBlank()) {
                 var y = rect.top + 45f

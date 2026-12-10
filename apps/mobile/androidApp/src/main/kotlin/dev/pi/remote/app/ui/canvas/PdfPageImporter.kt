@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import dev.pi.remote.app.data.AttachmentPrep
 import dev.pi.remote.app.data.RemoteRepository
+import dev.pi.remote.protocol.CanvasNodeWire
 import dev.pi.remote.protocol.CanvasPageFrame
 import java.io.ByteArrayOutputStream
 import java.util.UUID
@@ -32,6 +33,11 @@ object PdfPageImporter {
         val pages: List<CanvasPageFrame>,
     )
 
+    data class ImportedImageCard(
+        val title: String,
+        val node: CanvasNodeWire,
+    )
+
     @Suppress("DEPRECATION")
     private fun webpLossyFormat(): Bitmap.CompressFormat =
         if (android.os.Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
@@ -47,7 +53,7 @@ object PdfPageImporter {
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
     ): Result<ImportedBoardSheets> = withContext(Dispatchers.IO) {
         runCatching {
-            val rawName = AttachmentPrep.displayName(context, uri).removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "PDF 讲义" }
+            val rawName = AttachmentPrep.displayName(context, uri).removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "PDF" }
             val pfd = context.contentResolver.openFileDescriptor(uri, "r")
                 ?: error("Cannot open PDF file")
             val tier = repo.linkQuality.value.tier
@@ -113,22 +119,25 @@ object PdfPageImporter {
         }
     }
 
-    /** Import a camera photo or gallery problem screenshot into a spacious exam derivation page frame. */
-    suspend fun importPhotoProblemSheet(
+    /**
+     * Import a camera photo or gallery image as a first-class selectable, draggable, resizable
+     * `CanvasNodeWire(type = "image")` card placed at `(centerX, centerY)` on the infinite canvas.
+     */
+    suspend fun importPhotoAsCardNode(
         context: Context,
         uri: Uri,
         sessionKey: String,
         repo: RemoteRepository,
-        pageIndex: Int = 0,
-        startY: Int = 48,
-    ): Result<ImportedBoardSheets> = withContext(Dispatchers.IO) {
+        centerX: Int = 360,
+        centerY: Int = 300,
+    ): Result<ImportedImageCard> = withContext(Dispatchers.IO) {
         runCatching {
             val tier = repo.linkQuality.value.tier
             val prep = AttachmentPrep.prepare(context, uri, maxEdge = tier.imageMaxEdgePx, quality = tier.imageQuality)
             val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeByteArray(prep.bytes, 0, prep.bytes.size, opts)
-            val imgW = opts.outWidth.coerceAtLeast(320)
-            val imgH = opts.outHeight.coerceAtLeast(240)
+            val imgW = opts.outWidth.coerceAtLeast(240)
+            val imgH = opts.outHeight.coerceAtLeast(180)
 
             val uploaded = repo.canvasUploadAsset(
                 sessionKey = sessionKey,
@@ -137,22 +146,20 @@ object PdfPageImporter {
                 bytes = prep.bytes,
             ).getOrThrow()
 
-            // Give extra scratchpad space below short problem crops, or fit full page photos cleanly
-            val scaledImgH = (PAGE_WORLD_WIDTH.toFloat() * imgH.toFloat() / imgW.toFloat()).roundToInt().coerceIn(280, 2200)
-            val stem = prep.name.substringBeforeLast('.').ifBlank { "题目演算" }
-            val page = CanvasPageFrame(
-                id = "page-${UUID.randomUUID().toString().take(8)}",
-                index = pageIndex,
+            val cardW = 540
+            val cardH = (cardW.toFloat() * imgH.toFloat() / imgW.toFloat() + 36f).roundToInt().coerceIn(220, 1280)
+            val stem = prep.name.substringBeforeLast('.').ifBlank { "图片" }
+            val node = CanvasNodeWire(
+                id = "img-${UUID.randomUUID().toString().take(8)}",
+                type = "image",
+                x = centerX - cardW / 2,
+                y = centerY - cardH / 2,
+                w = cardW,
+                h = cardH,
                 title = stem,
-                preset = "a4-portrait",
-                x = 48,
-                y = startY,
-                w = PAGE_WORLD_WIDTH,
-                h = scaledImgH,
-                backgroundFilePath = uploaded.assetPath,
-                invertInDark = false,
+                filePath = uploaded.assetPath,
             )
-            ImportedBoardSheets(title = stem, pages = listOf(page))
+            ImportedImageCard(title = stem, node = node)
         }
     }
 }

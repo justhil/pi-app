@@ -137,9 +137,21 @@ const ZOOM_STEP = 0.15
 
 function BoardPageFrameItem({
   page,
+  selected,
+  interactive,
+  zoom,
+  onSelectPage,
+  onMovePage,
+  onDeletePage,
   onSubmitPage,
 }: {
   page: CanvasBoardPageFrame
+  selected: boolean
+  interactive: boolean
+  zoom: number
+  onSelectPage: (pageId: string, additive: boolean) => void
+  onMovePage: (page: CanvasBoardPageFrame, nextX: number, nextY: number) => void
+  onDeletePage: (pageId: string) => void
   onSubmitPage: (page: CanvasBoardPageFrame) => void
 }) {
   const bgSync = useCanvasFileSync({
@@ -147,24 +159,75 @@ function BoardPageFrameItem({
     watch: false,
     mode: 'image',
   })
+  const startHeaderOrFrameDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.stopPropagation()
+    onSelectPage(page.id, e.shiftKey)
+    const startClientX = e.clientX
+    const startClientY = e.clientY
+    const origX = page.x
+    const origY = page.y
+    const safeZoom = Math.max(0.15, zoom)
+    let moved = false
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startClientX) / safeZoom
+      const dy = (ev.clientY - startClientY) / safeZoom
+      if (moved || Math.hypot(dx, dy) >= 3) {
+        moved = true
+        onMovePage(page, Math.round(origX + dx), Math.round(origY + dy))
+      }
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
   return (
     <div
       data-board-page-id={page.id}
       style={{ left: page.x, top: page.y, width: page.w, height: page.h }}
-      className="pointer-events-none absolute rounded-xl border border-border/75 bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06)] dark:bg-zinc-900/95"
+      onPointerDown={interactive ? startHeaderOrFrameDrag : undefined}
+      className={cn(
+        'absolute rounded-xl border bg-white shadow-[0_2px_12px_rgba(0,0,0,0.06)] transition-shadow dark:bg-zinc-900/95',
+        interactive ? 'pointer-events-auto cursor-move' : 'pointer-events-none',
+        selected ? 'border-sky-500 ring-2 ring-sky-500/30' : 'border-border/75',
+      )}
     >
-      <div className="pointer-events-auto absolute -top-7 left-0 right-0 flex items-center justify-between gap-2 px-1">
-        <span className="truncate font-mono text-[11px] font-medium text-foreground-secondary">
+      <div
+        onPointerDown={startHeaderOrFrameDrag}
+        className="pointer-events-auto absolute -top-7 left-0 right-0 flex cursor-move items-center justify-between gap-2 px-1"
+      >
+        <span
+          className={cn(
+            'truncate font-mono text-[11px] font-medium',
+            selected ? 'text-sky-600 dark:text-sky-400' : 'text-foreground-secondary',
+          )}
+        >
           P{page.index + 1}{page.title ? ` · ${page.title}` : ''}
         </span>
-        <button
-          type="button"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => onSubmitPage(page)}
-          className="rounded-md border border-border/65 bg-[var(--bg-1)]/90 px-2 py-0.5 text-[10.5px] font-medium text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground"
-        >
-          本页发 AI
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => onSubmitPage(page)}
+            className="rounded-md border border-border/65 bg-[var(--bg-1)]/90 px-2 py-0.5 text-[10.5px] font-medium text-foreground-secondary transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground"
+          >
+            提问
+          </button>
+          <button
+            type="button"
+            title="删除此页"
+            aria-label={`删除 P${page.index + 1}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => onDeletePage(page.id)}
+            className="rounded-md border border-border/65 bg-[var(--bg-1)]/90 px-1.5 py-0.5 text-[10.5px] text-foreground-secondary transition-colors hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-400"
+          >
+            ×
+          </button>
+        </div>
       </div>
       {bgSync.dataUrl ? (
         <img
@@ -576,6 +639,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const [zoom, setZoom] = useState(1)
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 800, h: 520 })
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedPageIds, setSelectedPageIds] = useState<string[]>([])
   const [selectedStrokeIds, setSelectedStrokeIds] = useState<string[]>([])
   const [lassoSelectionBounds, setLassoSelectionBounds] = useState<InkBBox | null>(null)
   const [toolMode, setToolMode] = useState<BoardToolId>('select')
@@ -1440,7 +1504,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   }
 
   const handleDeleteSelection = useCallback(() => {
-    if (selectedIds.length === 0 && selectedStrokeIds.length === 0 && !selectedEdgeId) return
+    if (selectedIds.length === 0 && selectedPageIds.length === 0 && selectedStrokeIds.length === 0 && !selectedEdgeId) return
     pushHistory()
     if (expandedNode) {
       if (selectedStrokeIds.length > 0) {
@@ -1450,15 +1514,17 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     } else {
       updateSurface(surface.id, {
         ...(selectedIds.length > 0 ? { removeNodeIds: selectedIds } : {}),
+        ...(selectedPageIds.length > 0 ? { removePageIds: selectedPageIds } : {}),
         ...(selectedStrokeIds.length > 0 ? { removeStrokeIds: selectedStrokeIds } : {}),
         ...(selectedEdgeId ? { removeEdgeIds: [selectedEdgeId] } : {}),
       })
     }
     setSelectedIds([])
+    setSelectedPageIds([])
     setSelectedStrokeIds([])
     setLassoSelectionBounds(null)
     setSelectedEdgeId(null)
-  }, [commitActiveStrokes, expandedNode, pushHistory, selectedEdgeId, selectedIds, selectedStrokeIds, strokes, surface.id, updateSurface])
+  }, [commitActiveStrokes, expandedNode, pushHistory, selectedEdgeId, selectedIds, selectedPageIds, selectedStrokeIds, strokes, surface.id, updateSurface])
 
   const handleDuplicateSelection = useCallback(() => {
     if (selectedIds.length === 0 && selectedStrokeIds.length === 0) return
@@ -2964,13 +3030,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       userAdjustedViewportRef.current = false
       fitBounds(nodes, true)
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
-      if (selectedIds.length > 0 || selectedStrokeIds.length > 0 || selectedEdgeId) {
+      if (selectedIds.length > 0 || selectedPageIds.length > 0 || selectedStrokeIds.length > 0 || selectedEdgeId) {
         e.preventDefault()
         handleDeleteSelection()
       }
     } else if (e.key === 'Escape') {
-      if (lassoSelectionBounds || selectedStrokeIds.length > 0 || selectedIds.length > 0 || selectedEdgeId || lassoAskOpen) {
+      if (lassoSelectionBounds || selectedStrokeIds.length > 0 || selectedIds.length > 0 || selectedPageIds.length > 0 || selectedEdgeId || lassoAskOpen) {
         setSelectedIds([])
+        setSelectedPageIds([])
         setSelectedStrokeIds([])
         setLassoSelectionBounds(null)
         setSelectedEdgeId(null)
@@ -3102,9 +3169,33 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           }}
           className="absolute left-0 top-0 will-change-transform"
         >
-          {/* 0. Paginated scratchpad / imported PDF page frames */}
+          {/* 0. Imported PDF page frames (selectable, draggable & deletable) */}
           {(payload.pages ?? []).map((pg) => (
-            <BoardPageFrameItem key={pg.id} page={pg} onSubmitPage={handleSendPageFrameToAi} />
+            <BoardPageFrameItem
+              key={pg.id}
+              page={pg}
+              selected={selectedPageIds.includes(pg.id)}
+              interactive={toolMode === 'select'}
+              zoom={zoom}
+              onSelectPage={(pid, additive) => {
+                setSelectedPageIds((prev) =>
+                  additive ? (prev.includes(pid) ? prev.filter((x) => x !== pid) : [...prev, pid]) : [pid],
+                )
+                if (!additive) {
+                  setSelectedIds([])
+                  setSelectedStrokeIds([])
+                }
+              }}
+              onMovePage={(p, nextX, nextY) => {
+                updateSurface(surface.id, { upsertPages: [{ ...p, x: nextX, y: nextY }] })
+              }}
+              onDeletePage={(pid) => {
+                pushHistory()
+                updateSurface(surface.id, { removePageIds: [pid] })
+                setSelectedPageIds((prev) => prev.filter((x) => x !== pid))
+              }}
+              onSubmitPage={handleSendPageFrameToAi}
+            />
           ))}
 
           {/* 1. Group frame containers */}
@@ -4014,11 +4105,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         ) : null}
 
         {/* Empty board guidance */}
-        {nodes.length === 0 && strokes.length === 0 ? (
-          <div className="canvas-hide-on-capture pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center">
-            <div className="text-[13px] font-medium text-foreground">空间画板就绪</div>
-            <p className="max-w-[340px] text-[11.5px] leading-relaxed text-foreground-secondary">
-              拖入图片/音视频、按 P 用钢笔压感书写或按 L 套索圈选发给 AI；中键 / Ctrl+左键 / 双指随时平移缩放。
+        {nodes.length === 0 && strokes.length === 0 && (payload.pages?.length ?? 0) === 0 ? (
+          <div className="canvas-hide-on-capture pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-6 text-center">
+            <div className="text-[13px] font-medium text-foreground">空白画板</div>
+            <p className="max-w-[320px] text-[11.5px] leading-relaxed text-foreground-secondary">
+              拖入或粘贴图片、按 P 书写、按 L 圈选提问；中键或双指平移缩放。
             </p>
           </div>
         ) : null}
@@ -4074,7 +4165,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           onUndo={handleUndo}
           onRedo={handleRedo}
           overlapCount={liveSpatial.overlaps.length}
-          selectedCount={selectedIds.length + selectedStrokeIds.length}
+          selectedCount={selectedIds.length + selectedPageIds.length + selectedStrokeIds.length}
           zoom={zoom}
           filePath={payload.filePath}
           saveState={saveState}
