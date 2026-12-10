@@ -14,6 +14,7 @@ import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
+import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -167,6 +168,8 @@ fun NativeInkStage(
     inkColorHex: String,
     strokeSize: Float,
     penOnlyDraw: Boolean,
+    allowAutoStylusSwitch: Boolean = true,
+    onStylusDetected: () -> Unit = {},
     showGradingLayer: Boolean,
     canWrite: Boolean,
     assetBitmaps: Map<String, Bitmap>,
@@ -279,6 +282,8 @@ fun NativeInkStage(
     val latestColor by rememberUpdatedState(inkColorHex)
     val latestSize by rememberUpdatedState(strokeSize)
     val latestPenOnly by rememberUpdatedState(penOnlyDraw)
+    val latestAllowAutoStylus by rememberUpdatedState(allowAutoStylusSwitch)
+    val latestOnStylusDetected by rememberUpdatedState(onStylusDetected)
     val latestCanWrite by rememberUpdatedState(canWrite)
     val latestDefaultInk by rememberUpdatedState(defaultInkColor)
     val latestIsDarkSurface by rememberUpdatedState(isDarkSurface)
@@ -698,6 +703,8 @@ fun NativeInkStage(
 
                 var activeStrokeId: InProgressStrokeId? = null
                 var activePointerId = MotionEvent.INVALID_POINTER_ID
+                var activePointerIsStylus = false
+                var autoStylusLatched = false
                 // Modes: "wet_ink", "laser", "shape", "eraser", "lasso", "marquee", "sel_drag", "sel_resize", "pan_1f", "pinch_2f"
                 var gestureMode = "none"
                 var downTimeMs = 0L
@@ -705,6 +712,7 @@ fun NativeInkStage(
                 var downScreenY = 0f
                 var maxPointerCountSeen = 0
                 var maxFingerTravelPx = 0f
+                var panDownDismissSelection = false
                 var lastPanX = 0f
                 var lastPanY = 0f
                 var prevCentroidX = 0f
@@ -726,10 +734,32 @@ fun NativeInkStage(
                 var lastSingleTapY = 0f
                 var lastEphemeralAt = 0L
                 var holdSnapRunnable: Runnable? = null
+                var fingerLongPressRunnable: Runnable? = null
 
                 fun cancelHoldTimer() {
                     holdSnapRunnable?.let { mainHandler.removeCallbacks(it) }
                     holdSnapRunnable = null
+                }
+
+                fun cancelFingerLongPress() {
+                    fingerLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    fingerLongPressRunnable = null
+                }
+
+                // Detect stylus hover (before nib even touches glass!) so finger immediately switches to pan/manipulate
+                inkView.setOnGenericMotionListener { _, hoverEv ->
+                    val fromStylusSource = (hoverEv.source and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
+                    val hasStylusTool = (0 until hoverEv.pointerCount).any { idx ->
+                        val tt = hoverEv.getToolType(idx)
+                        tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER
+                    }
+                    if (fromStylusSource || hasStylusTool) {
+                        if (!autoStylusLatched) {
+                            autoStylusLatched = true
+                        }
+                        latestOnStylusDetected()
+                    }
+                    false
                 }
 
                 fun hitCornerHandle(sel: CanvasBoardReducer.LassoSelection?, wx: Double, wy: Double, zoom: Float): Int {
@@ -864,22 +894,36 @@ fun NativeInkStage(
                     when (action) {
                         MotionEvent.ACTION_DOWN -> {
                             cancelHoldTimer()
+                            cancelFingerLongPress()
                             downTimeMs = event.eventTime
                             downScreenX = event.x
                             downScreenY = event.y
                             maxPointerCountSeen = 1
                             maxFingerTravelPx = 0f
+                            panDownDismissSelection = false
                             activePointerId = event.getPointerId(0)
 
                             val toolType = event.getToolType(0)
-                            val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS
+                            val fromStylusSource = (event.source and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
                             val isTailEraser = toolType == MotionEvent.TOOL_TYPE_ERASER
+                            val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || (fromStylusSource && !isTailEraser)
                             val isBarrelButton = (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+                            activePointerIsStylus = isStylus || isTailEraser
+
+                            if (activePointerIsStylus) {
+                                autoStylusLatched = true
+                                latestOnStylusDetected()
+                            }
+
+                            val fingerNavigates = !activePointerIsStylus &&
+                                (latestPenOnly || (autoStylusLatched && latestAllowAutoStylus))
                             val worldPt = vp.screenToWorld(event.x, event.y)
                             val curSel = latestSelection
 
-                            // 1. Check active selection corner resize handles & interior drag (works in SELECT & LASSO!)
-                            if ((latestTool == MobileCanvasTool.SELECT || latestTool == MobileCanvasTool.LASSO) && curSel != null) {
+                            // 1. Active selection handles & interior drag:
+                            // Works in SELECT / LASSO, AND ALSO for a finger touch in Stylus mode (`fingerNavigates`)
+                            // so your finger can directly drag/resize an active selection without switching away from Pen!
+                            if ((latestTool == MobileCanvasTool.SELECT || latestTool == MobileCanvasTool.LASSO || fingerNavigates) && curSel != null) {
                                 val corner = hitCornerHandle(curSel, worldPt.first, worldPt.second, vp.zoom)
                                 if (corner >= 0 && curSel.bounds != null) {
                                     gestureMode = "sel_resize"
@@ -904,6 +948,7 @@ fun NativeInkStage(
                             }
 
                             // 2. Pointer / Select tool: tap-and-drag any object immediately, or drag empty space for marquee
+                            // (When `fingerNavigates` is on and tool is SELECT, finger still selects/drags objects or pans empty space!)
                             if (latestTool == MobileCanvasTool.SELECT) {
                                 val hitTol = (12.0 * density) / vp.zoom.coerceAtLeast(0.25f)
                                 val hitObj = CanvasBoardReducer.hitTestPoint(
@@ -926,28 +971,56 @@ fun NativeInkStage(
                                     }
                                 } else {
                                     latestOnSelection(null)
-                                    gestureMode = "marquee"
-                                    dragStartWorld = worldPt
-                                    activeMarqueeBox = null
+                                    if (fingerNavigates) {
+                                        gestureMode = "pan_1f"
+                                        lastPanX = event.x
+                                        lastPanY = event.y
+                                    } else {
+                                        gestureMode = "marquee"
+                                        dragStartWorld = worldPt
+                                        activeMarqueeBox = null
+                                    }
                                 }
                                 return@setOnTouchListener true
                             }
 
-                            if (curSel != null && latestTool != MobileCanvasTool.HAND) {
-                                latestOnSelection(null)
-                                selectionDragOffset = 0.0 to 0.0
-                                selectionResizePreview = null
-                            }
-
-                            // 3. Read-only / Hand tool / Stylus-only palm rejection on finger touch -> 1-finger pan
-                            if (!latestCanWrite ||
-                                latestTool == MobileCanvasTool.HAND ||
-                                (latestPenOnly && !isStylus && !isTailEraser)
-                            ) {
+                            // 3. Read-only / Hand tool / Auto Stylus-vs-Finger separation (`fingerNavigates`):
+                            // Finger smoothly pans on drag, dismisses selection on tap, and grabs any card/stroke on 280ms long-press!
+                            if (!latestCanWrite || latestTool == MobileCanvasTool.HAND || fingerNavigates) {
                                 gestureMode = "pan_1f"
                                 lastPanX = event.x
                                 lastPanY = event.y
+                                panDownDismissSelection = curSel != null && fingerNavigates
+                                if (fingerNavigates && latestCanWrite) {
+                                    val lpRunnable = Runnable {
+                                        if (gestureMode != "pan_1f" || maxPointerCountSeen > 1 || maxFingerTravelPx > 9f * density) return@Runnable
+                                        val hitTol = (14.0 * density) / latestViewport.zoom.coerceAtLeast(0.25f)
+                                        val hitObj = CanvasBoardReducer.hitTestPoint(
+                                            board = latestBoard,
+                                            wx = worldPt.first,
+                                            wy = worldPt.second,
+                                            toleranceWorld = hitTol,
+                                            includeAiLayer = showGradingLayer,
+                                        )
+                                        if (hitObj != null) {
+                                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                            panDownDismissSelection = false
+                                            latestOnSelection(hitObj)
+                                            gestureMode = "sel_drag"
+                                            dragStartWorld = worldPt
+                                            selectionDragOffset = 0.0 to 0.0
+                                        }
+                                    }
+                                    fingerLongPressRunnable = lpRunnable
+                                    mainHandler.postDelayed(lpRunnable, 280L)
+                                }
                                 return@setOnTouchListener true
+                            }
+
+                            if (curSel != null) {
+                                latestOnSelection(null)
+                                selectionDragOffset = 0.0 to 0.0
+                                selectionResizePreview = null
                             }
 
                             // 4. Eraser (tail, barrel button, or Eraser tool)
@@ -1076,6 +1149,11 @@ fun NativeInkStage(
 
                         MotionEvent.ACTION_POINTER_DOWN -> {
                             maxPointerCountSeen = max(maxPointerCountSeen, event.pointerCount)
+                            cancelFingerLongPress()
+                            // Active stylus stroke / erase / shape / laser MUST ignore incidental palm or second-finger touches!
+                            if (activePointerIsStylus && gestureMode != "pan_1f" && gestureMode != "pinch_2f") {
+                                return@setOnTouchListener true
+                            }
                             cancelHoldTimer()
 
                             if (event.pointerCount >= 2 && gestureMode != "pinch_2f") {
@@ -1115,7 +1193,11 @@ fun NativeInkStage(
 
                         MotionEvent.ACTION_MOVE -> {
                             for (i in 0 until event.pointerCount) {
+                                if (activePointerIsStylus && event.getPointerId(i) != activePointerId) continue
                                 maxFingerTravelPx = max(maxFingerTravelPx, hypot(event.getX(i) - downScreenX, event.getY(i) - downScreenY))
+                            }
+                            if (maxFingerTravelPx > 9f * density) {
+                                cancelFingerLongPress()
                             }
 
                             when (gestureMode) {
@@ -1463,10 +1545,16 @@ fun NativeInkStage(
 
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             cancelHoldTimer()
+                            cancelFingerLongPress()
                             val canceled = action == MotionEvent.ACTION_CANCEL
                             val durationMs = event.eventTime - downTimeMs
                             val isQuickSingleTap = !canceled && maxPointerCountSeen == 1 &&
                                 durationMs <= 250L && maxFingerTravelPx <= 12f * density
+
+                            if (isQuickSingleTap && gestureMode == "pan_1f" && panDownDismissSelection) {
+                                latestOnSelection(null)
+                            }
+                            panDownDismissSelection = false
 
                             if (!canceled && gestureMode == "pinch_2f" && durationMs <= 240L && maxFingerTravelPx <= 16f * density) {
                                 if (maxPointerCountSeen == 2) {
@@ -1675,6 +1763,7 @@ fun NativeInkStage(
 
                             gestureMode = "none"
                             activePointerId = MotionEvent.INVALID_POINTER_ID
+                            activePointerIsStylus = false
                             true
                         }
 

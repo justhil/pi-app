@@ -674,7 +674,12 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const [eraserMode, setEraserMode] = useState<'stroke' | 'brush'>('stroke')
   const [eraserSize, setEraserSize] = useState<number>(24)
   const [allowEraseAi, setAllowEraseAi] = useState<boolean>(false)
-  const [penOnlyDraw, setPenOnlyDraw] = useState<boolean>(false)
+  const [penModeOverride, setPenModeOverride] = useState<'auto' | 'pen-only' | 'touch-draw'>('auto')
+  const [penDetected, setPenDetected] = useState<boolean>(false)
+  const penOnlyDraw = penModeOverride === 'auto' ? penDetected : penModeOverride === 'pen-only'
+  const setPenOnlyDraw = useCallback((next: boolean) => {
+    setPenModeOverride(next ? 'pen-only' : 'touch-draw')
+  }, [])
   const [showAiLayer, setShowAiLayer] = useState<boolean>(() => !payload.hideGradingLayer)
   const activePeerCount = useCanvasStore((s) => s.activePeersByBoard[surface.id] ?? 0)
   const remoteEphemeralMap = useCanvasStore((s) => s.ephemeralStrokesByBoard[surface.id])
@@ -1997,6 +2002,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     // Track stylus priority & palm rejection
     if (e.pointerType === 'pen') {
       arbiterRef.current.onPenDown(e.pointerId)
+      if (!penDetected) setPenDetected(true)
     } else if (e.pointerType === 'touch') {
       const t = arbiterRef.current.onTouchDown({
         pointerId: e.pointerId,
@@ -2228,6 +2234,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     // Track stylus hover to activate palm guard even slightly before pen touches glass
     if (e.pointerType === 'pen' && e.buttons === 0) {
       arbiterRef.current.notePenHover()
+      if (!penDetected) setPenDetected(true)
     }
 
     // Update floating eraser size ring cursor

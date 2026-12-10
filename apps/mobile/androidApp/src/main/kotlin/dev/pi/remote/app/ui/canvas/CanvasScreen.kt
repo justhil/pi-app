@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.view.InputDevice
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -238,7 +239,28 @@ fun CanvasScreen(
     var inkColorHex by rememberSaveable { mutableStateOf("ink") }
     var highlighterColorHex by rememberSaveable { mutableStateOf("#FACC15") }
     var highlighterSize by rememberSaveable { mutableStateOf(22f) }
-    var penOnlyDraw by rememberSaveable { mutableStateOf(false) }
+    // Auto-detect paired/connected stylus (e.g. Lenovo Tab Pen Pro / Pencil) at open, and also auto-switch
+    // immediately on first stylus hover (`OnGenericMotionListener`) or touch (`TOOL_TYPE_STYLUS`).
+    val hasConnectedStylusAccessory = remember {
+        runCatching {
+            val penNameRe = Regex("\\b(pen|stylus|pencil)\\b", RegexOption.IGNORE_CASE)
+            InputDevice.getDeviceIds().any { id ->
+                val dev = InputDevice.getDevice(id) ?: return@any false
+                if (dev.isVirtual) return@any false
+                val hasStylusSource = (dev.sources and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
+                (dev.isExternal && (hasStylusSource || penNameRe.containsMatchIn(dev.name))) ||
+                    penNameRe.containsMatchIn(dev.name)
+            }
+        }.getOrDefault(false)
+    }
+    var stylusDetected by rememberSaveable { mutableStateOf(hasConnectedStylusAccessory) }
+    // 0 = Auto (follows stylusDetected), 1 = Forced Stylus-Only, 2 = Forced Touch+Stylus Draw
+    var penModeOverride by rememberSaveable { mutableIntStateOf(0) }
+    val penOnlyDraw = when (penModeOverride) {
+        1 -> true
+        2 -> false
+        else -> stylusDetected
+    }
     var showGradingLayer by remember { mutableStateOf(true) }
 
     // Sheets & Modals
@@ -1033,6 +1055,15 @@ fun CanvasScreen(
                     inkColorHex = currentColor,
                     strokeSize = currentWidth,
                     penOnlyDraw = penOnlyDraw,
+                    allowAutoStylusSwitch = penModeOverride == 0,
+                    onStylusDetected = {
+                        if (!stylusDetected) {
+                            stylusDetected = true
+                            if (penModeOverride == 0) {
+                                toastBanner = "已识别手写笔：笔书写 · 手指平移"
+                            }
+                        }
+                    },
                     showGradingLayer = showGradingLayer,
                     canWrite = canWrite,
                     assetBitmaps = assetBitmaps,
@@ -1153,7 +1184,11 @@ fun CanvasScreen(
                     onSelectWidth = { w ->
                         if (activeTool == MobileCanvasTool.HIGHLIGHTER) highlighterSize = w else brushWidths[inkBrush] = w
                     },
-                    onTogglePenOnly = { penOnlyDraw = !penOnlyDraw },
+                    onTogglePenOnly = {
+                        val nextPenOnly = !penOnlyDraw
+                        penModeOverride = if (nextPenOnly) 1 else 2
+                        toastBanner = if (nextPenOnly) "仅手写笔：手指平移与点选" else "已开启手指绘画"
+                    },
                     onOpenInsert = { insertSheetOpen = true },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1232,16 +1267,22 @@ fun CanvasScreen(
                         },
                     )
 
-                    // Stylus-only palm rejection toggle
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.canvas_pen_only), style = Pi.t.body.copy(color = Pi.c.fg))
-                            Text("手指滑动仅平移画布", style = Pi.t.meta.copy(color = Pi.c.fg3))
+                            Text(
+                                text = if (penModeOverride == 0 && stylusDetected) "已自动识别手写笔 · 手指平移与长按抓卡片" else "手指滑动仅平移画布，长按抓取卡片",
+                                style = Pi.t.meta.copy(color = Pi.c.fg3),
+                            )
                         }
-                        QuietSwitch(penOnlyDraw, { penOnlyDraw = it }, stringResource(R.string.canvas_pen_only))
+                        QuietSwitch(
+                            on = penOnlyDraw,
+                            onChange = { next -> penModeOverride = if (next) 1 else 2 },
+                            description = stringResource(R.string.canvas_pen_only),
+                        )
                     }
 
                     if (!cur.pages.isNullOrEmpty() && canWrite) {
