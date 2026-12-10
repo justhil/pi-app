@@ -42,7 +42,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -106,6 +108,8 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -205,9 +209,13 @@ fun CanvasScreen(
     val connection by repo.connection.collectAsState()
     val linkQuality by repo.linkQuality.collectAsState()
     val allCanvasOutbox by repo.canvasOutbox.collectAsState()
-    val timelines by repo.timelines.collectAsState()
-    val timeline = timelines[sessionKey]
-    val aiRunning = timeline?.state?.running == true || timeline?.turns?.lastOrNull()?.running == true
+    // Scope AI streaming state via `distinctUntilChanged()` so 60fps chat tokens NEVER recompose the Canvas!
+    val aiRunning by remember(sessionKey) {
+        repo.timelines.map { m ->
+            val tl = m[sessionKey]
+            tl?.state?.running == true || tl?.turns?.lastOrNull()?.running == true
+        }.distinctUntilChanged()
+    }.collectAsState(initial = false)
     val ready = connection is HostConnection.State.Ready
     val canWrite = repo.canWrite
 
@@ -220,8 +228,8 @@ fun CanvasScreen(
     var busyStatus by remember { mutableStateOf<String?>(null) }
     var toastBanner by remember { mutableStateOf<String?>(null) }
 
-    // Viewport, Selection & Tool state
-    var viewport by remember { mutableStateOf(CanvasViewport()) }
+    // Viewport state held as `MutableState` and deferred to Draw-phase readers -> 0 recompositions during 144Hz pan/zoom!
+    val viewportState = remember { mutableStateOf(CanvasViewport()) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
     var fittedBoardId by remember { mutableStateOf<String?>(null) }
     var selection by remember(activeBoardId) { mutableStateOf<CanvasBoardReducer.LassoSelection?>(null) }
@@ -332,14 +340,14 @@ fun CanvasScreen(
         } else {
             (stageSize.height - 80f - bh * z) / 2f - box.minY.toFloat() * z
         }
-        viewport = CanvasViewport(panX = px, panY = py, zoom = z)
+        viewportState.value = CanvasViewport(panX = px, panY = py, zoom = z)
     }
 
     fun fitBoardToViewport(b: CanvasBoardSnapshot) {
         if (stageSize.width <= 0 || stageSize.height <= 0) return
         val hasContent = !b.pages.isNullOrEmpty() || b.nodes.isNotEmpty() || b.strokes.isNotEmpty()
         if (!hasContent) {
-            viewport = CanvasViewport(panX = 24f, panY = 24f, zoom = 1f)
+            viewportState.value = CanvasViewport(panX = 24f, panY = 24f, zoom = 1f)
             return
         }
         val firstPage = b.pages?.minByOrNull { it.index }
@@ -359,14 +367,15 @@ fun CanvasScreen(
     }
 
     fun resetZoomTo100() {
+        val curVp = viewportState.value
         if (stageSize.width <= 0 || stageSize.height <= 0) {
-            viewport = viewport.copy(zoom = 1f)
+            viewportState.value = curVp.copy(zoom = 1f)
             return
         }
         val cx = stageSize.width / 2f
         val cy = (stageSize.height - 80f) / 2f
-        val (wx, wy) = viewport.screenToWorld(cx, cy)
-        viewport = CanvasViewport(
+        val (wx, wy) = curVp.screenToWorld(cx, cy)
+        viewportState.value = CanvasViewport(
             panX = cx - wx.toFloat(),
             panY = cy - wy.toFloat(),
             zoom = 1f,
@@ -376,7 +385,7 @@ fun CanvasScreen(
     fun currentViewportCenterWorld(): Pair<Int, Int> {
         val sx = if (stageSize.width > 0) stageSize.width / 2f else 420f
         val sy = if (stageSize.height > 0) (stageSize.height - 96f) / 2f else 360f
-        val (wx, wy) = viewport.screenToWorld(sx, sy)
+        val (wx, wy) = viewportState.value.screenToWorld(sx, sy)
         return wx.roundToInt() to wy.roundToInt()
     }
 
@@ -630,7 +639,7 @@ fun CanvasScreen(
         val (diff, newSel) = CanvasBoardReducer.duplicateSelection(
             board = cur,
             selection = sel,
-            offset = 28.0 / viewport.zoom.coerceAtLeast(0.4f),
+            offset = 28.0 / viewportState.value.zoom.coerceAtLeast(0.4f),
             idSeed = UUID.randomUUID().toString().take(5),
         )
         recordHistoryAndPatch(
@@ -675,7 +684,7 @@ fun CanvasScreen(
                 editingBoardTitle = res.board.title
                 selection = null
                 fittedBoardId = "${res.board.id}:sized"
-                viewport = CanvasViewport(panX = 24f, panY = 24f, zoom = 1f)
+                viewportState.value = CanvasViewport(panX = 24f, panY = 24f, zoom = 1f)
                 refreshBoards(autoOpen = false)
             }.onFailure { e ->
                 toastBanner = e.message
@@ -1065,8 +1074,8 @@ fun CanvasScreen(
                 val stabilizePreset = CanvasStrokeEngine.StabilizePreset.fromLevel(stabilizeLevel)
                 NativeInkStage(
                     board = board,
-                    viewport = viewport,
-                    onViewportChange = { viewport = it },
+                    viewportState = viewportState,
+                    onViewportChange = { viewportState.value = it },
                     activeTool = activeTool,
                     selection = selection,
                     onSelectionChange = { selection = it },
@@ -1147,13 +1156,13 @@ fun CanvasScreen(
                     onStageSizeChanged = { stageSize = it },
                 )
 
-                // Top-Left Compact Viewport Zoom & Multi-Page PDF Navigator Pill
+                // Top-Left Compact Viewport Zoom & Multi-Page PDF Navigator Pill (reads viewportState in isolated scope!)
                 StageViewportHud(
-                    viewport = viewport,
+                    viewportState = viewportState,
                     pages = board.pages.orEmpty(),
                     stageHeight = stageSize.height,
                     onToggleZoomFitOr100 = {
-                        if (abs(viewport.zoom - 1f) > 0.04f) resetZoomTo100() else fitBoardToViewport(board)
+                        if (abs(viewportState.value.zoom - 1f) > 0.04f) resetZoomTo100() else fitBoardToViewport(board)
                     },
                     onFitAll = { fitBoardToViewport(board) },
                     onJumpToPage = { page ->
@@ -1801,7 +1810,7 @@ fun CanvasScreen(
 
 @Composable
 private fun StageViewportHud(
-    viewport: CanvasViewport,
+    viewportState: State<CanvasViewport>,
     pages: List<CanvasPageFrame>,
     stageHeight: Int,
     onToggleZoomFitOr100: () -> Unit,
@@ -1809,16 +1818,21 @@ private fun StageViewportHud(
     onJumpToPage: (CanvasPageFrame) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val zoomPct = (viewport.zoom * 100f).roundToInt()
+    val zoomPct by remember(viewportState) {
+        derivedStateOf { (viewportState.value.zoom * 100f).roundToInt() }
+    }
     val sortedPages = remember(pages) { pages.sortedBy { it.index } }
-    val currentPageIdx = remember(sortedPages, viewport.panY, viewport.zoom, stageHeight) {
-        if (sortedPages.size < 2) 0
-        else {
-            val viewCenterY = ((if (stageHeight > 0) stageHeight * 0.42f else 320f) - viewport.panY) / viewport.zoom
-            sortedPages.indices.minByOrNull { idx ->
-                val p = sortedPages[idx]
-                abs((p.y + p.h * 0.5f) - viewCenterY)
-            } ?: 0
+    val currentPageIdx by remember(sortedPages, stageHeight, viewportState) {
+        derivedStateOf {
+            if (sortedPages.size < 2) 0
+            else {
+                val vp = viewportState.value
+                val viewCenterY = ((if (stageHeight > 0) stageHeight * 0.42f else 320f) - vp.panY) / vp.zoom
+                sortedPages.indices.minByOrNull { idx ->
+                    val p = sortedPages[idx]
+                    abs((p.y + p.h * 0.5f) - viewCenterY)
+                } ?: 0
+            }
         }
     }
 

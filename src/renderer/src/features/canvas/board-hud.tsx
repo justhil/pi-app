@@ -355,23 +355,33 @@ export function BoardFloatingHud(props: BoardHudProps) {
     }
   }, [])
 
-  // Track stage & dock dimensions so resized sidebars always keep the dock strictly inside bounds
+  // Track stage & full intrinsic dock dimensions so dragging/expanding NEVER clips buttons off-screen
   useEffect(() => {
     const root = hudRootRef.current
     const parent = root?.parentElement
     if (!parent || typeof ResizeObserver === 'undefined') return
     const update = () => {
-      setParentSize({ w: parent.clientWidth, h: parent.clientHeight })
-      if (primaryBarRef.current) {
-        setBarSize({ w: primaryBarRef.current.offsetWidth, h: primaryBarRef.current.offsetHeight })
+      const pw = parent.clientWidth
+      const ph = parent.clientHeight
+      setParentSize({ w: pw, h: ph })
+      const bar = primaryBarRef.current
+      if (bar) {
+        // Measure intrinsic full content width (`scrollWidth`), not a previously shrunk box width
+        const fullW = Math.max(bar.offsetWidth, bar.scrollWidth)
+        setBarSize({ w: fullW, h: bar.offsetHeight })
       }
     }
     update()
+    const raf = window.requestAnimationFrame(update)
     const ro = new ResizeObserver(update)
     ro.observe(parent)
     if (primaryBarRef.current) ro.observe(primaryBarRef.current)
-    return () => ro.disconnect()
-  }, [collapsed])
+    if (root) ro.observe(root)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      ro.disconnect()
+    }
+  }, [collapsed, openDrawer, props.aiStrokeCount, props.overlapCount])
 
   useEffect(() => {
     if (!openDrawer) return
@@ -394,13 +404,15 @@ export function BoardFloatingHud(props: BoardHudProps) {
     const bRect = bar.getBoundingClientRect()
     if (pRect.width <= 40 || pRect.height <= 40) return
 
-    const grabOffsetX = e.clientX - (bRect.left + bRect.width / 2)
-    const grabOffsetY = e.clientY - (bRect.top + bRect.height / 2)
+    const fullBarW = Math.min(Math.max(bRect.width, bar.scrollWidth), Math.max(80, pRect.width - 24))
+    const barH = bRect.height || 36
+    const grabOffsetX = e.clientX - (bRect.left + fullBarW / 2)
+    const grabOffsetY = e.clientY - (bRect.top + barH / 2)
     const margin = 12
 
     const onMove = (ev: PointerEvent) => {
-      const halfW = bRect.width / 2
-      const halfH = bRect.height / 2
+      const halfW = fullBarW / 2
+      const halfH = barH / 2
       let cx = ev.clientX - pRect.left - grabOffsetX
       let cy = ev.clientY - pRect.top - grabOffsetY
 
@@ -411,7 +423,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
       cx = Math.max(minX, Math.min(maxX, cx))
       cy = Math.max(minY, Math.min(maxY, cy))
 
-      // Subtle 10px center-X & bottom-edge magnetic snap (zero bounce overshoot)
+      // Subtle 10px center-X & top/bottom-edge magnetic snap (zero bounce overshoot)
       if (Math.abs(cx - pRect.width / 2) <= 10) cx = pRect.width / 2
       if (Math.abs(cy - maxY) <= 10) cy = maxY
       if (Math.abs(cy - minY) <= 10) cy = minY
@@ -459,32 +471,37 @@ export function BoardFloatingHud(props: BoardHudProps) {
     }
   }
 
-  // Compute clamped floating coordinates and whether secondary popovers should open below (when dock is in top 38%)
+  // Compute exact clamped `left` (NEVER `left + translateX(-50%)` which causes CSS shrink-to-fit truncation
+  // to `parentW - left`!) with `width: max-content` so the entire expanded toolbar moves intact without losing buttons.
   const openBelow = anchor !== null && anchor.ry < 0.38
   const positionedStyle: React.CSSProperties | undefined = (() => {
     if (!anchor || parentSize.w <= 0 || parentSize.h <= 0) return undefined
     const margin = 12
-    const bw = Math.min(barSize.w || 320, parentSize.w - margin * 2)
+    const maxAvailW = Math.max(120, parentSize.w - margin * 2)
+    const rootW = hudRootRef.current ? Math.max(hudRootRef.current.offsetWidth, barSize.w) : barSize.w
+    const effW = Math.min(Math.max(rootW || 320, barSize.w || 320), maxAvailW)
     const bh = barSize.h || 36
-    const cx = Math.max(margin + bw / 2, Math.min(parentSize.w - margin - bw / 2, anchor.rx * parentSize.w))
+    const maxLeft = Math.max(margin, parentSize.w - effW - margin)
+    const clampedLeft = Math.max(margin, Math.min(maxLeft, anchor.rx * parentSize.w - effW / 2))
     const cy = Math.max(margin + bh / 2, Math.min(parentSize.h - margin - bh / 2, anchor.ry * parentSize.h))
+
     if (openBelow) {
       return {
-        left: Math.round(cx),
+        left: Math.round(clampedLeft),
         top: Math.round(cy - bh / 2),
         bottom: 'auto',
         right: 'auto',
-        transform: 'translateX(-50%)',
-        maxWidth: `calc(100% - ${margin * 2}px)`,
+        width: 'max-content',
+        maxWidth: `${Math.round(maxAvailW)}px`,
       }
     }
     return {
-      left: Math.round(cx),
+      left: Math.round(clampedLeft),
       bottom: Math.round(parentSize.h - (cy + bh / 2)),
       top: 'auto',
       right: 'auto',
-      transform: 'translateX(-50%)',
-      maxWidth: `calc(100% - ${margin * 2}px)`,
+      width: 'max-content',
+      maxWidth: `${Math.round(maxAvailW)}px`,
     }
   })()
 
@@ -1015,11 +1032,11 @@ export function BoardFloatingHud(props: BoardHudProps) {
     >
       {secondaryDrawers}
 
-      {/* Primary draggable & collapsible floating capsule dock */}
+      {/* Primary draggable & collapsible floating capsule dock (wraps cleanly if narrow, never clips buttons on drag) */}
       <div
         ref={primaryBarRef}
         className={cn(
-          'pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl border px-1.5 py-1 text-[11px] text-[var(--text-secondary)]',
+          'pointer-events-auto flex w-max max-w-full flex-wrap items-center justify-center gap-0.5 rounded-xl border px-1.5 py-1 text-[11px] text-[var(--text-secondary)]',
           shellSurfaceCls,
         )}
       >
