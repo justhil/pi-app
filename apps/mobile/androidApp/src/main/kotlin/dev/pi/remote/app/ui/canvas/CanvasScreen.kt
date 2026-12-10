@@ -38,6 +38,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -2190,37 +2192,70 @@ private fun BottomCanvasToolDock(
         }
 
         if (activeTool == MobileCanvasTool.ERASER) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                SubDockChip("整笔", eraserMode == "stroke") { onSelectEraserMode("stroke") }
-                SubDockChip("局部", eraserMode == "area") { onSelectEraserMode("area") }
-                Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
-                for (r in ERASER_RADIUS_PRESETS) {
-                    val isSel = abs(eraserRadius - r) < 1f
-                    SubDockChip("${r.toInt()}", isSel) { onSelectEraserRadius(r) }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    SubDockChip("整笔", eraserMode == "stroke") { onSelectEraserMode("stroke") }
+                    SubDockChip("局部", eraserMode == "area") { onSelectEraserMode("area") }
+                    Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
+                    SubDockChip("涂抹擦", scribbleErase, activeTint = Pi.c.blue) { onToggleScribbleErase() }
+                    Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
+                    SubDockChip(
+                        label = "清除手写",
+                        selected = false,
+                        activeTint = Pi.c.bad,
+                        textColorOverride = if (hasUserStrokes) Pi.c.bad else Pi.c.fg3.copy(alpha = 0.4f),
+                        enabled = hasUserStrokes,
+                        onClick = onClearUserStrokes,
+                    )
+                    SubDockChip(
+                        label = "清屏",
+                        selected = false,
+                        activeTint = Pi.c.bad,
+                        textColorOverride = if (hasBoardContent) Pi.c.bad else Pi.c.fg3.copy(alpha = 0.4f),
+                        enabled = hasBoardContent,
+                        onClick = onClearBoard,
+                    )
                 }
-                Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
-                SubDockChip("涂抹擦", scribbleErase, activeTint = Pi.c.blue) { onToggleScribbleErase() }
-                Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
-                SubDockChip(
-                    label = "清除手写",
-                    selected = false,
-                    activeTint = Pi.c.bad,
-                    textColorOverride = if (hasUserStrokes) Pi.c.bad else Pi.c.fg3.copy(alpha = 0.4f),
-                    enabled = hasUserStrokes,
-                    onClick = onClearUserStrokes,
-                )
-                SubDockChip(
-                    label = "清屏",
-                    selected = false,
-                    activeTint = Pi.c.bad,
-                    textColorOverride = if (hasBoardContent) Pi.c.bad else Pi.c.fg3.copy(alpha = 0.4f),
-                    enabled = hasBoardContent,
-                    onClick = onClearBoard,
-                )
+                if (eraserMode == "area") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier.size(22.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val dotDp = (eraserRadius / 3.2f).coerceIn(5f, 18f).dp
+                            Box(
+                                Modifier
+                                    .size(dotDp)
+                                    .clip(CircleShape)
+                                    .border(1.2.dp, Pi.c.bad, CircleShape)
+                                    .background(Pi.c.bad.copy(alpha = 0.16f)),
+                            )
+                        }
+                        Slider(
+                            value = eraserRadius.coerceIn(8f, 64f),
+                            onValueChange = { onSelectEraserRadius(it.roundToInt().toFloat()) },
+                            valueRange = 8f..64f,
+                            modifier = Modifier.width(126.dp).height(24.dp),
+                            colors = SliderDefaults.colors(
+                                thumbColor = Pi.c.fg,
+                                activeTrackColor = Pi.c.fg,
+                                inactiveTrackColor = Pi.c.line,
+                            ),
+                        )
+                        Text("${eraserRadius.roundToInt()}", style = Pi.t.small.copy(color = Pi.c.fg2))
+                        for (r in ERASER_RADIUS_PRESETS) {
+                            val isSel = abs(eraserRadius - r) < 1.5f
+                            SubDockChip("${r.toInt()}", isSel) { onSelectEraserRadius(r) }
+                        }
+                    }
+                }
             }
         }
 

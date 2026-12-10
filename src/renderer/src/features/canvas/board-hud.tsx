@@ -784,7 +784,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
             </button>
           </div>
           {props.eraserMode === 'brush' ? (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               {ERASER_SIZE_PRESETS.map((sz) => (
                 <button
                   key={sz}
@@ -797,9 +797,22 @@ export function BoardFloatingHud(props: BoardHudProps) {
                       : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]',
                   )}
                 >
-                  {sz}px
+                  {sz}
                 </button>
               ))}
+              <input
+                type="range"
+                min={6}
+                max={64}
+                step={2}
+                value={props.eraserSize}
+                onChange={(e) => props.onEraserSizeChange(Number(e.target.value))}
+                aria-label="橡皮擦大小"
+                className="h-1.5 w-20 accent-[var(--text-primary)]"
+              />
+              <span className="w-8 font-mono text-[10px] text-[var(--text-secondary)]">
+                {Math.round(props.eraserSize)}px
+              </span>
             </div>
           ) : null}
           <label

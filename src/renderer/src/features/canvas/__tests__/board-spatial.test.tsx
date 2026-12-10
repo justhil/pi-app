@@ -571,6 +571,12 @@ describe('AI Canvas spatial board & zero-copy media playback', () => {
       fireEvent.click(eraserBtn)
       expect(screen.getByRole('button', { name: '整笔擦' })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: '清屏' })).toBeInTheDocument()
+      // Whole-stroke mode hides brush size slider; partial brush mode shows adjustable size slider
+      expect(screen.queryByRole('slider', { name: '橡皮擦大小' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '局部擦' }))
+      expect(screen.getByRole('slider', { name: '橡皮擦大小' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: '整笔擦' }))
+      expect(screen.queryByRole('slider', { name: '橡皮擦大小' })).toBeNull()
 
       // Collapse floating HUD to compact drawing bar: keeps core tools (Select/Pen/Highlighter/Eraser/Undo) while hiding secondary/extended studio actions
       fireEvent.click(screen.getByRole('button', { name: '收起工具栏' }))

@@ -310,20 +310,116 @@ function segmentsProperlyCross(
   return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
 }
 
+function segmentToSegmentDistance(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): number {
+  if (segmentsProperlyCross(ax, ay, bx, by, cx, cy, dx, dy)) return 0
+  return Math.min(
+    pointToSegmentDistance(ax, ay, cx, cy, dx, dy),
+    pointToSegmentDistance(bx, by, cx, cy, dx, dy),
+    pointToSegmentDistance(cx, cy, ax, ay, bx, by),
+    pointToSegmentDistance(dx, dy, ax, ay, bx, by),
+  )
+}
+
 function strokeHitBySweptPath(
   stroke: CanvasInkStroke,
   eraserPoints: readonly { x: number; y: number }[],
   radius: number,
 ): boolean {
+  if (eraserPoints.length === 0 || stroke.points.length === 0) return false
+  const b = strokeBBox(stroke)
+  const hitR = radius + stroke.size * 0.5
+  let minEx = Infinity
+  let minEy = Infinity
+  let maxEx = -Infinity
+  let maxEy = -Infinity
+  for (const ep of eraserPoints) {
+    if (ep.x < minEx) minEx = ep.x
+    if (ep.y < minEy) minEy = ep.y
+    if (ep.x > maxEx) maxEx = ep.x
+    if (ep.y > maxEy) maxEy = ep.y
+  }
+  if (maxEx < b.minX - hitR || minEx > b.maxX + hitR || maxEy < b.minY - hitR || minEy > b.maxY + hitR) {
+    return false
+  }
   if (eraserPoints.some((ep) => strokeHitByPoint(stroke, ep.x, ep.y, radius))) return true
-  if (eraserPoints.length < 2 || stroke.points.length < 2) return false
+  if (eraserPoints.length < 2) return false
+
+  // Fast swept-segment check for single-point dots
+  if (stroke.points.length === 1) {
+    const p = stroke.points[0]
+    for (let i = 1; i < eraserPoints.length; i++) {
+      const e0 = eraserPoints[i - 1]
+      const e1 = eraserPoints[i]
+      if (pointToSegmentDistance(p[0], p[1], e0.x, e0.y, e1.x, e1.y) <= hitR) return true
+    }
+    return false
+  }
+
+  // Swept-segment check for rectangles (4 edges)
+  if (stroke.tool === 'rect' && stroke.points.length >= 2) {
+    const [a, c] = [stroke.points[0], stroke.points[stroke.points.length - 1]]
+    const x1 = Math.min(a[0], c[0])
+    const y1 = Math.min(a[1], c[1])
+    const x2 = Math.max(a[0], c[0])
+    const y2 = Math.max(a[1], c[1])
+    const edges: [number, number, number, number][] = [
+      [x1, y1, x2, y1],
+      [x2, y1, x2, y2],
+      [x2, y2, x1, y2],
+      [x1, y2, x1, y1],
+    ]
+    for (let i = 1; i < eraserPoints.length; i++) {
+      const e0 = eraserPoints[i - 1]
+      const e1 = eraserPoints[i]
+      for (const [rx0, ry0, rx1, ry1] of edges) {
+        if (segmentToSegmentDistance(e0.x, e0.y, e1.x, e1.y, rx0, ry0, rx1, ry1) <= hitR) return true
+      }
+    }
+    return false
+  }
+
+  // Swept-segment check for ellipses (32-chord perimeter)
+  if (stroke.tool === 'ellipse' && stroke.points.length >= 2) {
+    const [a, c] = [stroke.points[0], stroke.points[stroke.points.length - 1]]
+    const cx = (a[0] + c[0]) / 2
+    const cy = (a[1] + c[1]) / 2
+    const rx = Math.max(1, Math.abs(c[0] - a[0]) / 2)
+    const ry = Math.max(1, Math.abs(c[1] - a[1]) / 2)
+    const steps = 32
+    let px = cx + rx
+    let py = cy
+    for (let k = 1; k <= steps; k++) {
+      const ang = (k / steps) * Math.PI * 2
+      const nx = cx + Math.cos(ang) * rx
+      const ny = cy + Math.sin(ang) * ry
+      for (let i = 1; i < eraserPoints.length; i++) {
+        const e0 = eraserPoints[i - 1]
+        const e1 = eraserPoints[i]
+        if (segmentToSegmentDistance(e0.x, e0.y, e1.x, e1.y, px, py, nx, ny) <= hitR) return true
+      }
+      px = nx
+      py = ny
+    }
+    return false
+  }
+
+  // Freehand / line / arrow polylines: exact swept capsule distance <= hitR
   for (let i = 1; i < eraserPoints.length; i++) {
     const e0 = eraserPoints[i - 1]
     const e1 = eraserPoints[i]
     for (let j = 1; j < stroke.points.length; j++) {
       const p0 = stroke.points[j - 1]
       const p1 = stroke.points[j]
-      if (segmentsProperlyCross(e0.x, e0.y, e1.x, e1.y, p0[0], p0[1], p1[0], p1[1])) return true
+      if (segmentToSegmentDistance(e0.x, e0.y, e1.x, e1.y, p0[0], p0[1], p1[0], p1[1]) <= hitR) return true
     }
   }
   return false
@@ -366,16 +462,16 @@ export function eraseStrokesAlongPath(
       continue
     }
 
-    // Partial brush mode: subdivide long segments first so fast strokes erase cleanly, then split outside radius
+    // Partial brush mode: fine subdivision so small brushes & long fast strokes cut crisply without skipping
     const dense: CanvasInkPoint[] = []
-    const step = Math.max(3, radius * 0.45)
+    const step = Math.max(1.5, radius * 0.25)
     for (let i = 0; i < stroke.points.length; i++) {
       const curr = stroke.points[i]
       if (i > 0) {
         const prev = stroke.points[i - 1]
         const dist = Math.hypot(curr[0] - prev[0], curr[1] - prev[1])
         if (dist > step) {
-          const n = Math.min(24, Math.ceil(dist / step))
+          const n = Math.min(128, Math.ceil(dist / step))
           for (let k = 1; k < n; k++) {
             const t = k / n
             dense.push([

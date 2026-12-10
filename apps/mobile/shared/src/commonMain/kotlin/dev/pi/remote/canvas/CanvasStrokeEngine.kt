@@ -885,12 +885,63 @@ object CanvasStrokeEngine {
     }
 
     fun strokeTouchesPoint(stroke: CanvasStroke, x: Double, y: Double, radius: Double): Boolean {
+        return strokeTouchesSegment(stroke, x, y, x, y, radius)
+    }
+
+    /** Exact swept-segment hit test covering freehand polylines, single dots, rectangles, and ellipses. */
+    fun strokeTouchesSegment(
+        stroke: CanvasStroke,
+        ax: Double,
+        ay: Double,
+        bx: Double,
+        by: Double,
+        radius: Double,
+    ): Boolean {
         val effR = radius + stroke.size * 0.5
         val pts = stroke.points
         if (pts.isEmpty()) return false
-        if (pts.size == 1) return hypot(x - pts[0][0], y - pts[0][1]) <= effR
+        val b = stroke.bbox ?: CanvasBoardReducer.computeStrokeBounds(stroke)
+        val minEx = min(ax, bx) - effR
+        val maxEx = max(ax, bx) + effR
+        val minEy = min(ay, by) - effR
+        val maxEy = max(ay, by) + effR
+        if (b.maxX < minEx || b.minX > maxEx || b.maxY < minEy || b.minY > maxEy) return false
+
+        if (stroke.tool == "rect" && pts.size >= 2) {
+            val p0 = pts.first()
+            val p1 = pts.last()
+            val x1 = min(p0[0], p1[0])
+            val y1 = min(p0[1], p1[1])
+            val x2 = max(p0[0], p1[0])
+            val y2 = max(p0[1], p1[1])
+            return segmentToSegDist(x1, y1, x2, y1, ax, ay, bx, by) <= effR ||
+                segmentToSegDist(x2, y1, x2, y2, ax, ay, bx, by) <= effR ||
+                segmentToSegDist(x2, y2, x1, y2, ax, ay, bx, by) <= effR ||
+                segmentToSegDist(x1, y2, x1, y1, ax, ay, bx, by) <= effR
+        }
+        if (stroke.tool == "ellipse" && pts.size >= 2) {
+            val p0 = pts.first()
+            val p1 = pts.last()
+            val cx = (p0[0] + p1[0]) * 0.5
+            val cy = (p0[1] + p1[1]) * 0.5
+            val rx = max(1.0, abs(p1[0] - p0[0]) * 0.5)
+            val ry = max(1.0, abs(p1[1] - p0[1]) * 0.5)
+            val steps = 32
+            var px = cx + rx
+            var py = cy
+            for (k in 1..steps) {
+                val ang = (k.toDouble() / steps.toDouble()) * 2.0 * PI
+                val nx = cx + cos(ang) * rx
+                val ny = cy + sin(ang) * ry
+                if (segmentToSegDist(px, py, nx, ny, ax, ay, bx, by) <= effR) return true
+                px = nx
+                py = ny
+            }
+            return false
+        }
+        if (pts.size == 1) return pointToSegDist(pts[0][0], pts[0][1], ax, ay, bx, by) <= effR
         for (i in 1 until pts.size) {
-            if (pointToSegDist(x, y, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]) <= effR) return true
+            if (segmentToSegDist(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], ax, ay, bx, by) <= effR) return true
         }
         return false
     }
@@ -1090,8 +1141,8 @@ object CanvasStrokeEngine {
             // Geometric shapes delete whole
             if (stroke.tool != "pen" && stroke.tool != "highlighter") continue
 
-            // Subdivide long segments, then split outside eraser sweep
-            val step = max(3.0, radius * 0.45)
+            // Fine subdivision so small brushes & fast long strokes split cleanly
+            val step = max(1.5, radius * 0.25)
             val dense = ArrayList<List<Double>>(stroke.points.size * 2)
             for (i in stroke.points.indices) {
                 val curr = stroke.points[i]
@@ -1099,7 +1150,7 @@ object CanvasStrokeEngine {
                     val prev = stroke.points[i - 1]
                     val dist = hypot(curr[0] - prev[0], curr[1] - prev[1])
                     if (dist > step) {
-                        val sub = min(24, ceil(dist / step).toInt())
+                        val sub = min(128, ceil(dist / step).toInt())
                         val pPrev = prev.getOrElse(2) { 0.5 }
                         val pCurr = curr.getOrElse(2) { 0.5 }
                         for (k in 1 until sub) {

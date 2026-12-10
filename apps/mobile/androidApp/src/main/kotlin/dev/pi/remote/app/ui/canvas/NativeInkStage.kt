@@ -211,15 +211,17 @@ fun NativeInkStage(
     val accentArgb = Pi.c.blue.toArgb()
 
     var liveAreaEraserStrokes by remember(board.id) { mutableStateOf<List<CanvasStroke>?>(null) }
+    var liveStrokeErasedIds by remember(board.id) { mutableStateOf<Set<String>>(emptySet()) }
     val effectiveStrokesSource = liveAreaEraserStrokes ?: board.strokes
 
     val localPinnedInkMeshes = remember(board.id, isDarkSurface) { HashMap<String, Stroke>() }
     val dryStrokeCache = remember(isDarkSurface) { HashMap<String, Pair<CanvasStroke, Stroke?>>() }
-    val visibleStrokes = remember(effectiveStrokesSource, showGradingLayer, isDarkSurface) {
+    val visibleStrokes = remember(effectiveStrokesSource, liveStrokeErasedIds, showGradingLayer, isDarkSurface) {
         val currentIds = HashSet<String>(effectiveStrokesSource.size)
         val out = ArrayList<Pair<CanvasStroke, Stroke?>>(effectiveStrokesSource.size)
         for (s in effectiveStrokesSource) {
             currentIds.add(s.id)
+            if (s.id in liveStrokeErasedIds) continue
             if (!showGradingLayer && (s.author == "ai" || s.layer == "grading")) continue
             val pinnedMesh = localPinnedInkMeshes[s.id]
             val pair = if (pinnedMesh != null) {
@@ -256,6 +258,7 @@ fun NativeInkStage(
     var selectionDragOffset by remember { mutableStateOf(0.0 to 0.0) }
     var selectionResizePreview by remember { mutableStateOf<CanvasStrokeBBox?>(null) }
     var eraserCursorWorld by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var activeEraserTrail by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
 
     LaunchedEffect(fadingLasers.size) {
@@ -679,13 +682,36 @@ fun NativeInkStage(
                     }
                 }
 
-                eraserCursorWorld?.let { (ex, ey) ->
-                    val erPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        style = Paint.Style.STROKE
-                        strokeWidth = 1.5f * invZ
-                        color = android.graphics.Color.argb(190, 225, 29, 72)
+                if (latestEraserMode == "area") {
+                    eraserCursorWorld?.let { (ex, ey) ->
+                        val worldR = (latestEraserRadius * density) / zoom.coerceAtLeast(0.25f)
+                        val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.FILL
+                            color = android.graphics.Color.argb(30, 225, 29, 72)
+                        }
+                        val strokeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            style = Paint.Style.STROKE
+                            strokeWidth = 1.5f * density * invZ
+                            color = android.graphics.Color.argb(200, 225, 29, 72)
+                        }
+                        nc.drawCircle(ex.toFloat(), ey.toFloat(), worldR, fillP)
+                        nc.drawCircle(ex.toFloat(), ey.toFloat(), worldR, strokeP)
                     }
-                    nc.drawCircle(ex.toFloat(), ey.toFloat(), latestEraserRadius / zoom.coerceAtLeast(0.25f), erPaint)
+                } else if (activeEraserTrail.size >= 2) {
+                    val trailP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeCap = Paint.Cap.ROUND
+                        strokeJoin = Paint.Join.ROUND
+                    }
+                    val lastIdx = activeEraserTrail.lastIndex
+                    for (i in 1..lastIdx) {
+                        val frac = i.toFloat() / lastIdx.toFloat()
+                        trailP.strokeWidth = (1.6f + 2.4f * frac) * density * invZ
+                        trailP.color = android.graphics.Color.argb((32 + 120 * frac).toInt(), 225, 29, 72)
+                        val a = activeEraserTrail[i - 1]
+                        val b = activeEraserTrail[i]
+                        nc.drawLine(a.first.toFloat(), a.second.toFloat(), b.first.toFloat(), b.second.toFloat(), trailP)
+                    }
                 }
             }
         }
@@ -859,13 +885,14 @@ fun NativeInkStage(
                 }
 
                 fun eraseAtWorld(wx: Double, wy: Double) {
-                    eraserCursorWorld = wx to wy
                     val curr = MutableVec(wx.toFloat(), wy.toFloat())
                     val prev = prevEraseWorld ?: curr
                     prevEraseWorld = curr
-                    val worldRadius = (latestEraserRadius / viewportState.value.zoom.coerceAtLeast(0.25f)).toDouble()
+                    val safeZoom = viewportState.value.zoom.coerceAtLeast(0.25f)
 
                     if (latestEraserMode == "area") {
+                        eraserCursorWorld = wx to wy
+                        val worldRadius = ((latestEraserRadius * density) / safeZoom).toDouble()
                         val currentList = liveAreaEraserStrokes ?: latestBoard.strokes
                         val diff = CanvasStrokeEngine.partialEraseAlongSegment(
                             strokes = currentList,
@@ -890,24 +917,37 @@ fun NativeInkStage(
                         return
                     }
 
+                    // Whole-stroke eraser: razor-sharp pointer swipe (NO big brush circle!) + fading swipe trail + atomic Undo on lift!
+                    val nextTrail = if (activeEraserTrail.size >= 18) activeEraserTrail.takeLast(17) + (wx to wy) else activeEraserTrail + (wx to wy)
+                    activeEraserTrail = nextTrail
+                    val swipeDp = if (activePointerIsStylus) 3.5f else 5.5f
+                    val swipeRadiusWorld = ((swipeDp * density) / safeZoom).toDouble()
+
                     val seg = MutableSegment(prev, curr)
-                    val box = MutableParallelogram().populateFromSegmentAndPadding(seg, worldRadius.toFloat())
-                    val newlyHit = HashSet<String>()
+                    val box = MutableParallelogram().populateFromSegmentAndPadding(seg, swipeRadiusWorld.toFloat())
+                    var hitAny = false
                     for ((wire, ink) in latestVisibleStrokes) {
                         if (wire.id in erasedIdsInGesture) continue
                         if (wire.author == "ai" || wire.layer == "grading") continue
                         val hit = if (ink != null) {
                             ink.shape.intersects(box, AffineTransform.IDENTITY)
                         } else {
-                            CanvasStrokeEngine.strokeTouchesPoint(wire, wx, wy, worldRadius)
+                            CanvasStrokeEngine.strokeTouchesSegment(
+                                wire,
+                                prev.x.toDouble(),
+                                prev.y.toDouble(),
+                                curr.x.toDouble(),
+                                curr.y.toDouble(),
+                                swipeRadiusWorld,
+                            )
                         }
                         if (hit) {
                             erasedIdsInGesture.add(wire.id)
-                            newlyHit.add(wire.id)
+                            hitAny = true
                         }
                     }
-                    if (newlyHit.isNotEmpty()) {
-                        latestOnErase(newlyHit)
+                    if (hitAny) {
+                        liveStrokeErasedIds = HashSet(erasedIdsInGesture)
                     }
                 }
 
@@ -1222,7 +1262,10 @@ fun NativeInkStage(
                                     selectionDragOffset = 0.0 to 0.0
                                     selectionResizePreview = null
                                     eraserCursorWorld = null
+                                    activeEraserTrail = emptyList()
                                     liveAreaEraserStrokes = null
+                                    liveStrokeErasedIds = emptySet()
+                                    erasedIdsInGesture.clear()
                                     areaOriginalRemoved.clear()
                                 }
                                 if (gestureMode == "pan_1f" || activeStrokeId == null) {
@@ -1737,14 +1780,19 @@ fun NativeInkStage(
                                 }
                                 "eraser" -> {
                                     eraserCursorWorld = null
+                                    activeEraserTrail = emptyList()
                                     prevEraseWorld = null
                                     val liveStrokes = liveAreaEraserStrokes
                                     liveAreaEraserStrokes = null
+                                    liveStrokeErasedIds = emptySet()
                                     if (!canceled && latestEraserMode == "area" && liveStrokes != null && areaOriginalRemoved.isNotEmpty()) {
                                         val origIds = latestBoard.strokes.map { it.id }.toSet()
                                         val survivingFragments = liveStrokes.filter { it.id !in origIds }
                                         latestOnPartialErase(survivingFragments, areaOriginalRemoved.values.toList())
+                                    } else if (!canceled && latestEraserMode != "area" && erasedIdsInGesture.isNotEmpty()) {
+                                        latestOnErase(HashSet(erasedIdsInGesture))
                                     }
+                                    erasedIdsInGesture.clear()
                                     areaOriginalRemoved.clear()
                                 }
                                 "lasso" -> {

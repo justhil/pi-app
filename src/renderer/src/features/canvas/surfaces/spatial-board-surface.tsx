@@ -1304,11 +1304,33 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       const fadingLasers = fadingLasersRef.current
       const remoteFrames = expandedNode ? [] : Object.values(remoteEphemeralMap ?? {})
       const hasLocal = Boolean(stroke && stroke.points.length > 0)
-      if (!hasLocal && remoteFrames.length === 0 && fadingLasers.length === 0) return
+      const eraserTrail =
+        activeEraserRef.current && eraserMode === 'stroke' && activeEraserRef.current.points.length >= 2
+          ? activeEraserRef.current.points.slice(-18)
+          : null
+      if (!hasLocal && remoteFrames.length === 0 && fadingLasers.length === 0 && !eraserTrail) return
       if (expandedNode) {
         ctx.setTransform((w / CARD_INK_NORM_SCALE) * dpr, 0, 0, (h / CARD_INK_NORM_SCALE) * dpr, 0, 0)
       } else {
         ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * pan.x, dpr * pan.y)
+      }
+      if (eraserTrail) {
+        ctx.save()
+        ctx.lineCap = 'round'
+        ctx.lineJoin = 'round'
+        const invScale = expandedNode ? CARD_INK_NORM_SCALE / Math.max(1, w) : 1 / Math.max(0.25, zoom)
+        for (let i = 1; i < eraserTrail.length; i++) {
+          const frac = i / (eraserTrail.length - 1)
+          ctx.beginPath()
+          ctx.moveTo(eraserTrail[i - 1].x, eraserTrail[i - 1].y)
+          ctx.lineTo(eraserTrail[i].x, eraserTrail[i].y)
+          ctx.strokeStyle = isDarkSurface
+            ? `rgba(248, 113, 113, ${(0.12 + 0.42 * frac).toFixed(2)})`
+            : `rgba(225, 29, 72, ${(0.10 + 0.36 * frac).toFixed(2)})`
+          ctx.lineWidth = (1.5 + 2.2 * frac) * invScale
+          ctx.stroke()
+        }
+        ctx.restore()
       }
       for (const rf of remoteFrames) {
         if (!rf.points.length) continue
@@ -1351,7 +1373,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         })
       }
     },
-    [expandedNode, isDarkSurface, pan.x, pan.y, remoteEphemeralMap, resolvedForeground, showAiLayer, stageSize.h, stageSize.w, zoom],
+    [eraserMode, expandedNode, isDarkSurface, pan.x, pan.y, remoteEphemeralMap, resolvedForeground, showAiLayer, stageSize.h, stageSize.w, zoom],
   )
 
   const wetFrameRef = useRef<number | null>(null)
@@ -2365,13 +2387,15 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   }
 
   const effectiveEraserRadiusWorld = useCallback(() => {
+    // Whole-stroke eraser (`stroke`) uses a razor-sharp fixed pointer swipe radius (4px screen) — NO big brush circle!
+    const pxRadius = eraserMode === 'stroke' ? 4 : eraserSize
     if (expandedNode) {
       const hostRect = (expandedBodyRef.current ?? stageRef.current)?.getBoundingClientRect()
       const scale = hostRect && hostRect.width > 0 ? CARD_INK_NORM_SCALE / hostRect.width : 1
-      return eraserSize * scale
+      return pxRadius * scale
     }
-    return eraserSize / zoom
-  }, [eraserSize, expandedNode, zoom])
+    return pxRadius / zoom
+  }, [eraserMode, eraserSize, expandedNode, zoom])
 
   const beginEraserStroke = (e: ReactPointerEvent<HTMLDivElement>) => {
     const world = screenToWorld(e.clientX, e.clientY)
@@ -2660,8 +2684,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       if (!penDetected) setPenDetected(true)
     }
 
-    // Update floating eraser size ring cursor without triggering React re-renders
-    if (toolMode === 'eraser' && stageRef.current) {
+    // Update floating eraser size ring cursor ONLY in partial-brush mode (stroke mode uses clean crosshair + swipe trail)
+    if (toolMode === 'eraser' && eraserMode === 'brush' && stageRef.current) {
       const r = stageRef.current.getBoundingClientRect()
       const pos = { x: e.clientX - r.left, y: e.clientY - r.top }
       eraserCursorPosRef.current = pos
@@ -2906,17 +2930,29 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       return
     }
 
-    // Active eraser sweep
+    // Active eraser sweep (consumes 240Hz coalesced stylus/mouse events so fast swipes never skip strokes)
     if (activeEraserRef.current && e.pointerId === activeEraserRef.current.pointerId) {
-      const world = screenToWorld(e.clientX, e.clientY)
-      activeEraserRef.current.points.push(world)
+      const native = e.nativeEvent
+      const list =
+        typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [native]
+      const samples = list.length > 0 ? list : [native]
+      const startIdx = Math.max(0, activeEraserRef.current.points.length - 1)
+      for (const ev of samples) {
+        activeEraserRef.current.points.push(screenToWorld(ev.clientX, ev.clientY))
+      }
+      if (activeEraserRef.current.points.length > 64) {
+        activeEraserRef.current.points.splice(0, activeEraserRef.current.points.length - 64)
+      }
       const radiusWorld = effectiveEraserRadiusWorld()
-      const recent = activeEraserRef.current.points.slice(-4)
+      const recent = activeEraserRef.current.points.slice(Math.max(0, startIdx - 1))
       const res = eraseStrokesAlongPath(workingStrokesRef.current, recent, radiusWorld, eraserMode, allowEraseAi)
       if (res.changed) {
         activeEraserRef.current.didErase = true
         workingStrokesRef.current = res.strokes
         renderDryInkCanvas(res.strokes)
+      }
+      if (eraserMode === 'stroke') {
+        paintWetStroke(null)
       }
       return
     }
@@ -3161,6 +3197,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     if (activeEraserRef.current) {
       const state = activeEraserRef.current
       activeEraserRef.current = null
+      paintWetStroke(null)
       if (state.didErase) {
         pushHistory(state.beforeSnapshot)
         commitActiveStrokes(workingStrokesRef.current)
@@ -3521,7 +3558,9 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       : isInkDrawingTool(toolMode) || toolMode === 'lasso'
         ? 'cursor-crosshair'
         : toolMode === 'eraser'
-          ? 'cursor-none'
+          ? eraserMode === 'brush'
+            ? 'cursor-none'
+            : 'cursor-crosshair'
           : 'cursor-default'
 
   const bgConfig = useMemo(
@@ -4556,8 +4595,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           </>
         ) : null}
 
-        {/* Real-size eraser cursor ring */}
-        {toolMode === 'eraser' && eraserCursorShown ? (
+        {/* Real-size eraser cursor ring (only in partial-brush mode; stroke mode uses crisp swipe trail) */}
+        {toolMode === 'eraser' && eraserMode === 'brush' && eraserCursorShown ? (
           <div
             ref={eraserCursorRef}
             data-eraser-cursor="true"
