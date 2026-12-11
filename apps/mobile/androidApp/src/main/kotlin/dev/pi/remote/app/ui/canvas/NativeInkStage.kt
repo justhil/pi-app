@@ -218,18 +218,31 @@ fun NativeInkStage(
     val defaultInkArgb = defaultInkColor.toArgb()
     val accentArgb = Pi.c.blue.toArgb()
 
-    var liveAreaEraserStrokes by remember(board.id) { mutableStateOf<List<CanvasStroke>?>(null) }
-    var liveStrokeErasedIds by remember(board.id) { mutableStateOf<Set<String>>(emptySet()) }
-    // Direct Draw-phase invalidation counter + lock-free live stroke list so erasing redraws on the EXACT SAME 144Hz VSync frame!
+    // CRITICAL: Keep all mutable states & caches referenced inside `AndroidView(factory = ...)` as stable
+    // lifetime-bound instances (NEVER `remember(board.id)`!), because `AndroidView.factory` runs once on
+    // Frame 0 (before async disk/server hydration upgrades `board.id` or user switches boards) and would
+    // otherwise hold orphaned state references! Clear them in-place when `board.id` / `isDarkSurface` changes.
+    var liveAreaEraserStrokes by remember { mutableStateOf<List<CanvasStroke>?>(null) }
+    var liveStrokeErasedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var eraseDrawVersion by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val liveVisibleStrokesRef = remember(board.id) {
+    val liveVisibleStrokesRef = remember {
         java.util.concurrent.atomic.AtomicReference<List<Pair<CanvasStroke, Stroke?>>?>(null)
+    }
+    val localPinnedInkMeshes = remember { HashMap<String, Stroke>() }
+    val dryStrokeCache = remember { HashMap<String, Pair<CanvasStroke, Stroke?>>() }
+    var lastSyncedBoardKey by remember { mutableStateOf("${board.id}|$isDarkSurface") }
+    val curBoardKey = "${board.id}|$isDarkSurface"
+    if (lastSyncedBoardKey != curBoardKey) {
+        lastSyncedBoardKey = curBoardKey
+        liveAreaEraserStrokes = null
+        liveStrokeErasedIds = emptySet()
+        liveVisibleStrokesRef.set(null)
+        localPinnedInkMeshes.clear()
+        dryStrokeCache.clear()
     }
     val effectiveStrokesSource = liveAreaEraserStrokes ?: board.strokes
 
-    val localPinnedInkMeshes = remember(board.id, isDarkSurface) { HashMap<String, Stroke>() }
-    val dryStrokeCache = remember(isDarkSurface) { HashMap<String, Pair<CanvasStroke, Stroke?>>() }
-    val visibleStrokes = remember(effectiveStrokesSource, liveStrokeErasedIds, showGradingLayer, isDarkSurface) {
+    val visibleStrokes = remember(effectiveStrokesSource, liveStrokeErasedIds, showGradingLayer, isDarkSurface, curBoardKey) {
         val currentIds = HashSet<String>(effectiveStrokesSource.size)
         val out = ArrayList<Pair<CanvasStroke, Stroke?>>(effectiveStrokesSource.size)
         for (s in effectiveStrokesSource) {
@@ -329,6 +342,7 @@ fun NativeInkStage(
     val latestAllowAutoStylus by rememberUpdatedState(allowAutoStylusSwitch)
     val latestOnStylusDetected by rememberUpdatedState(onStylusDetected)
     val latestCanWrite by rememberUpdatedState(canWrite)
+    val latestShowGradingLayer by rememberUpdatedState(showGradingLayer)
     val latestDefaultInk by rememberUpdatedState(defaultInkColor)
     val latestIsDarkSurface by rememberUpdatedState(isDarkSurface)
     val latestPeerCount by rememberUpdatedState(activePeerCount)
@@ -956,7 +970,7 @@ fun NativeInkStage(
                             // Synchronously rebuild Draw-phase stroke list & invalidate RenderNode immediately (0-frame lag!)
                             val livePairs = ArrayList<Pair<CanvasStroke, Stroke?>>(nextList.size)
                             for (s in nextList) {
-                                if (!showGradingLayer && (s.author == "ai" || s.layer == "grading")) continue
+                                if (!latestShowGradingLayer && (s.author == "ai" || s.layer == "grading")) continue
                                 val pair = localPinnedInkMeshes[s.id]?.let { s to it }
                                     ?: dryStrokeCache[s.id]?.takeIf { it.first == s }
                                     ?: (s to InkInterop.wireToInkStroke(s, latestDefaultInk)).also { dryStrokeCache[s.id] = it }
@@ -1155,7 +1169,7 @@ fun NativeInkStage(
                                             wx = worldPt.first,
                                             wy = worldPt.second,
                                             toleranceWorld = hitTol,
-                                            includeAiLayer = showGradingLayer,
+                                            includeAiLayer = latestShowGradingLayer,
                                         )
                                         if (hitObj != null) {
                                             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -1787,7 +1801,7 @@ fun NativeInkStage(
                                 if (sinceLastTap in 40L..320L && tapDist <= 28f * density) {
                                     lastSingleTapAtMs = 0L
                                     val wPt = vp.screenToWorld(event.x, event.y)
-                                    val hit = CanvasBoardReducer.hitTestPoint(latestBoard, wPt.first, wPt.second, 14.0 / vp.zoom, showGradingLayer)
+                                    val hit = CanvasBoardReducer.hitTestPoint(latestBoard, wPt.first, wPt.second, 14.0 / vp.zoom, latestShowGradingLayer)
                                     val node = hit?.singleNodeId?.let { nid -> latestBoard.nodes.firstOrNull { it.id == nid } }
                                     val page = hit?.singlePageId?.let { pid -> latestBoard.pages?.firstOrNull { it.id == pid } }
                                     if (node != null) {
@@ -1930,7 +1944,7 @@ fun NativeInkStage(
                                             strokes = latestBoard.strokes,
                                             nodes = latestBoard.nodes,
                                             polygon = loop,
-                                            includeAiLayer = showGradingLayer,
+                                            includeAiLayer = latestShowGradingLayer,
                                             pages = latestBoard.pages.orEmpty(),
                                         )
                                         latestOnSelection(hit.takeIf { it.bounds != null })
@@ -1946,7 +1960,7 @@ fun NativeInkStage(
                                             y0 = mb.minY,
                                             x1 = mb.maxX,
                                             y1 = mb.maxY,
-                                            includeAiLayer = showGradingLayer,
+                                            includeAiLayer = latestShowGradingLayer,
                                         )
                                         latestOnSelection(hit.takeIf { it.bounds != null })
                                     }
