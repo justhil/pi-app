@@ -1,14 +1,14 @@
 package dev.pi.remote.app.ui.canvas
 
 import android.graphics.Bitmap
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.os.Build
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.withSave
@@ -730,7 +730,9 @@ object InkInterop {
         val darkInkColor = Color(0xFF18181B)
         val darkInkArgb = darkInkColor.toArgb()
         val multiplyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+            if (Build.VERSION.SDK_INT >= 29) {
+                blendMode = BlendMode.MULTIPLY
+            }
         }
 
         board.strokes.forEach { s ->

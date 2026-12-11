@@ -465,19 +465,25 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
             when (action) {
                 ACTION_LENOVO_CLICK_STATE_CHANGED -> {
                     val keyTimes = intent.getIntExtra(EXTRA_LENOVO_KEY_TIMES_STATE, -1)
+                    val touchFilmHandler = intent.getIntExtra(EXTRA_LENOVO_HANDLER, -1)
                     val devType = intent.getIntExtra(EXTRA_LENOVO_DEVICE_TYPE, -1)
                     val keyType = intent.getIntExtra(EXTRA_LENOVO_KEY_TYPE, -1)
-                    val summary = "ZUI广播: keyTimes=$keyTimes, devType=$devType, keyType=$keyType"
+                    val summary = "ZUI广播: keyTimes=$keyTimes, touchFilm=$touchFilmHandler, keyType=$keyType"
                     _lastDiagnosticEvent.value = summary
                     when {
-                        keyTimes == 1 -> emitDedup("double", StylusHardwareGesture.DoubleTap(summary))
-                        keyTimes == 0 -> emitDedup("single", StylusHardwareGesture.SingleClick(summary))
+                        // InputDeviceClickInfo (BtPenEvents.kt): 1 = PEN_KEY_CLICK_TWO, 11 = PEN_KEY_DOUBLE_TAP_OR_CLICK (Lenovo Tab Pen Pro PARKER!)
+                        keyTimes == 1 || keyTimes == 11 -> emitDedup("double", StylusHardwareGesture.DoubleTap(summary))
+                        // 0 = PEN_KEY_CLICK_ONE, 4 = PEN_KEY_CLICK_PRESS (squeeze/press)
+                        keyTimes == 0 || keyTimes == 4 -> emitDedup("single", StylusHardwareGesture.SingleClick(summary))
                         keyTimes == 2 -> emitDedup("triple", StylusHardwareGesture.TripleClick(summary))
                         keyTimes == 3 -> emitDedup("long", StylusHardwareGesture.LongPress(summary))
-                        // Capacitive touch-film slide / squeeze when reported via LENOVO_KEY_TYPE
+                        // Lenovo Tab Pen Pro capacitive touch-film slide (`lenovo.intent.extra.LENOVO_HANDLER`: 0 = up/copy, 1 = down/paste)
+                        touchFilmHandler == 0 -> emitDedup("slide_up", StylusHardwareGesture.SlideUp(summary))
+                        touchFilmHandler == 1 -> emitDedup("slide_down", StylusHardwareGesture.SlideDown(summary))
+                        // Legacy LENOVO_KEY_TYPE fallback
                         keyType == 2 -> emitDedup("slide_up", StylusHardwareGesture.SlideUp(summary))
                         keyType == 3 -> emitDedup("slide_down", StylusHardwareGesture.SlideDown(summary))
-                        keyType == 1 -> emitDedup("double", StylusHardwareGesture.DoubleTap(summary))
+                        keyType == 1 || keyType == 11 -> emitDedup("double", StylusHardwareGesture.DoubleTap(summary))
                         keyType == 0 && devType >= 0 -> emitDedup("single", StylusHardwareGesture.SingleClick(summary))
                     }
                 }
@@ -757,6 +763,7 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
         private const val ACTION_LENOVO_PEN_ERASER_FIRST = "com.lenovo.pen.intent.action.PEN_ERASER_FIRST"
         private const val EXTRA_LENOVO_DEVICE_TYPE = "lenovo.intent.extra.DEVICE_TYPE"
         private const val EXTRA_LENOVO_KEY_TIMES_STATE = "lenovo.intent.extra.DEVICE_KEYTIMES_STATE"
+        private const val EXTRA_LENOVO_HANDLER = "lenovo.intent.extra.LENOVO_HANDLER"
         private const val EXTRA_LENOVO_KEY_TYPE = "lenovo.intent.extra.LENOVO_KEY_TYPE"
 
         private const val BUTTON_1_MASK = MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY

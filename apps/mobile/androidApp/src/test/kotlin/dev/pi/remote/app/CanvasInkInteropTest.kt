@@ -150,4 +150,78 @@ class CanvasInkInteropTest {
         val decodedWebp = BitmapFactory.decodeByteArray(webpBytes, 0, webpBytes.size)
         assertNotNull(decodedWebp)
     }
+
+    @Test
+    fun highlighterMultiplySaveLayerPreservesWhitePaperWithoutBlackout() {
+        val board = CanvasBoardSnapshot(
+            id = "hl-board",
+            title = "荧光笔防黑屏回归",
+            source = "user",
+            pinned = false,
+            layout = "free",
+            nodes = emptyList(),
+            edges = emptyList(),
+            strokes = listOf(
+                CanvasStroke(
+                    id = "s-hl-yellow",
+                    tool = "highlighter",
+                    color = "#FACC15",
+                    size = 22.0,
+                    opacity = 0.34,
+                    author = "user",
+                    layer = "ink",
+                    points = listOf(
+                        listOf(120.0, 180.0, 0.5),
+                        listOf(220.0, 182.0, 0.5),
+                        listOf(320.0, 180.0, 0.5),
+                    ),
+                ),
+            ),
+            updatedAt = 1760000000000L,
+        )
+
+        val pngBytes = InkInterop.renderBoardRegionToPng(
+            board = board,
+            assetBitmaps = emptyMap(),
+            includeAiLayer = true,
+            maxEdgePx = 640,
+        )
+        val decoded = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size)
+        assertNotNull(decoded)
+
+        // Corner background pixel outside the highlighter stroke MUST remain opaque white (never wiped to transparent/black by kModulate!)
+        val cornerPixel = decoded.getPixel(4, 4)
+        val a = android.graphics.Color.alpha(cornerPixel)
+        val r = android.graphics.Color.red(cornerPixel)
+        val g = android.graphics.Color.green(cornerPixel)
+        val b = android.graphics.Color.blue(cornerPixel)
+        assertEquals("Background alpha must stay 255", 255, a)
+        assertTrue("Background red ($r) must stay bright white (>240)", r > 240)
+        assertTrue("Background green ($g) must stay bright white (>240)", g > 240)
+        assertTrue("Background blue ($b) must stay bright white (>240)", b > 240)
+
+        //Also directly test the NativeInkStage BlendMode.MULTIPLY saveLayer pattern on native Skia Canvas
+        val stageBmp = android.graphics.Bitmap.createBitmap(200, 200, android.graphics.Bitmap.Config.ARGB_8888)
+        val stageCanvas = android.graphics.Canvas(stageBmp)
+        stageCanvas.drawColor(android.graphics.Color.WHITE)
+        val hlPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            blendMode = android.graphics.BlendMode.MULTIPLY
+        }
+        val layer = stageCanvas.saveLayer(0f, 0f, 200f, 200f, hlPaint)
+        val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(87, 250, 204, 21)
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 24f
+        }
+        stageCanvas.drawLine(30f, 100f, 170f, 100f, strokePaint)
+        stageCanvas.restoreToCount(layer)
+
+        val bgPx = stageBmp.getPixel(10, 10)
+        assertEquals(255, android.graphics.Color.alpha(bgPx))
+        assertEquals(255, android.graphics.Color.red(bgPx))
+        val hlPx = stageBmp.getPixel(100, 100)
+        assertEquals(255, android.graphics.Color.alpha(hlPx))
+        assertTrue("Highlighter center red should stay bright", android.graphics.Color.red(hlPx) > 235)
+        assertTrue("Highlighter center blue should be tinted yellow (<200)", android.graphics.Color.blue(hlPx) < 200)
+    }
 }

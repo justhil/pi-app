@@ -3,6 +3,7 @@ package dev.pi.remote.app.ui.canvas
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlendMode
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.DashPathEffect
@@ -13,6 +14,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
@@ -47,6 +49,7 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
@@ -290,7 +293,16 @@ fun NativeInkStage(
     val scratchTxMatrix = remember { Matrix() }
     val scratchHighlighterPaint = remember(isDarkSurface) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            xfermode = PorterDuffXfermode(if (isDarkSurface) PorterDuff.Mode.SCREEN else PorterDuff.Mode.MULTIPLY)
+            // CRITICAL: NEVER use `PorterDuff.Mode.MULTIPLY` on `saveLayer`! In Android/Skia,
+            // `PorterDuff.Mode.MULTIPLY` maps to `SkBlendMode::kModulate` (`[Sa*Da, Sc*Dc]`), which
+            // multiplies transparent `(0,0,0,0)` offscreen layer pixels by 0 and wipes the entire canvas black!
+            // `android.graphics.BlendMode.MULTIPLY` (API 29+) implements W3C separable multiply (`Cd*(1-As) + Cs*Cd`),
+            // preserving background paper & cards outside strokes while keeping dark pen ink crisp underneath.
+            if (Build.VERSION.SDK_INT >= 29) {
+                blendMode = if (isDarkSurface) BlendMode.SCREEN else BlendMode.MULTIPLY
+            } else if (isDarkSurface) {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+            }
         }
     }
     val scratchVisibleHighlighters = remember { ArrayList<Pair<CanvasStroke, Stroke?>>(32) }
@@ -375,7 +387,7 @@ fun NativeInkStage(
             },
     ) {
         // ── Layer 1: Dry World Canvas (reads viewportState & eraseDrawVersion directly in Draw phase -> 0-frame lag at 144Hz!) ──
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize().clipToBounds()) {
             // Observe eraseDrawVersion directly inside DrawScope so RenderNode invalidates immediately on every erased stroke!
             val drawVersion = eraseDrawVersion
             if (drawVersion < 0) return@Canvas
