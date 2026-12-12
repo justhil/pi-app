@@ -21,12 +21,22 @@ function isAssistantOnlyStreamTail(items: TimelineItem[]): boolean {
   return items.length > 0 && items.every((item) => item.type === 'assistant-message')
 }
 
+function latestStep(items: TimelineItem[], index: number): boolean {
+  // A user turn may contain several assistant messages separated by tool calls.
+  // The last assistant is not the streaming target if the disk tail ends on a tool.
+  for (let i = index + 1; i < items.length; i++) {
+    if (items[i].type === 'tool-call' || items[i].type === 'user-message') return false
+  }
+  return true
+}
+
 export function assistantItemsShareTurn(
   firstItems: TimelineItem[],
   firstAssistantIndex: number,
   secondItems: TimelineItem[],
   secondAssistantIndex: number,
 ): boolean {
+  if (!latestStep(firstItems, firstAssistantIndex) || !latestStep(secondItems, secondAssistantIndex)) return false
   const firstAssistant = firstItems[firstAssistantIndex]
   const secondAssistant = secondItems[secondAssistantIndex]
   if (firstAssistant.sessionEntryId && secondAssistant.sessionEntryId) {
@@ -46,10 +56,11 @@ export function resolveMergedStreamingAssistantId(
   candidateStreamingAssistantId: string | null,
 ): string | null {
   if (!candidateStreamingAssistantId) return null
-  const direct = mergedItems.find(
+  const direct = mergedItems.findIndex(
     (item) => item.id === candidateStreamingAssistantId && item.type === 'assistant-message',
   )
-  if (direct) return direct.id
+  if (direct >= 0) return latestStep(mergedItems, direct) ? candidateStreamingAssistantId : null
+  if (persistedTimelineBranchesConflict(mergedItems, candidateItems)) return null
 
   const candidateIndex = candidateItems.findIndex(
     (item) => item.id === candidateStreamingAssistantId && item.type === 'assistant-message',
@@ -73,8 +84,13 @@ export type LiveCacheMergeActivity = {
 export function persistedTimelineEntryIds(items: TimelineItem[]): string[] {
   const ids: string[] = []
   for (const item of items) {
-    if (item.sessionEntryId && ids.at(-1) !== item.sessionEntryId) {
-      ids.push(item.sessionEntryId)
+    // Disk uses the assistant entry on the tool row; live uses the result entry.
+    // Use the same identity for comparison only; never overwrite the rewind anchor.
+    const id = item.type === 'tool-call' && item.toolResultEntryId && item.toolCallId
+      ? JSON.stringify([item.toolCallId, item.toolResultEntryId])
+      : item.sessionEntryId
+    if (id && ids.at(-1) !== id) {
+      ids.push(id)
     }
   }
   return ids
@@ -228,6 +244,22 @@ export function applyLiveStreamingTextToMergedTimeline(
   if (liveUserCount > 0 && countUserMessages(merged) < liveUserCount) return merged
   const idx = lastAssistantIndex(merged)
   const liveIdx = liveItems.indexOf(liveAsst)
+  const tip = merged.at(-1)
+  if (tip?.type === 'tool-call' && tip.toolPhase === 'end') {
+    // A shortened live cache may hold only [user, new stream]. Attach it once,
+    // but never resurrect stale commentary, a queued follow-up or a fork.
+    const anchor = precedingUserEntryId(merged, merged.length)
+    const sameUser = anchor && anchor === precedingUserEntryId(liveItems, liveIdx)
+    const prior = liveItems[liveIdx - 1]
+    const sameTool = prior?.type === 'tool-call' && !!tip.toolCallId && prior.toolCallId === tip.toolCallId &&
+      !!tip.toolResultEntryId && prior.toolResultEntryId === tip.toolResultEntryId
+    if (streamingAssistantId === liveAsst.id && liveIdx === liveItems.length - 1 && !liveAsst.sessionEntryId &&
+        !merged.some(row => row.id === liveAsst.id) &&
+        (sameTool || (sameUser && prior?.type === 'user-message' && liveAsst.timestamp > tip.timestamp))) {
+      return [...merged, liveAsst]
+    }
+    return merged
+  }
   if (idx < 0 || liveIdx < 0) return merged
   if (!assistantItemsShareTurn(merged, idx, liveItems, liveIdx)) return merged
   const richer = enrichStructuralAssistant(merged[idx], liveAsst)

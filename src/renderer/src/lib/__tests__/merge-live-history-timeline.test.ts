@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mergeLiveTimelineWithHistoryTail } from '../merge-live-history-timeline'
+import { applyLiveStreamingTextToMergedTimeline, resolveMergedStreamingAssistantId } from '../streaming-timeline-preserve'
 import type { TimelineItem } from '@renderer/stores/ui-store-types'
 
 const history: TimelineItem[] = [
@@ -101,6 +102,28 @@ describe('mergeLiveTimelineWithHistoryTail', () => {
     const merged = mergeLiveTimelineWithHistoryTail(hist, live)
     expect(merged.some((i) => i.type === 'tool-call' && i.toolCallId === 'tc1')).toBe(true)
     expect(merged.at(-1)?.text).toBe('done')
+  })
+
+  it.each(['full', 'short', 'fork', 'stale'])('keeps the active reply behind both completed calls (%s capture)', mode => {
+    const user: TimelineItem = { id: 'u', type: 'user-message', text: 'read', sessionEntryId: 'u', timestamp: 1 }
+    const before: TimelineItem = { id: 'a', type: 'assistant-message', text: 'checking', sessionEntryId: 'a', timestamp: 2 }
+    const calls: TimelineItem[] = ['left', 'right'].map((id, i) => ({
+      id, type: 'tool-call', toolCallId: id, toolName: 'read', toolPhase: 'end',
+      sessionEntryId: 'a', toolResultEntryId: 'result-' + id, timestamp: 3 + i,
+    }))
+    const disk = [user, before, ...calls]
+    const liveCalls = calls.map(row => {
+      const result = mode === 'fork' && row.id === 'right' ? 'different' : row.toolResultEntryId
+      return { ...row, sessionEntryId: result, toolResultEntryId: result }
+    })
+    const active: TimelineItem = { id: 'stream', type: 'assistant-message', text: 'a new answer', thinkingText: 'thought', timestamp: mode === 'stale' ? 2 : 6 }
+    const live = mode === 'short' || mode === 'stale' ? [user, active] : [user, before, ...liveCalls, active]
+    const merged = applyLiveStreamingTextToMergedTimeline(mergeLiveTimelineWithHistoryTail(disk, live), live, active.id)
+    const accepted = mode === 'full' || mode === 'short'
+    expect(merged.map(row => row.id)).toEqual(accepted ? ['u', 'a', 'left', 'right', 'stream'] : ['u', 'a', 'left', 'right'])
+    expect(merged[1]).toEqual(before)
+    expect(resolveMergedStreamingAssistantId(merged, live, active.id)).toBe(accepted ? 'stream' : null)
+    if (accepted) expect(merged.at(-1)).toMatchObject(active)
   })
 
   it('does not copy older disk commentary into an answer after tools', () => {
