@@ -156,6 +156,28 @@ describe('R8 image preview IPC', () => {
     await expect(readImage('grow.png')).resolves.toEqual({ ok: false, error: 'too_large' })
   })
 
+  it('limits temp previews to direct raster images, not nested files, links or renamed text', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+    const image = root + '.png'
+    const link = root + '-link.png'
+    const nested = await mkdtemp(join(tmpdir(), 'pi-nested-'))
+    try {
+      await writeFile(image, png)
+      await expect(readImage(image)).resolves.toMatchObject({ ok: true, mimeType: 'image/png' })
+      await writeFile(image, 'not a png')
+      await expect(readImage(image)).resolves.toMatchObject({ ok: false })
+      const outside = join(nested, 'other.png')
+      await writeFile(outside, png)
+      await expect(readImage(outside)).resolves.toMatchObject({ ok: false })
+      await symlink(outside, link).catch((err) => { if (err.code !== 'EPERM') throw err })
+      await expect(readImage(link)).resolves.toMatchObject({ ok: false })
+    } finally {
+      await rm(image, { force: true })
+      await rm(link, { force: true })
+      await rm(nested, { recursive: true, force: true })
+    }
+  })
+
   it('should_reject_image_outside_workspace_or_missing', async () => {
     await expect(readImage('../x.png')).resolves.toEqual({ ok: false, error: 'outside_workspace' })
     await expect(readImage('missing.png')).resolves.toEqual({ ok: false, error: 'not_found' })

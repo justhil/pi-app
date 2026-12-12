@@ -1,11 +1,12 @@
 import { memo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { openReviewGitForPath, openWorkspaceRelativePath } from '@renderer/lib/open-workspace-path'
+import { openReviewGitForPath } from '@renderer/lib/open-workspace-path'
+import { openTimelineFile } from './open-timeline-file'
 import { PROSE_ABSOLUTE_PATH_RE } from './file-kind'
 import { FilePathLink } from './markdown-file-path'
 
 const PATH_RE =
-  /(?:^|[\s(])(@?)([\w@./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|md|mdx|css|scss|html|vue|py|go|rs|java|kt|swift|yml|yaml|toml|xml|sql|sh|ps1|txt|lock))(?:[):,;.\s]|$)/gi
+  /(?:^|[\s(])(@?)([\w@./-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|md|mdx|css|scss|html|vue|py|go|rs|java|kt|swift|yml|yaml|toml|xml|sql|sh|ps1|txt|lock))(:\d+(?::\d+)?)?(?=[):,;.\s，。；]|$)/gi
 
 function looksLikePath(segment: string): boolean {
   if (!segment || segment.length < 3) return false
@@ -36,12 +37,10 @@ const RelativePathText = memo(function RelativePathText({ text }: { text: string
   let m: RegExpExecArray | null
   const re = new RegExp(PATH_RE.source, PATH_RE.flags)
   while ((m = re.exec(text)) !== null) {
-    const prefix = m[0].charAt(0) === ' ' || m[0].charAt(0) === '(' ? m[0].charAt(0) : ''
-    const at = m[1]
-    const path = m[2]
-    const start = m.index + (prefix ? 1 : 0)
+    const [, at, path, suffix = ''] = m
+    const start = re.lastIndex - at.length - path.length - suffix.length
     if (start > last) parts.push(text.slice(last, start))
-    const full = `${at}${path}`
+    const full = `${at}${path}${suffix}`
     if (looksLikePath(path)) {
       parts.push(
         <button
@@ -51,7 +50,7 @@ const RelativePathText = memo(function RelativePathText({ text }: { text: string
           onClick={(e) => {
             e.preventDefault()
             if (e.shiftKey) openReviewGitForPath(path)
-            else openWorkspaceRelativePath(path)
+            else void openTimelineFile(path, suffix ? Number(suffix.split(':')[1]) : undefined)
           }}
           title={t('timeline:openPathHint')}
         >

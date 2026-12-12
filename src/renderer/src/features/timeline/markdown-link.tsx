@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import type { LinkPreview } from '@shared/link-preview'
 import { Copy, ExternalLink, File, FolderOpen, Globe } from '@renderer/components/icons'
 import { ipcClient } from '@renderer/lib/ipc-client'
-import { localFileLineFromHref, localFilePathFromHref, openWorkspaceRelativePath } from '@renderer/lib/open-workspace-path'
+import { localFileLineFromHref, localFilePathFromHref } from '@renderer/lib/open-workspace-path'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { cn } from '@renderer/lib/utils'
 import { isMac, isWindows } from '@renderer/lib/platform'
@@ -16,7 +16,7 @@ import {
   useDismissContextMenu,
 } from '@renderer/features/workspace/context-menu-shared'
 
-const ABSOLUTE_FILE_RE = /^[/\\]|^[a-zA-Z]:[/\\]/
+import { ABSOLUTE_FILE_RE, openTimelineFile, revealTimelineFile } from './open-timeline-file'
 
 /** "Show in Explorer" / "Reveal in Finder" / "Show in folder", by platform. */
 function revealLabelKey(): string {
@@ -133,43 +133,28 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
   const openExternal = async () => {
     close()
     restoreFocus()
-    try {
-      const result = await ipcClient.invoke('shell.openExternal', { url: href })
-      if (!result?.ok) toast.error(t('timeline:link.openFailed'))
-    } catch { toast.error(t('timeline:link.openFailed')) }
-  }
-  const openFile = async () => {
-    close()
-    restoreFocus()
-    if (!filePath) return
-    // Word, PDF, slides, images… open in their own app; the Files panel only shows text.
-    if (!opensWithDefaultApp(filePath) && openWorkspaceRelativePath(filePath, localFileLineFromHref(href!))) return
-    await openWithDefaultApp()
-  }
-  const openWithDefaultApp = async () => {
-    close()
-    restoreFocus()
-    if (!filePath) return
-    if (!ABSOLUTE_FILE_RE.test(filePath)) {
-      toast.error(t('common:sidebar.revealFailed'))
-      return
+    const result = await ipcClient.invoke('shell.openExternal', { url: href }).catch(() => null)
+    if (!result?.ok) {
+      toast.error(t('timeline:link.openFailed'), {
+        action: { label: t('timeline:link.copy'), onClick: () => void copyLink() },
+      })
     }
-    try {
-      const result = await ipcClient.invoke('shell.openPath', { path: filePath })
-      if (!result?.ok) toast.error(t('common:sidebar.revealFailed'))
-    } catch { toast.error(t('common:sidebar.revealFailed')) }
+  }
+  const openFile = async (external = false) => {
+    close()
+    restoreFocus()
+    if (filePath) await openTimelineFile(filePath, localFileLineFromHref(href ?? ''), external)
   }
   const revealFile = async () => {
     close()
     restoreFocus()
-    if (!filePath || !ABSOLUTE_FILE_RE.test(filePath)) {
-      toast.error(t('common:sidebar.revealFailed'))
-      return
-    }
-    try {
-      const result = await ipcClient.invoke('shell.showItemInFolder', { path: filePath })
-      if (!result?.ok) toast.error(t('common:sidebar.revealFailed'))
-    } catch { toast.error(t('common:sidebar.revealFailed')) }
+    if (filePath) await revealTimelineFile(filePath)
+  }
+  const activate = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault()
+    if (filePath) void openFile()
+    else if (webUrl) void openExternal()
+    else toast.error(t('timeline:link.openFailed'))
   }
   const copyLink = async () => {
     close()
@@ -187,8 +172,8 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
         ref={anchor}
         href={href}
         target={filePath ? undefined : props.target}
-        onClick={filePath ? (event) => { event.preventDefault(); void openFile() } : props.onClick}
-        onAuxClick={filePath ? (event) => { if (event.button === 1) { event.preventDefault(); void openFile() } } : props.onAuxClick}
+        onClick={activate}
+        onAuxClick={(event) => { if (event.button === 1) activate(event) }}
         aria-describedby={open === 'preview' ? previewId : undefined}
         data-file-link={filePath ? '' : undefined}
         // FileLinkLabel splits a plain-text name around the icon; keep the spoken name whole.
@@ -269,7 +254,7 @@ export function MarkdownLink({ href, children, baseDirectory, ...props }: Compon
                   <File className="h-4 w-4" />{t('timeline:link.openFile')}
                 </button>
                 {/* "Open file" already uses the default app for documents; text files get it as an extra. */}
-                {!opensWithDefaultApp(filePath) && ABSOLUTE_FILE_RE.test(filePath) && <button type="button" role="menuitem" className={cn(contextMenuItemClass, 'focus-visible:ring-2 focus-visible:ring-ring')} onClick={() => void openWithDefaultApp()}>
+                {!opensWithDefaultApp(filePath) && ABSOLUTE_FILE_RE.test(filePath) && <button type="button" role="menuitem" className={cn(contextMenuItemClass, 'focus-visible:ring-2 focus-visible:ring-ring')} onClick={() => void openFile(true)}>
                   <ExternalLink className="h-4 w-4" />{t('timeline:link.openDefault')}
                 </button>}
                 <button type="button" role="menuitem" data-pi-slot="file-link-reveal" className={cn(contextMenuItemClass, 'focus-visible:ring-2 focus-visible:ring-ring')} onClick={() => void revealFile()}>

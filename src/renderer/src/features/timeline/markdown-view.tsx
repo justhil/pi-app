@@ -20,6 +20,7 @@ import {
 } from '@renderer/features/timeline/markdown-blocks'
 import { MarkdownPathText } from '@renderer/features/timeline/markdown-inline-paths'
 import { MarkdownLink } from '@renderer/features/timeline/markdown-link'
+import { TimelineImage } from './timeline-image'
 import { FilePathLink } from '@renderer/features/timeline/markdown-file-path'
 import { detectLocalFilePath } from '@renderer/features/timeline/file-kind'
 import { mayContainMath, useKatexRuntime } from '@renderer/features/timeline/markdown-katex-runtime'
@@ -34,7 +35,7 @@ export const CODE_FOLD_THRESHOLD_LINES = 24
 export const CODE_PREVIEW_LINES = 14
 
 const markdownUrlTransform: UrlTransform = (url, key) =>
-  key === 'href' && localFilePathFromHref(url) ? url : defaultUrlTransform(url)
+  (key === 'href' || key === 'src') && localFilePathFromHref(url) ? url : defaultUrlTransform(url)
 
 /** `<pre>` whose code child renders its own block chrome (CodeBlock, pi-ui, mermaid, math). */
 function isSelfRenderingPre(node: ExtraProps['node']): boolean {
@@ -289,6 +290,12 @@ function MarkdownAnchor({ children: ch, node: _node, ...rest }: ComponentPropsWi
   )
 }
 
+function MarkdownImage({ src, alt }: ComponentPropsWithoutRef<'img'>) {
+  const { baseDirectory } = useContext(MarkdownRenderContext)
+  const insideLink = useContext(InsideLinkContext)
+  return <TimelineImage src={src} alt={alt} baseDirectory={baseDirectory} insideLink={insideLink} />
+}
+
 /** Module-level stable component map: prevents unmount/remount flash when `streaming` toggles false. */
 const MARKDOWN_COMPONENTS: Components = {
   code: MarkdownCode,
@@ -304,9 +311,7 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   th: ({ children: ch }: ComponentPropsWithoutRef<'th'>) => <th>{ch}</th>,
   td: ({ children: ch }: ComponentPropsWithoutRef<'td'>) => <td>{ch}</td>,
-  img: ({ src, alt }: ComponentPropsWithoutRef<'img'>) => (
-    <img src={src} alt={alt} className="my-2.5 max-w-full rounded-lg border border-border/45" />
-  ),
+  img: MarkdownImage,
   blockquote: ({ children: ch }: ComponentPropsWithoutRef<'blockquote'>) => (
     <blockquote>{ch}</blockquote>
   ),

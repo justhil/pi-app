@@ -10,6 +10,9 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { syntaxHighlight } from '@renderer/lib/syntax-highlight'
 import { FileText } from '@renderer/components/icons'
+import { openTimelineFile as open, revealTimelineFile as reveal } from './open-timeline-file'
+import { MarkdownLink } from './markdown-link'
+import { useImagePreview } from './use-image-preview'
 import { renderNativeToolPreview } from './tool-previews'
 import { TreeToolCard } from './tree-tool-card'
 import { applyToolCardFields } from '@extension-compat/json-path'
@@ -81,20 +84,9 @@ function collectAssets(details: Record<string, unknown> | null | undefined, out:
 
 function InlineImage({ path, workspaceRoot, enabled }: { path: string; workspaceRoot: string | null; enabled: boolean }) {
   const { t } = useTranslation()
-  const [src, setSrc] = useState<string | null>(null)
-  const [err, setErr] = useState(false)
-  useEffect(() => {
-    if (!enabled || !path || !workspaceRoot) { setSrc(null); setErr(false); return }
-    let cancelled = false
-    ipcClient.invoke('shell.readImagePreview', { workspaceRoot, path }).then((res) => {
-      if (cancelled) return
-      if (res?.ok && res.dataUrl) setSrc(res.dataUrl)
-      else setErr(true)
-    }).catch(() => { if (!cancelled) setErr(true) })
-    return () => { cancelled = true }
-  }, [path, workspaceRoot, enabled])
+  const src = useImagePreview(workspaceRoot, enabled ? path : null)
   if (!enabled) return null
-  if (err) return <div className="text-[10px] text-muted-foreground/50">{t('timeline:toolPreviewUnavailable')}</div>
+  if (src === null) return <div className="text-[10px] text-muted-foreground/50">{t('timeline:toolPreviewUnavailable')}</div>
   if (!src) return <div className="h-24 animate-pulse rounded-md bg-muted/40" />
   return <img src={src} alt="" className="max-h-48 max-w-full rounded-md border border-border/50 object-contain" />
 }
@@ -114,8 +106,6 @@ const MediaTemplate: ToolCardComponent = ({ item }) => {
     ipcClient.invoke('adapter.config.get', { adapterId: item.toolName || '' }).then(() => setShowInline(true)).catch(() => setShowInline(true))
   }, [item.toolName])
 
-  const open = (p: string) => ipcClient.invoke('shell.openPath', { path: p }).catch(() => {})
-  const reveal = (p: string) => ipcClient.invoke('shell.showItemInFolder', { path: p }).catch(() => {})
   const textSummary = extractText(item.toolOutput || '')
   const previewPath = assets.find((a) => a.path)?.path
 
@@ -128,7 +118,7 @@ const MediaTemplate: ToolCardComponent = ({ item }) => {
       {assets.map((a, i) => (
         <div key={i} className="flex flex-wrap items-center gap-2 text-[11px]">
           {a.label && <span className="text-muted-foreground">{a.label}</span>}
-          {a.url && <a href={a.url} target="_blank" rel="noreferrer" className="font-mono text-primary hover:underline">{a.url}</a>}
+          {a.url && <MarkdownLink href={a.url} className="font-mono text-primary hover:underline">{a.url}</MarkdownLink>}
           {a.path && (
             <>
               <span className="font-mono text-muted-foreground truncate max-w-[240px]" title={a.path}>{a.name || a.path}</span>
@@ -229,8 +219,6 @@ const DefaultTemplate: ToolCardComponent = ({ item }) => {
   const details = item.toolDetails as { paths?: string[]; format?: string } | null | undefined
   const detailPaths: string[] = Array.isArray(details?.paths) ? details.paths : []
   const isExportTool = detailPaths.length > 0 && (item.toolName === 'preview_export' || item.toolName === 'studio_export_pdf' || item.toolName === 'studio_export_html')
-  const open = (p: string) => ipcClient.invoke('shell.openPath', { path: p }).catch(() => {})
-  const reveal = (p: string) => ipcClient.invoke('shell.showItemInFolder', { path: p }).catch(() => {})
   const out = item.toolOutput || ''
   const textSummary = extractText(out)
 

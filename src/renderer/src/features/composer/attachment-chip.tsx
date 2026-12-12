@@ -3,7 +3,7 @@ import { X } from '@renderer/components/icons'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
 import { getAttachmentIcon, type AttachmentMeta } from './attachments'
-import { ipcClient } from '@renderer/lib/ipc-client'
+import { openTimelineFile } from '@renderer/features/timeline/open-timeline-file'
 import { DelayedTooltip, hideAllDelayedTooltips } from './delayed-tooltip'
 
 function AttachmentChipImpl({
@@ -29,14 +29,7 @@ function AttachmentChipImpl({
   const isLineRef = attachment.kind === 'line-ref'
   const isThumb = attachment.kind === 'image' && !!previewSrc
   const handleOpen = () => {
-    if (isLineRef) {
-      // Open file in Files panel when possible
-      void import('@renderer/lib/open-workspace-path').then(({ openWorkspaceRelativePath }) => {
-        openWorkspaceRelativePath(attachment.path)
-      })
-      return
-    }
-    void ipcClient.invoke('shell.openPath', { path: attachment.path })
+    void openTimelineFile(attachment.path, attachment.line)
   }
 
   const tooltip = isLineRef
@@ -93,6 +86,14 @@ function AttachmentChipImpl({
         (openable || isLineRef) && 'cursor-pointer',
         className,
       )}
+      role={openable || isLineRef ? 'button' : undefined}
+      tabIndex={openable || isLineRef ? 0 : undefined}
+      onKeyDown={openable || isLineRef ? (event) => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault()
+          handleOpen()
+        }
+      } : undefined}
       onClick={openable || isLineRef ? handleOpen : undefined}
     >
       <Icon className={cn('h-3.5 w-3.5 shrink-0 opacity-65', isLineRef && 'text-primary/80')} strokeWidth={2} />

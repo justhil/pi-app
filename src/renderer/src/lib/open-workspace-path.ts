@@ -5,13 +5,24 @@ import { normalizeWslWindowsPath, windowsPathToWsl, wslWindowsPathDistro } from 
 const SOURCE_LOCATION_SUFFIX = /(\.[^/\\:?#]+):(\d+)(?::\d+)?(?=[?#]|$)/
 
 export function localFileLineFromHref(href: string): number | undefined {
-  const line = Number(href.trim().match(SOURCE_LOCATION_SUFFIX)?.[2])
+  const value = href.trim()
+  const line = Number(value.match(SOURCE_LOCATION_SUFFIX)?.[2] ?? value.match(/#L(\d+)(?:-L?\d+)?$/i)?.[1])
   return Number.isSafeInteger(line) && line > 0 ? line : undefined
+}
+
+/** UNC links can initiate network access. Only reuse an already open share. */
+export function outsideWorkspaceShare(path: string, workspaceRoot: string | null) {
+  const normalized = path.replace(/\\/g, '/').toLowerCase()
+  if (!normalized.startsWith('//')) return false
+  const share = normalized.match(/^\/\/[^/]+\/[^/]+(?=\/|$)/)?.[0]
+  const root = (workspaceRoot ?? '').replace(/\\/g, '/').toLowerCase()
+  return !share || (root !== share && !root.startsWith(share + '/'))
 }
 
 /** Decode local Markdown destinations without treating web or executable URLs as files. */
 export function localFilePathFromHref(href: string, baseDirectory?: string | null): string | null {
-  let raw = href.trim()
+  // micromark percent-encodes the backslash after a Windows drive letter.
+  let raw = href.trim().replace(/^([a-z]:)%5c/i, '$1\\')
   if (!raw || /[\u0000-\u001f\u007f]/.test(raw) || raw.startsWith('#') || raw.startsWith('?')) return null
   // Source citations append :line[:column]; encoded colons still belong to the filename.
   raw = raw.replace(SOURCE_LOCATION_SUFFIX, '$1')

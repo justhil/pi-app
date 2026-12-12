@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
 import { AttachmentChip } from '@renderer/features/composer/attachment-chip'
-import type { AttachmentMeta, Segment } from '@renderer/features/composer/attachments'
+import { basenameOf, getAttachmentKind, type Segment } from '@renderer/features/composer/attachments'
+import { MarkdownLink } from './markdown-link'
 import { ClipboardImageChip } from './clipboard-image-chip'
 import { enrichPlainTextWithPaths } from './markdown-inline-paths'
 import { anchorViewportBeforeCollapse } from './collapse-scroll-anchor'
@@ -14,6 +15,38 @@ export const USER_MESSAGE_FOLD_CHARS = 520
 const FENCE_RE = /```([\w-]*)\r?\n([\s\S]*?)```/g
 const INLINE_CODE_RE = /`([^`\r\n]+)`/g
 
+// JSONL history can carry just the serialized prompt. Recover the composer's @file,
+// @"path with spaces", @path:line and bare clipboard paths only outside code.
+const REFERENCE = /(?:^|(?<=[\s（(：:，。；]))(?:@"([^"\r\n]+)"|@([^\s"<>]+)|((?:[a-z]:)?[/\\][^\s"<>]*[/\\]pi-clipboard-[^/\\\s"<>]+\.[a-z0-9]+)|https?:\/\/[^\s<>"，。！？；）]+)/gi
+
+function renderProse(text: string): ReactNode {
+  const parts: ReactNode[] = []
+  let last = 0
+  for (const match of text.matchAll(REFERENCE)) {
+    const start = match.index ?? 0
+    const path = match[1] || match[2] || match[3]
+    if (match[2] && !/\.[\w-]+(?::\d+(?:-\d+)?)?$/.test(path)) continue
+    if (start > last) parts.push(<Fragment key={'text' + last}>{enrichPlainTextWithPaths(text.slice(last, start))}</Fragment>)
+    last = start + match[0].length
+    if (!path) {
+      const url = match[0].replace(/[.,;!?]+$/, '')
+      last = start + url.length
+      parts.push(<MarkdownLink key={start} href={url} className="text-primary hover:underline">{url}</MarkdownLink>)
+      continue
+    }
+    const location = /:(\d+)(?:-\d+)?$/.exec(path)
+    const file = location ? path.slice(0, location.index) : path
+    const name = basenameOf(file)
+    const kind = location ? 'line-ref' : getAttachmentKind(name)
+    parts.push(kind === 'image'
+      ? <ClipboardImageChip key={start} path={file} name={name} />
+      : <AttachmentChip key={start} attachment={{ path: file, name: name + (location?.[0] ?? ''), kind, line: location ? Number(location[1]) : undefined }} openable />)
+  }
+  if (!parts.length) return enrichPlainTextWithPaths(text)
+  if (last < text.length) parts.push(<Fragment key={'text' + last}>{enrichPlainTextWithPaths(text.slice(last))}</Fragment>)
+  return parts
+}
+
 function renderInlineCodeAndPaths(text: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = []
   let cursor = 0
@@ -23,7 +56,7 @@ function renderInlineCodeAndPaths(text: string, keyPrefix: string): ReactNode[] 
     if (start > cursor) {
       nodes.push(
         <Fragment key={`${keyPrefix}-t-${idx++}`}>
-          {enrichPlainTextWithPaths(text.slice(cursor, start))}
+          {renderProse(text.slice(cursor, start))}
         </Fragment>,
       )
     }
@@ -37,16 +70,16 @@ function renderInlineCodeAndPaths(text: string, keyPrefix: string): ReactNode[] 
   if (cursor < text.length) {
     nodes.push(
       <Fragment key={`${keyPrefix}-t-${idx++}`}>
-        {enrichPlainTextWithPaths(text.slice(cursor))}
+        {renderProse(text.slice(cursor))}
       </Fragment>,
     )
   }
-  return nodes.length > 0 ? nodes : [enrichPlainTextWithPaths(text)]
+  return nodes.length > 0 ? nodes : [renderProse(text)]
 }
 
 export function renderFormattedUserText(text: string, keyPrefix = 'u'): ReactNode {
   if (!text.includes('`')) {
-    return enrichPlainTextWithPaths(text)
+    return renderProse(text)
   }
   const parts: ReactNode[] = []
   let cursor = 0
@@ -103,7 +136,7 @@ export function UserMessageBubble({
           if (s.type === 'clipboard-image') {
             return <ClipboardImageChip key={i} path={s.path} name={s.name} className="mx-0.5" />
           }
-          const attachment = s.attachment as AttachmentMeta
+          const attachment = s.attachment
           if (attachment.kind === 'image') {
             return (
               <ClipboardImageChip

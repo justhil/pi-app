@@ -4,7 +4,8 @@ import { ChevronDown, FileCode2 } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { showRightPanelTab } from '@renderer/stores/right-dock-store'
-import { openReviewSessionForPath, openWorkspaceRelativePath } from '@renderer/lib/open-workspace-path'
+import { openReviewSessionForPath } from '@renderer/lib/open-workspace-path'
+import { openTimelineFile } from './open-timeline-file'
 import type { TimelineDisplayItem } from './timeline-display-items'
 import {
   buildTurnActivitySummary,
@@ -57,7 +58,7 @@ function FileChangeRow({ file }: { file: TurnFileStat }) {
     <button
       type="button"
       className="group flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--bg-hover)]"
-      onClick={() => openWorkspaceRelativePath(file.path)}
+      onClick={() => void openTimelineFile(file.path)}
       onContextMenu={(event) => {
         event.preventDefault()
         openReviewPanel(file.path)

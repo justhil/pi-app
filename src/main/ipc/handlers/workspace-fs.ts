@@ -1,5 +1,6 @@
-import { open, stat } from 'node:fs/promises'
-import { extname } from 'path'
+import { lstat, open, realpath, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, extname, isAbsolute, relative, resolve } from 'node:path'
 import { shell } from 'electron'
 import { workspaceFsCreate, workspaceFsListDir, workspaceFsReadText, workspaceFsRename, resolvePathUnderWorkspace } from '../../workspace-fs'
 import { workspaceFsSearch } from '../../workspace-file-search'
@@ -27,16 +28,36 @@ function shellPath(input: string): string {
   return runtime.mode === 'wsl' ? wslPathToWindows(runtime.distro, input) : input
 }
 
+// Agent output may live directly under the OS temp directory. Never trust a second
+// renderer-supplied root, or return arbitrary temporary files renamed as pictures.
+function rasterMatches(ext: string, bytes: Buffer): boolean {
+  if (ext === '.png') return bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+  if (ext === '.jpg' || ext === '.jpeg') return bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+  if (ext === '.gif') return /^GIF8[79]a$/.test(bytes.toString('latin1', 0, 6))
+  if (ext === '.webp') return bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP'
+  if (ext === '.bmp') return bytes.toString('latin1', 0, 2) === 'BM'
+  return false
+}
+
 async function resolveImagePreviewPath(req: { workspaceRoot: string; path: string }): Promise<
-  | { ok: true; abs: string }
+  | { ok: true; abs: string; temporary?: boolean }
   | { ok: false; error: string }
 > {
   const pathInput = String(req.path || '')
   const root = String(req.workspaceRoot || '').trim()
   if (!root) return { ok: false, error: 'missing_root' }
+  const outside = { ok: false, error: 'outside_workspace' } as const
+  if (/^[/\\]{2}/.test(pathInput) && !/^[/\\]{2}/.test(root)) return outside
   const resolved = await resolvePathUnderWorkspace(root, pathInput)
-  if (!resolved.ok) return { ok: false, error: resolved.error }
-  return { ok: true, abs: resolved.abs }
+  if (resolved.ok || resolved.error !== 'outside_workspace') return resolved
+  if (!isAbsolute(pathInput) || /^[/\\]{2}/.test(pathInput) || !/\.(png|jpe?g|gif|webp|bmp)$/i.test(pathInput) ||
+      basename(pathInput).includes(':') || relative(tmpdir(), dirname(resolve(pathInput))) !== '') return outside
+  const info = await lstat(pathInput).catch(() => null)
+  if (!info?.isFile() || info.nlink !== 1) return outside
+  const canonical = await realpath(pathInput).catch(() => null)
+  const temp = await realpath(tmpdir()).catch(() => null)
+  if (!temp || !canonical || dirname(canonical) !== temp) return outside
+  return { ok: true, abs: canonical, temporary: true }
 }
 
 /** Read at most `maxBytes`; null when the file holds more (e.g. it grew after the size check). */
@@ -157,7 +178,7 @@ export function registerWorkspaceFsHandlers(): void {
     try {
       if (!st.isFile() || st.size > IMAGE_PREVIEW_MAX_BYTES) return { ok: false, error: 'too_large' }
       const ext = extname(p).toLowerCase()
-      const mime =
+      const mime = ext === '.bmp' ? 'image/bmp' :
         ext === '.png'
           ? 'image/png'
           : ext === '.jpg' || ext === '.jpeg'
@@ -171,6 +192,7 @@ export function registerWorkspaceFsHandlers(): void {
                   : 'application/octet-stream'
       const buf = await readBoundedFile(p, IMAGE_PREVIEW_MAX_BYTES)
       if (!buf) return { ok: false, error: 'too_large' }
+      if (resolved.temporary && !rasterMatches(ext, buf)) return { ok: false, error: 'not_image' }
       const dataUrl = `data:${mime};base64,${buf.toString('base64')}`
       return { ok: true, dataUrl, mimeType: mime }
     } catch (e) {

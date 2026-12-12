@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MarkdownView from '../markdown-view'
+import { UserMessageBubble } from '../user-message-content'
 import { WorkspaceFilesPanel } from '@renderer/features/workspace-files/workspace-files-panel'
 import { FilePreviewRouter } from '@renderer/features/workspace-files/file-preview-router'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -259,9 +260,71 @@ describe('Markdown file links', () => {
     render(<MarkdownView>{'[website](https://example.com/report.md) [unsafe](javascript:alert%281%29)'}</MarkdownView>)
     expect(screen.getByRole('link', { name: 'website' })).toHaveAttribute('target', '_blank')
     expect(screen.getByText('unsafe')).toHaveAttribute('href', '')
-    fireEvent.click(screen.getByRole('link', { name: 'website' }))
-    expect(ipcClient.invoke).not.toHaveBeenCalled()
+    expect(fireEvent.click(screen.getByRole('link', { name: 'website' }))).toBe(false)
+    expect(fireEvent.click(screen.getByText('unsafe'))).toBe(false)
+    expect(ipcClient.invoke).toHaveBeenCalledExactlyOnceWith('shell.openExternal', { url: 'https://example.com/report.md' })
     expect(useUIStore.getState().workspaceFileToOpen).toBeNull()
+  })
+
+  it('keeps adjacent prose locations clickable and reports missing workspaces', () => {
+    useUIStore.setState({ currentWorkspace: 'D:/work' })
+    render(<MarkdownView>{'[three](src/three.ts#L28-L32)'}</MarkdownView>)
+    fireEvent.click(screen.getByRole('link', { name: 'three' }))
+    expect(useUIStore.getState().workspaceFileToOpen).toMatchObject({ rel: 'src/three.ts', line: 28 })
+    render(<MarkdownView>{'see src/one.ts:37 src/two.ts'}</MarkdownView>)
+    fireEvent.click(screen.getByRole('button', { name: 'src/one.ts:37' }))
+    expect(useUIStore.getState().workspaceFileToOpen).toMatchObject({ rel: 'src/one.ts', line: 37 })
+    act(() => useUIStore.setState({ currentWorkspace: null }))
+    fireEvent.click(screen.getByRole('button', { name: 'src/two.ts' }))
+    expect(toast.error).toHaveBeenCalledOnce()
+    expect(ipcClient.invoke).not.toHaveBeenCalled()
+  })
+
+  it('offers copying a web URL when the system cannot open it', async () => {
+    const text = '说明：https://example.com/docs?id=2。'
+    render(<UserMessageBubble rawText={text} segments={[{ type: 'text', text }]} />)
+    vi.mocked(ipcClient.invoke).mockRejectedValueOnce(new Error('unavailable'))
+    await act(async () => fireEvent.click(screen.getByRole('link')))
+    expect(ipcClient.invoke).toHaveBeenCalledWith('shell.openExternal', { url: 'https://example.com/docs?id=2' })
+    const action = vi.mocked(toast.error).mock.calls[0]?.[1]?.action
+    if (!action || typeof action !== 'object' || !('onClick' in action)) throw new Error('missing copy action')
+    await act(async () => { Reflect.apply(action.onClick, action, []) })
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://example.com/docs?id=2')
+  })
+
+  it('does not send a foreign file share to the OS from a local conversation', () => {
+    useUIStore.setState({ currentWorkspace: 'D:/work' })
+    render(<MarkdownView>{'[report](file://server/share/report.pdf)'}</MarkdownView>)
+    fireEvent.click(screen.getByRole('link'))
+    expect(ipcClient.invoke).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledOnce()
+  })
+
+  it('recovers quoted attachments, pasted pictures and web links from a text-only history entry', async () => {
+    vi.mocked(ipcClient.invoke).mockResolvedValue({ ok: true, dataUrl: 'data:image/png;base64,iVBORw0KGgo=' })
+    const text = '请看 @"D:/导出/产品 报告.pdf" C:/temp/pi-clipboard-3f2a.png https://example.com/doc。'
+    render(<UserMessageBubble rawText={text} segments={[{ type: 'text', text }]} />)
+    expect(await screen.findByRole('img')).toHaveAttribute('alt', 'pi-clipboard-3f2a.png')
+    expect(screen.getByRole('button', { name: '产品 报告.pdf' })).toBeInTheDocument()
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://example.com/doc')
+  })
+
+  it('keeps attachment line numbers and offers reveal when a document has no file association', async () => {
+    useUIStore.setState({ currentWorkspace: 'D:/work' })
+    render(<UserMessageBubble rawText="" segments={[
+      { type: 'file', attachment: { kind: 'line-ref', path: 'src/main.ts', name: 'main.ts:37', line: 37 } },
+      { type: 'file', attachment: { kind: 'doc', path: '图 纸.docx', name: '图 纸.docx' } },
+    ]} />)
+    await act(async () => fireEvent.click(screen.getByText('main.ts:37')))
+    expect(useUIStore.getState().workspaceFileToOpen).toMatchObject({ rel: 'src/main.ts', line: 37 })
+    vi.mocked(ipcClient.invoke).mockResolvedValueOnce({ ok: false, error: 'no association' })
+    await act(async () => fireEvent.click(screen.getByText('图 纸.docx')))
+    expect(ipcClient.invoke).toHaveBeenCalledWith('shell.openPath', { path: 'D:/work/图 纸.docx' })
+    expect(toast.error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ action: expect.objectContaining({ onClick: expect.any(Function) }) }))
+    const action = vi.mocked(toast.error).mock.calls[0]?.[1]?.action
+    if (!action || typeof action !== 'object' || !('onClick' in action)) throw new Error('missing reveal action')
+    await act(async () => { Reflect.apply(action.onClick, action, []) })
+    expect(ipcClient.invoke).toHaveBeenLastCalledWith('shell.showItemInFolder', { path: 'D:/work/图 纸.docx' })
   })
 
   it('offers opening, opening with the default app, revealing, and copying from a keyboard accessible menu', async () => {
@@ -373,7 +436,9 @@ describe('Markdown file links', () => {
       else vi.mocked(ipcClient.invoke).mockResolvedValueOnce({ ok: false })
       fireEvent.contextMenu(screen.getByRole('link'))
       await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: action })) })
-      expect(toast.error).toHaveBeenLastCalledWith('Could not open path')
+      if (action === 'Open file') {
+        expect(toast.error).toHaveBeenLastCalledWith('Could not open path', expect.objectContaining({ description: '/home/user/other/report.md' }))
+      } else expect(toast.error).toHaveBeenLastCalledWith('Could not open path')
     }
     expect(toast.error).toHaveBeenCalledTimes(2)
   })
