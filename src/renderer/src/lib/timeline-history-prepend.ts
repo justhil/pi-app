@@ -46,6 +46,7 @@ export async function prependOlderTimelinePage(
   if (
     !isSessionNavigationCurrent(navToken) ||
     !sessionFilesEqual(store.historySessionFile, sessionFile) ||
+    store.historyLoadedCount !== effectiveOffset ||
     getSessionHydrateEpoch(sessionFile) !== hydrateEpoch
   ) {
     return { ...page, cancelled: true }
@@ -63,12 +64,20 @@ export async function prependOlderTimelinePage(
   let addedSource = page.sourceCount
   if (page.items.length > 0) {
     const merged = mergePrependedHistoryItems(page.items, store.timelineItems)
-    timelineItems = projectTimelineItems(merged.items) as TimelineItem[]
-    // If every row in the page already existed in the store, advance loaded count
-    // at most by what wasn't already covered (avoid inflating offset on overlap).
     if (merged.addedCount === 0) {
-      addedSource = 0
-    } else if (merged.addedCount < page.items.length) {
+      // A cached live prefix can already contain this entire page. Advance only when
+      // its persisted rows match the exact positions immediately before the cursor.
+      const start = store.timelineItems.length - effectiveOffset - page.sourceCount
+      const covered = start >= 0 && page.sourceCount === page.items.length && page.items.every((row, i) => {
+        const current = store.timelineItems[start + i]
+        return !!row.sessionEntryId && row.sessionEntryId === current?.sessionEntryId &&
+          row.type === current.type && row.toolCallId === current.toolCallId
+      })
+      if (covered) useUIStore.setState({ historyLoadedCount: effectiveOffset + page.sourceCount })
+      return { ...page, cancelled: true }
+    }
+    timelineItems = projectTimelineItems(merged.items) as TimelineItem[]
+    if (merged.addedCount < page.items.length) {
       addedSource = Math.max(merged.addedCount, page.sourceCount - (page.items.length - merged.addedCount))
     }
   }

@@ -54,6 +54,12 @@ export async function fetchTimelineHistoryPage(
     const req = fetchPage(sessionFile, offset, limit)
       .then((page) => {
         if (!page.error && page.items.length > 0) {
+          // A page can contain large tool results. TTL alone never evicts unvisited sessions.
+          olderPageCache.delete(key)
+          if (olderPageCache.size >= 12) {
+            const oldest = olderPageCache.keys().next().value
+            if (oldest) olderPageCache.delete(oldest)
+          }
           olderPageCache.set(key, { page, at: Date.now() })
         }
         return page

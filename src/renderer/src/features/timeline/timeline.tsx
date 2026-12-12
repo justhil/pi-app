@@ -57,6 +57,7 @@ import {
 } from './timeline-bottom-anchor'
 import { TimelineBottomAnchorButton } from './timeline-bottom-anchor-button'
 import {
+  budgetedTailRows,
   nextTurnWindowStep,
   rowsForTurns,
   splitTimelineRenderSegments,
@@ -564,30 +565,30 @@ export function Timeline() {
   const timelineMaxAutoExpandedTools = useUIStore((s) => s.timelineMaxAutoExpandedTools)
   const { t } = useTranslation()
 
-  // Virtualization by user turns: render everything inside the last N user turns (setting,
-  // default 10) and reveal N more on scroll up — a turn is never cut in the middle, however
-  // many tool calls it has. The window belongs to one session (after vastsa/pi-desktop D261):
-  // a switch first commits a small tail so the destination paints fast, then grows to the
-  // steady window after paint; a window grown in the previous session never carries over.
+  // Turns alone are unbounded (one question can involve hundreds of tools). Keep
+  // a second row budget for the initial paint and increase it on explicit reveals.
   const PAGE_TURNS = useUIStore((s) => s.timelineVisibleTurns)
   const FIRST_PAINT_TURNS = Math.min(2, PAGE_TURNS)
-  const [windowState, setWindowState] = useState<{ sessionFile: string | null; count: number }>(() => ({
-    sessionFile: historySessionFile ?? null,
-    count: PAGE_TURNS,
-  }))
+  const firstRows = 18
+  const steadyRows = 48
   const windowSessionFile = historySessionFile ?? null
-  const windowTurns =
-    windowState.sessionFile === windowSessionFile ? windowState.count : FIRST_PAINT_TURNS
+  const [windowState, setWindowState] = useState(() => ({
+    sessionFile: windowSessionFile, count: FIRST_PAINT_TURNS, rows: firstRows,
+  }))
+  const sameWindow = windowState.sessionFile === windowSessionFile
+  const windowTurns = sameWindow ? windowState.count : FIRST_PAINT_TURNS
+  const rowBudget = sameWindow ? windowState.rows : firstRows
   const windowSessionRef = useRef(windowSessionFile)
   windowSessionRef.current = windowSessionFile
-  const setWindowTurns = useCallback((update: number | ((turns: number) => number)) => {
+  const setWindowTurns = useCallback((update: number | ((turns: number) => number), target?: number | 'reset') => {
+    const sessionFile = windowSessionRef.current
     setWindowState((previous) => {
-      const sessionFile = windowSessionRef.current
-      const base = previous.sessionFile === sessionFile ? previous.count : FIRST_PAINT_TURNS
+      const same = previous.sessionFile === sessionFile
+      const base = same ? previous.count : FIRST_PAINT_TURNS
+      const baseRows = same ? previous.rows : firstRows
       const count = typeof update === 'function' ? update(base) : update
-      return previous.sessionFile === sessionFile && previous.count === count
-        ? previous
-        : { sessionFile, count }
+      const rows = target === 'reset' ? firstRows : Math.max(baseRows, target ?? baseRows + 56)
+      return same && previous.count === count && previous.rows === rows ? previous : { sessionFile, count, rows }
     })
   }, [FIRST_PAINT_TURNS])
   const prevHistoryRef = useRef<TimelineItem[]>([])
@@ -601,7 +602,13 @@ export function Timeline() {
     return raw
   }, [items, streamingAssistantId, agentRunning])
   /** Rows of history the turn window covers (what the row-based reveal/jump logic works in). */
-  const renderCount = useMemo(() => rowsForTurns(segments.history, windowTurns), [segments.history, windowTurns])
+  const requestedRows = useMemo(() => rowsForTurns(segments.history, windowTurns), [segments.history, windowTurns])
+  const renderCount = useMemo(() => {
+    if (rowBudget > steadyRows) return Math.min(rowBudget, requestedRows)
+    const cap = Math.max(0, rowBudget - segments.liveHead.length)
+    return budgetedTailRows(segments.history, requestedRows, cap, rowBudget === firstRows ? 8_000 : 14_000,
+      rowBudget === steadyRows && segments.liveHead.length === 0)
+  }, [requestedRows, rowBudget, segments.history, segments.liveHead.length])
   const containerRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -732,7 +739,7 @@ export function Timeline() {
     }
     if (plan.kind === 'scroll') {
       const needed = turnsForRows(all, plan.requiredRenderCount)
-      setWindowTurns((turns) => Math.max(turns, needed))
+      setWindowTurns((turns) => Math.max(turns, needed), Math.max(steadyRows + 1, plan.requiredRenderCount))
       return
     }
     if (plan.kind === 'load') {
@@ -857,11 +864,12 @@ export function Timeline() {
     if (grow && canRevealInMemory) {
       const maxStep = st.timelineVisibleTurns
       const targetTurns = nextTurnWindowStep(segs.history, windowTurnsRef.current, maxStep)
-      const revealedRows = rowsForTurns(segs.history, targetTurns)
+      const nextBudget = Math.max(rowBudget, current) + 56
+      const revealedRows = Math.min(nextBudget, rowsForTurns(segs.history, targetTurns))
       const hitBufferCeiling = revealedRows >= segs.history.length
-      if (!canFetchDisk || !hitBufferCeiling) {
+      if (!canFetchDisk || !hitBufferCeiling || current < requestedRows) {
         pendingAnchorRef.current = captureViewportAnchor(el)
-        setWindowTurns(targetTurns)
+        setWindowTurns(targetTurns, nextBudget)
         if (canFetchDisk && segs.history.length - revealedRows <= 36) {
           prefetchTimelineHistoryPage(st.historySessionFile!, st.historyLoadedCount)
         }
@@ -898,7 +906,7 @@ export function Timeline() {
             const maxStep = latest.timelineVisibleTurns
             // Batched in the same tick as `useUIStore.setState` so prepend + window growth
             // land in ONE single atomic React commit (zero anchor wipe / zero jump).
-            setWindowTurns((turns) => nextTurnWindowStep(nextSegs.history, turns, maxStep))
+            setWindowTurns((turns) => nextTurnWindowStep(nextSegs.history, turns, maxStep), Math.max(rowBudget, current) + 56)
           }
         },
       })
@@ -912,14 +920,7 @@ export function Timeline() {
             pendingAnchorRef.current = null
             return
           }
-          if (!older.length) {
-            // Empty page: unlock and stop pretending more disk history exists.
-            pendingAnchorRef.current = null
-            const latest = useUIStore.getState()
-            if (latest.historyLoadedCount < latest.historyTotalCount) {
-              useUIStore.setState({ historyLoadedCount: latest.historyTotalCount })
-            }
-          }
+          if (!older.length) pendingAnchorRef.current = null
         })
         .catch((error) => {
           if (!stillCurrent()) return
@@ -928,7 +929,7 @@ export function Timeline() {
         })
         .finally(() => { if (loadSeq === olderLoadSeqRef.current) setFetchingOlder(false) })
     }
-  }, [fetchingOlder, setWindowTurns])
+  }, [fetchingOlder, rowBudget, requestedRows, setWindowTurns])
 
   const historyWindow = useMemo(
     () => sliceHistoryForViewport(segments.history, renderCount),
@@ -965,7 +966,7 @@ export function Timeline() {
   // older messages are prepended (that changes items[0].id and must not reset).
   const prevSessionFileRef = useRef<string | null>(null)
   useEffect(() => {
-    setWindowTurns(FIRST_PAINT_TURNS)
+    setWindowTurns(FIRST_PAINT_TURNS, 'reset')
     pendingAnchorRef.current = null
     clearSettleGuard()
     olderLoadSeqRef.current += 1
@@ -982,9 +983,9 @@ export function Timeline() {
       setViewTarget(null)
     }
     followLiveRef.current = true
-    requestAnimationFrame(() => {
+    const bottomFrame = requestAnimationFrame(() => {
       const el = scrollRef.current
-      if (el) scheduleTimelineScrollToBottom(el)
+      if (el && followLiveRef.current) scheduleTimelineScrollToBottom(el)
     })
     // Grow to the steady window once the small first commit has painted; anchor the viewport so
     // rows added above do not move what the user is looking at.
@@ -992,27 +993,31 @@ export function Timeline() {
       growFrame = requestAnimationFrame(() => {
         const el = scrollRef.current
         if (el) pendingAnchorRef.current = captureViewportAnchor(el)
-        setWindowTurns((turns) => Math.max(turns, useUIStore.getState().timelineVisibleTurns))
+        setWindowTurns((turns) => Math.max(turns, useUIStore.getState().timelineVisibleTurns), steadyRows)
       })
     })
-    return () => cancelAnimationFrame(growFrame)
+    return () => {
+      cancelAnimationFrame(bottomFrame)
+      cancelAnimationFrame(growFrame)
+    }
   }, [historySessionFile, followLiveRef, setWindowTurns, clearSettleGuard])
 
-  // Fill: when the window asks for more turns than the loaded history holds and the disk
-  // has more, fetch older pages without growing the window again (initial load included).
-  // Yields to view jumps and session loads (they fetch history themselves; two concurrent
-  // prepends would duplicate rows) and re-checks one frame later before fetching.
+  // Auto-fill only an actually underfilled viewport, at most once per navigation.
+  // A duplicate/error response must not start an effect → cache → render loop.
+  const autoFilledRef = useRef(false)
+  useEffect(() => { autoFilledRef.current = false }, [historySessionFile])
   useEffect(() => {
-    if (fetchingOlder || historyLoading || viewTarget || !historySessionFile || historyLoadedCount >= historyTotalCount) return
-    let loadedTurns = 0
-    for (const it of items) if (it.type === 'user-message') loadedTurns++
-    if (loadedTurns >= windowTurns) return
+    if (autoFilledRef.current || fetchingOlder || historyLoading || viewTarget || !historySessionFile ||
+        historyLoadedCount >= historyTotalCount || items.length >= steadyRows || rowBudget < steadyRows) return
     const frame = requestAnimationFrame(() => {
-      if (viewLoadRef.current) return
+      const el = scrollRef.current
+      if (!el || !el.clientHeight || el.scrollHeight > el.clientHeight || viewLoadRef.current || autoFilledRef.current) return
+      if (rowsForTurns(items, windowTurns) < items.length) return
+      autoFilledRef.current = true
       loadMoreHistory(false)
     })
     return () => cancelAnimationFrame(frame)
-  }, [fetchingOlder, historyLoading, viewTarget, historySessionFile, historyLoadedCount, historyTotalCount, items, windowTurns, loadMoreHistory])
+  }, [fetchingOlder, historyLoading, viewTarget, historySessionFile, historyLoadedCount, historyTotalCount, items, windowTurns, rowBudget, loadMoreHistory])
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current
@@ -1038,7 +1043,7 @@ export function Timeline() {
     }
 
     // Skip reveal/fetch work unless the viewport is near the older-history threshold.
-    if (el.scrollTop >= TIMELINE_LOAD_OLDER_SCROLL_TOP_PX) return
+    if (el.scrollTop >= TIMELINE_LOAD_OLDER_SCROLL_TOP_PX || (el.clientHeight > 0 && el.scrollHeight <= el.clientHeight)) return
     const segs = splitTimelineRenderSegments(storeState.timelineItems, {
       streamingAssistantId: storeState.streamingAssistantId,
       agentRunning: storeState.runState.status === 'running',
@@ -1349,6 +1354,7 @@ export function Timeline() {
               showMessageActions: isLeadLast || isLeadMidProse,
               floatingMessageActions: isLeadMidProse,
               midTurnProse: isLeadMidProse,
+              allowBootPlaceholder: isSessionTurnLive && turnGroups.length === 0 && i === leading.length - 1,
             })}
           </Fragment>
         )

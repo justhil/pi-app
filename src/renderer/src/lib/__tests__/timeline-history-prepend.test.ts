@@ -102,6 +102,17 @@ describe('timeline dedupe and prepend guard', () => {
     expect(res.items.map((r) => r.sessionEntryId)).toEqual(['u1', 'a1', 'u2', 'a2'])
   })
 
+  it('does not recommit a fully duplicated page or claim unverified older rows', async () => {
+    const rows: TimelineItem[] = [{ id: 'same', type: 'user-message', text: 'question', sessionEntryId: 'same', timestamp: 1 }]
+    useUIStore.setState({ timelineItems: rows, historyLoadedCount: 1, historyTotalCount: 4 })
+    fetchOlderMock.mockResolvedValue({ items: rows, sourceCount: 1, totalCount: 4 })
+    const onBeforeCommit = vi.fn()
+    await prependOlderTimelinePage('/sessions/s1.jsonl', 1, 1, { onBeforeCommit })
+    expect(onBeforeCommit).not.toHaveBeenCalled()
+    expect(useUIStore.getState().timelineItems).toBe(rows)
+    expect(useUIStore.getState().historyLoadedCount).toBe(1)
+  })
+
   it('waits for in-flight hydrate and skips stale overlapping prepend on cached instant switch', async () => {
     const sessionFile = '/sessions/cached.jsonl'
     useUIStore.setState({

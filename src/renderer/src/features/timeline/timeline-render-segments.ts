@@ -4,7 +4,7 @@ const DEFAULT_LIVE_TAIL_MAX = 32
 
 /**
  * Split displayed timeline into stable history vs live tail (Paseo head/tail render model lite).
- * While streaming, the current turn (from last user message) stays fully mounted.
+ * Keep the active tail together, but put the older part of a giant turn in pageable history.
  */
 export function splitTimelineRenderSegments(
   items: TimelineItem[],
@@ -16,7 +16,7 @@ export function splitTimelineRenderSegments(
   }
 
   let liveStart = Math.max(0, items.length - DEFAULT_LIVE_TAIL_MAX)
-  for (let i = items.length - 1; i >= 0; i--) {
+  for (let i = items.length - 1; i >= liveStart; i--) {
     if (items[i].type === 'user-message') {
       liveStart = i
       break
@@ -26,6 +26,28 @@ export function splitTimelineRenderSegments(
     history: items.slice(0, liveStart),
     liveHead: items.slice(liveStart),
   }
+}
+
+/** A single dense Markdown response can cost more than dozens of collapsed tools.
+ * Budget whole rows; never split Markdown, and always keep the newest row. */
+export function budgetedTailRows(items: TimelineItem[], requested: number, maxRows: number, maxChars: number, settled = false): number {
+  let chars = 0
+  let cost = 0
+  let wholeTurn = 0
+  let inCluster = false
+  // Settled, consecutive tools share a single display row. Keep ordinary turns
+  // whole when they fit, but bound even a single huge collapsed cluster.
+  const limit = Math.min(items.length, requested, settled ? maxRows * 8 : maxRows)
+  for (let n = 0; n < limit; n++) {
+    const item = items[items.length - 1 - n]
+    const collapsed = settled && item.type === 'tool-call' && item.toolPhase === 'end'
+    if (!collapsed || !inCluster) cost++
+    inCluster = collapsed
+    if (item.type === 'assistant-message') chars += item.text?.length ?? 0
+    if (n > 0 && (chars > maxChars || cost > maxRows)) return wholeTurn || n
+    if (item.type === 'user-message') wholeTurn = n + 1
+  }
+  return limit < requested && wholeTurn ? wholeTurn : limit
 }
 
 export function sliceHistoryForViewport(history: TimelineItem[], renderCount: number): TimelineItem[] {

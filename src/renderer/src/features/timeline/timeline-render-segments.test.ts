@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { rowsForTurns, splitTimelineRenderSegments, sliceHistoryForViewport, turnsForRows } from './timeline-render-segments'
+import { budgetedTailRows, rowsForTurns, splitTimelineRenderSegments, sliceHistoryForViewport, turnsForRows } from './timeline-render-segments'
 import type { TimelineItem } from '@renderer/stores/ui-store-types'
 
 describe('splitTimelineRenderSegments', () => {
+  it('bounds long live turns and dense Markdown without truncating any row', () => {
+    const rows: TimelineItem[] = Array.from({ length: 96 }, (_, n) => ({
+      id: String(n), type: n ? 'assistant-message' : 'user-message', text: 'x'.repeat(6000), timestamp: n,
+    }))
+    const { history, liveHead } = splitTimelineRenderSegments(rows, { streamingAssistantId: '95' })
+    expect(liveHead).toHaveLength(32)
+    expect([...history, ...liveHead]).toEqual(rows)
+    expect(budgetedTailRows(history, history.length, 18, 8000)).toBe(1)
+    expect(budgetedTailRows(history, history.length, 18, 100)).toBe(1)
+  })
+
   it('keeps live head from last user when streaming', () => {
     const items: TimelineItem[] = [
       { id: '1', type: 'assistant-message', text: 'old', timestamp: 1 },

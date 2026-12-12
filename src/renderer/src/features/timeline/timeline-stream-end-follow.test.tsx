@@ -170,6 +170,23 @@ describe('stream end + session switch-back follow behavior', () => {
     expect(target?.dataset?.itemId).toBe('entry-60')
   })
 
+  it('bounds the initial mount of a long turn, then reveals older rows on demand', async () => {
+    const rows = [message(1, 'user'), ...Array.from({ length: 120 }, (_, i) => message(i + 2, 'assistant'))]
+    useUIStore.setState(baseState({ timelineItems: rows, historyLoadedCount: rows.length, historyTotalCount: 900 }))
+    const view = render(<Timeline />)
+    const pane = mockScrollPane(6000, 800)
+    await flushRaf()
+    await flushRaf()
+    expect(ipcClient.invoke).not.toHaveBeenCalledWith('session.getMessages', expect.anything())
+    expect(view.container.querySelector('[data-item-id="item-40"]')).toBeNull()
+    expect(view.container.querySelector('[data-item-id="item-121"]')).not.toBeNull()
+    pane.scrollTop = 50
+    fireEvent.scroll(pane)
+    await flushRaf()
+    expect(view.container.querySelector('[data-item-id="item-40"]')).not.toBeNull()
+    expect(useUIStore.getState().timelineItems).toHaveLength(121)
+  })
+
   it('keeps the viewport position when older history finishes loading while the user scrolled', async () => {
     useUIStore.setState(
       baseState({
