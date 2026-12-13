@@ -326,17 +326,29 @@ function scanExtDir(dir: string, source: 'project' | 'global', results: Extensio
 
     if (sourceFile && existsSync(sourceFile)) {
       try {
-        parseExtensionSource(readFileSync(sourceFile, 'utf-8'), result)
         if (isDir) {
           const pkg = readPackageJson(extPath)
           if (pkg?.name) result.name = String(pkg.name)
           if (pkg?.description) result.description = String(pkg.description)
           if (pkg?.version) result.version = String(pkg.version)
         }
+        parseExtensionSource(readFileSync(sourceFile, 'utf-8'), result)
       } catch (e) { result.loadError = String(e) }
     }
     results.push(result)
   }
+}
+
+/** The SDK resolves the concrete project install root (including git and local packages). */
+export function probeProjectPackage(pkgDir: string, source: string, cwd: string): ExtensionProbeResult | null {
+  const pkg = readPackageJson(pkgDir)
+  const parsed = parsePackageSource(source)
+  if (!pkg || !parsed) return null
+  CURRENT_CWD = cwd
+  KNOWN_TOOLS = { ...v2ToolMap(cwd) }
+  const probe = buildPackageProbeResult(pkgDir, pkg, parsed.name, undefined)
+  if (!probe) return null
+  return { ...probe, id: 'project-package:' + source, piScope: 'project', inSettingsPackages: true, packageSource: source, packageRoot: pkgDir }
 }
 
 function scanPackages(agentDir: string, results: ExtensionProbeResult[]) {
@@ -372,6 +384,7 @@ function scanPackages(agentDir: string, results: ExtensionProbeResult[]) {
 
     const merged = buildPackageProbeResult(pkgDir, pkg, parsed.name, overrides)
     if (merged) {
+      merged.piScope = 'user'
       merged.inSettingsPackages = true
       merged.packageSource = sourceStr
       merged.packageRoot = pkgDir

@@ -1,22 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { resolveAdapterText, type AdapterJson } from '@extension-compat/adapter-schema'
-import { invalidateAdapterSnapshots, useAdapterCatalog } from '@renderer/lib/adapter-catalog'
+import type { ExtensionInfo } from '@shared/ipc-contract'
+import { invalidateRightPanelCatalog, loadNormalizedRightPanelPrefs } from '@renderer/lib/right-panel-runtime'
+import { loadAdapterCatalog, useAdapterCatalog } from '@renderer/lib/adapter-catalog'
 import { openSettingsToPage } from '@renderer/lib/agent-purge-store'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { useUIStore } from '@renderer/stores/ui-store'
-import {
-  isAdaptedPluginInstalled,
-  type InstalledExtensionItem,
-} from '@renderer/features/settings/adapted-extensions-installer'
+import { hasConfigPage } from './plugin-catalog'
 import { describeTransport } from '@renderer/features/settings/mcp-form'
 
-export type PluginCategory = 'all' | 'mcp' | 'skills' | 'extensions'
+export type PluginCategory = 'mcp' | 'skills' | 'extensions' | 'npm' | 'github' | 'diagnostics'
 
 export interface UnifiedPluginRow {
   uid: string
-  category: Exclude<PluginCategory, 'all'>
+  extension?: RawExt
+  category: 'extensions' | 'mcp' | 'skills'
   iconKind: 'mcp' | 'skill' | 'extension'
   skillIcon?: string
   title: string
@@ -30,20 +30,6 @@ export interface UnifiedPluginRow {
   onConfigure: () => void
 }
 
-export interface CuratedPluginCard {
-  id: string
-  title: string
-  description: string
-  /** Steps needed after installing (sign-in, key, setup command), when the plugin has any. */
-  setup?: string
-  metaLine: string
-  installed: boolean
-  installing: boolean
-  configurable: boolean
-  onInstall: () => void
-  onConfigure: () => void
-}
-
 interface RawSkill {
   key: string
   name: string
@@ -54,12 +40,7 @@ interface RawSkill {
   icon?: string
 }
 
-interface RawExt extends InstalledExtensionItem {
-  description?: string
-  piSync?: boolean
-  piEnabled?: boolean
-  enabled?: boolean
-}
+type RawExt = ExtensionInfo
 
 interface RawMcpRow {
   name: string
@@ -73,11 +54,7 @@ interface RawMcpStatus {
   state: string
 }
 
-function adapterHasConfig(adapter?: AdapterJson): boolean {
-  const c = adapter?.config
-  if (!c) return false
-  return Boolean(c.customRenderer || (c.sections && c.sections.length > 0) || c.configFile || c.piSettingsKey)
-}
+
 
 function mapMcpDot(state?: string): 'ok' | 'warn' | 'err' | undefined {
   if (state === 'connected') return 'ok'
@@ -126,11 +103,11 @@ function mapExtensionRows(
   onConfigAdapter: (id: string) => void,
 ): UnifiedPluginRow[] {
   return extensions.map((ext) => {
-    const uid = `ext:${ext.id}`
+    const uid = extensionKey(ext)
     const adapter = ext.adapterId ? adapterMap.get(ext.adapterId) : undefined
     const localized = adapter ? resolveAdapterText(adapter, lang) : null
     return {
-      uid,
+      uid, extension: ext,
       category: 'extensions',
       iconKind: 'extension',
       title: localized?.displayName || ext.name || ext.id,
@@ -141,7 +118,7 @@ function mapExtensionRows(
       busy: busyIds.has(uid),
       onToggle: ext.piSync ? (next) => onToggle(ext, next) : undefined,
       onConfigure: () => {
-        if (adapter && adapterHasConfig(adapter)) onConfigAdapter(adapter.id)
+        if (adapter && hasConfigPage(adapter)) onConfigAdapter(adapter.id)
         else openSettingsToPage('extensions')
       },
     }
@@ -175,37 +152,9 @@ function mapSkillRows(
   })
 }
 
-function mapCuratedCards(
-  adapters: readonly AdapterJson[],
-  extensions: readonly RawExt[],
-  lang: string,
-  installingId: string | null,
-  t: (k: string) => string,
-  onInstall: (adapter: AdapterJson, name: string) => void,
-  onConfigAdapter: (id: string) => void,
-): CuratedPluginCard[] {
-  return adapters
-    .filter((a) => a.kind !== 'desktop' && a.tier !== 'none' && Boolean(a.install?.source?.trim()))
-    .map((adapter) => {
-      const text = resolveAdapterText(adapter, lang)
-      const title = text.displayName || adapter.displayName || adapter.id
-      const configurable = adapterHasConfig(adapter)
-      return {
-        id: adapter.id,
-        title,
-        description: text.description || adapter.description || '',
-        setup: text.setup,
-        metaLine: `${t('common:pluginsHub.badgeAdapted')} · ${adapter.install!.source}`,
-        installed: isAdaptedPluginInstalled(adapter, extensions),
-        installing: installingId === adapter.id,
-        configurable,
-        onInstall: () => onInstall(adapter, title),
-        onConfigure: () => (configurable ? onConfigAdapter(adapter.id) : openSettingsToPage('extensions')),
-      }
-    })
-}
+const extensionKey = (ext: RawExt) => ['ext', ext.source, ext.id].join(':')
 
-export function usePluginsHubData() {
+export function usePluginsHubData(category: PluginCategory, scope: 'global' | 'project') {
   const { t, i18n } = useTranslation()
   const workspaceId = useUIStore((s) => s.currentWorkspace) || ''
   const requestExtensionConfig = useUIStore((s) => s.requestExtensionConfig)
@@ -217,6 +166,8 @@ export function usePluginsHubData() {
   const [mcpStatus, setMcpStatus] = useState<Record<string, RawMcpStatus>>({})
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set())
   const [installingId, setInstallingId] = useState<string | null>(null)
+  const generation = useRef(0)
+  const [probeState, setProbeState] = useState<'loading' | 'error' | 'ready'>('loading')
 
   const setBusy = useCallback((id: string, on: boolean) => {
     setBusyIds((prev) => {
@@ -228,26 +179,54 @@ export function usePluginsHubData() {
   }, [])
 
   const reloadAll = useCallback(async () => {
-    const [presRes, extRes, mcpRes] = await Promise.all([
-      ipcClient.invoke('settings.get', { key: 'skillPresentation' }).catch(() => null),
-      ipcClient.invoke('extensions.list', { workspaceId }).catch(() => null),
-      ipcClient.invoke('mcp.config.get').catch(() => null),
-    ])
-    setSkillPres((presRes?.settings?.skillPresentation || {}) as Record<string, { alias?: string; icon?: string }>)
-    setExtensions((extRes?.extensions || []) as RawExt[])
-    const servers = (mcpRes?.ok ? mcpRes.servers || [] : []) as RawMcpRow[]
-    setMcpRows(servers)
-    void ipcClient.invoke('skills.list').then((skRes) => {
-      setSkills((skRes?.skills || skRes?.candidates || []) as RawSkill[])
-    }).catch(() => {})
-    if (!servers.length) return
-    const st = await ipcClient.invoke('mcp.status').catch(() => null)
-    if (st?.ok && Array.isArray(st.servers)) {
-      setMcpStatus(Object.fromEntries((st.servers as RawMcpStatus[]).map((s) => [s.name, s])))
+    if ((useUIStore.getState().currentWorkspace || '') !== workspaceId) return
+    const request = ++generation.current
+    try {
+      if (category === 'skills') {
+        const [pres, result] = await Promise.all([
+          ipcClient.invoke('settings.get', { key: 'skillPresentation' }),
+          ipcClient.invoke('skills.list'),
+        ])
+        if (request !== generation.current) return
+        setSkillPres(pres?.settings?.skillPresentation || {})
+        setSkills(result?.skills ?? result?.candidates ?? [])
+      } else if (category === 'mcp') {
+        const result = await ipcClient.invoke('mcp.config.get')
+        if (request !== generation.current) return
+        if (!result?.ok) throw new Error(result?.error)
+        const servers: RawMcpRow[] = result.servers || []
+        setMcpRows(servers)
+        const st = servers.length ? await ipcClient.invoke('mcp.status').catch(() => null) : null
+        if (request !== generation.current) return
+        setMcpStatus(Object.fromEntries(((st?.servers ?? []) as RawMcpStatus[]).map(s => [s.name, s])))
+      } else if (category === 'extensions' || category === 'diagnostics') {
+        await loadAdapterCatalog(workspaceId)
+        if (request !== generation.current) return
+        const result = await ipcClient.invoke('extensions.list', { workspaceId })
+        if (request !== generation.current) return
+        if (!Array.isArray(result?.extensions)) throw new Error('extensions.list')
+        setExtensions(result.extensions)
+      }
+      setProbeState('ready')
+    } catch {
+      if (request === generation.current) setProbeState('error')
     }
-  }, [workspaceId])
+  }, [workspaceId, category])
 
-  useEffect(() => { void reloadAll() }, [reloadAll])
+  const revision = category === 'extensions' || category === 'diagnostics' ? catalog?.revision : undefined
+  useEffect(() => {
+    setProbeState('loading')
+    void reloadAll()
+    return () => { generation.current++ }
+  }, [reloadAll, revision])
+
+  const refreshPanels = useCallback(async () => {
+    if ((useUIStore.getState().currentWorkspace || '') !== workspaceId) return
+    invalidateRightPanelCatalog()
+    const { catalog, prefs, order } = await loadNormalizedRightPanelPrefs()
+    const ui = useUIStore.getState()
+    if ((ui.currentWorkspace || '') === workspaceId) ui.applyRightPanelRuntime(catalog, prefs, order)
+  }, [workspaceId])
 
   const runMutation = useCallback(async (uid: string, work: () => Promise<{ ok?: boolean; error?: string } | null>) => {
     setBusy(uid, true)
@@ -255,37 +234,46 @@ export function usePluginsHubData() {
       const res = await work()
       if (res && res.ok === false) toast.error(String(res.error || t('common:saveFailed')))
       await reloadAll()
+      if (uid.startsWith('ext:')) await refreshPanels()
+    } catch {
+      toast.error(t('common:saveFailed'))
     } finally {
       setBusy(uid, false)
     }
-  }, [reloadAll, setBusy, t])
+  }, [reloadAll, refreshPanels, setBusy, t])
 
   const installCurated = useCallback(async (adapter: AdapterJson, displayName: string) => {
     if (installingId) return
     setInstallingId(adapter.id)
     try {
-      const res = await ipcClient.invoke('extensions.install', { adapterId: adapter.id, scope: 'global', ...(workspaceId ? { workspaceId } : {}) })
+      const res = await ipcClient.invoke('extensions.install', { adapterId: adapter.id, scope, ...(workspaceId ? { workspaceId } : {}) })
       if (!res?.ok) { toast.error(`${displayName}: ${res?.error || t('common:operationFailed')}`); return }
-      toast.success(t('settings:extensions.installSuccess', { name: displayName }))
-      invalidateAdapterSnapshots()
-      await reloadAll()
+      toast.success(displayName + ' · ' + t('common:pluginsHub.installed'))
+      await loadAdapterCatalog(workspaceId, true)
+      await Promise.all([reloadAll(), refreshPanels()])
+    } catch {
+      toast.error(t('settings:extensions.installFailed'))
     } finally {
       setInstallingId(null)
     }
-  }, [installingId, reloadAll, t, workspaceId])
+  }, [installingId, scope, refreshPanels, reloadAll, t, workspaceId])
 
   const adapterMap = useMemo(() => new Map((catalog?.adapters ?? []).map((a) => [a.id, a])), [catalog?.adapters])
 
   const installedRows = useMemo(() => [
     ...mapMcpRows(mcpRows, mcpStatus, busyIds, t, (r, v) => void runMutation(`mcp:${r.name}`, () => ipcClient.invoke('mcp.server.patch', { name: r.name, target: r.override ? 'override' : r.scope, enabled: v }))),
-    ...mapExtensionRows(extensions, adapterMap, i18n.language, busyIds, t, (e, v) => void runMutation(`ext:${e.id}`, () => ipcClient.invoke('extensions.setEnabled', { extensionId: e.id, enabled: v })), requestExtensionConfig),
+    ...mapExtensionRows(extensions, adapterMap, i18n.language, busyIds, t, (e, v) => void runMutation(extensionKey(e), () => ipcClient.invoke('extensions.setEnabled', { extensionId: e.id, source: e.source, workspaceId, enabled: v })), requestExtensionConfig),
     ...mapSkillRows(skills, skillPres, busyIds, t, (s, v) => void runMutation(`skill:${s.key}`, () => ipcClient.invoke('skills.applyOverrides', { changes: [{ key: s.key, enabled: v }] }))),
-  ], [adapterMap, busyIds, extensions, i18n.language, mcpRows, mcpStatus, requestExtensionConfig, runMutation, skillPres, skills, t])
+  ], [workspaceId, adapterMap, busyIds, extensions, i18n.language, mcpRows, mcpStatus, requestExtensionConfig, runMutation, skillPres, skills, t])
 
-  const curatedCards = useMemo(
-    () => mapCuratedCards(catalog?.adapters ?? [], extensions, i18n.language, installingId, t, (a, n) => void installCurated(a, n), requestExtensionConfig),
-    [catalog?.adapters, extensions, i18n.language, installCurated, installingId, requestExtensionConfig, t],
-  )
+  const refresh = useCallback(async () => {
+    setProbeState('loading')
+    try {
+      await loadAdapterCatalog(workspaceId, true)
+      await Promise.all([reloadAll(), refreshPanels()])
+    } catch { setProbeState('error') }
+  }, [workspaceId, refreshPanels, reloadAll])
 
-  return { installedRows, curatedCards, reloadAll }
+  return { installedRows, installCurated, refresh, catalog, probeState, installingId }
+
 }

@@ -1,245 +1,129 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  ArrowRight,
-  Cable,
-  ChevronDown,
-  MoreHorizontal,
-  Plug,
-  Puzzle,
-  Search,
-  Sparkles,
-  X,
-} from '@renderer/components/icons'
+import { ChevronRight, PanelRight, Plus, Puzzle, RefreshCw, Search, Settings, X } from '@renderer/components/icons'
 import { OverlayScrollHost } from '@renderer/components/ui/overlay-scrollbar'
 import { openSettingsToPage } from '@renderer/lib/agent-purge-store'
-import { cn } from '@renderer/lib/utils'
-import { CuratedIntegrationItem, InstalledPluginItem } from './plugins-hub-items'
+import { useUIStore } from '@renderer/stores/ui-store'
+import { InstalledPluginItem } from './plugins-hub-items'
 import { PluginsNpmSection } from './plugins-hub-npm-section'
 import { PluginsGitHubAccount } from './plugins-github-account'
 import { usePluginsHubData, type PluginCategory } from './use-plugins-hub-data'
+import { buildPluginEntries, deriveCapabilities, type PluginGroup } from './plugin-catalog'
+import { extensionScope, PluginDetail } from './plugin-detail'
+import './plugins-hub.css'
 
-function AddDropdownMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { t } = useTranslation()
-  if (!open) return null
-  const actions = [
-    { icon: Plug, label: t('common:pluginsHub.addMcp'), page: 'mcp' },
-    { icon: Sparkles, label: t('common:pluginsHub.manageSkills'), page: 'skills' },
-    { icon: Puzzle, label: t('common:pluginsHub.manageExtensions'), page: 'extensions' },
-    { icon: Cable, label: t('common:pluginsHub.manageAdapters'), page: 'adapters' },
-  ]
-  return (
-    <div
-      role="menu"
-      className="overlay-panel absolute right-0 top-full z-50 mt-1.5 w-[210px] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
-    >
-      {actions.map((act) => (
-        <button
-          key={act.page}
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            onClose()
-            openSettingsToPage(act.page)
-          }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] text-foreground/90 transition-colors hover:bg-[var(--bg-hover)] hover:text-foreground"
-        >
-          <act.icon className="h-3.5 w-3.5 shrink-0 opacity-75" />
-          <span>{act.label}</span>
-        </button>
-      ))}
-    </div>
-  )
-}
-
-function PluginsSearchInput({ query, onChange }: { query: string; onChange: (q: string) => void }) {
-  const { t } = useTranslation()
-  return (
-    <div className="relative min-w-[200px] flex-1">
-      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground-secondary/55" />
-      <input
-        type="search"
-        value={query}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={t('common:pluginsHub.searchPlaceholder')}
-        aria-label={t('common:pluginsHub.searchPlaceholder')}
-        className="h-8 w-full rounded-full border border-border/65 bg-foreground/[0.03] pl-9 pr-8 text-[12.5px] text-foreground outline-none transition-colors placeholder:text-foreground-secondary/50 focus:border-border"
-      />
-      {query ? (
-        <button
-          type="button"
-          onClick={() => onChange('')}
-          aria-label={t('common:sidebar.clearSearch')}
-          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-foreground-secondary hover:text-foreground"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      ) : null}
-    </div>
-  )
-}
-
-function PluginsToolbar({
-  query,
-  category,
-  onQueryChange,
-  onCategoryChange,
-}: {
-  query: string
-  category: PluginCategory
-  onQueryChange: (q: string) => void
-  onCategoryChange: (c: PluginCategory) => void
-}) {
-  const { t } = useTranslation()
-  const [addOpen, setAddOpen] = useState(false)
-  const addRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!addOpen) return
-    const onDown = (e: MouseEvent) => {
-      if (addRef.current && !addRef.current.contains(e.target as Node)) setAddOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
-  }, [addOpen])
-  const filters: { key: PluginCategory; label: string }[] = [
-    { key: 'all', label: t('common:pluginsHub.filterAll') },
-    { key: 'mcp', label: t('common:pluginsHub.filterMcp') },
-    { key: 'skills', label: t('common:pluginsHub.filterSkills') },
-    { key: 'extensions', label: t('common:pluginsHub.filterExtensions') },
-  ]
-  return (
-    <div className="mt-5 flex flex-wrap items-center gap-2.5">
-      <PluginsSearchInput query={query} onChange={onQueryChange} />
-      <div className="flex items-center rounded-full border border-border/55 bg-foreground/[0.03] p-0.5">
-        {filters.map((f) => (
-          <button
-            key={f.key}
-            type="button"
-            aria-pressed={category === f.key}
-            onClick={() => onCategoryChange(f.key)}
-            className={cn(
-              'h-7 rounded-full px-3 text-[12px] transition-colors',
-              category === f.key ? 'bg-foreground/[0.12] font-medium text-foreground' : 'text-foreground-secondary hover:text-foreground',
-            )}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
-      <div ref={addRef} className="relative">
-        <button
-          type="button"
-          aria-expanded={addOpen}
-          onClick={() => setAddOpen((v) => !v)}
-          className="inline-flex h-8 items-center gap-1 rounded-full bg-foreground px-3.5 text-[12.5px] font-medium text-background transition-opacity hover:opacity-90"
-        >
-          <span>{t('common:pluginsHub.add')}</span>
-          <ChevronDown className={cn('h-3.5 w-3.5 transition-transform', addOpen && 'rotate-180')} />
-        </button>
-        <AddDropdownMenu open={addOpen} onClose={() => setAddOpen(false)} />
-      </div>
-    </div>
-  )
-}
+const groups: PluginGroup[] = ['standalone', 'installed', 'available']
+const filters = ['all', 'installed', 'available', 'standalone'] as const
+const extras = ['skills', 'mcp', 'npm', 'github', 'diagnostics'] as const
 
 export function PluginsHubPage() {
-  const { t } = useTranslation()
-  const { installedRows, curatedCards, reloadAll } = usePluginsHubData()
+  const workspace = useUIStore(s => s.currentWorkspace) || ''
+  return <PluginDirectory key={workspace} workspace={workspace} />
+}
+
+function PluginDirectory({ workspace }: { workspace: string }) {
+  const { t, i18n } = useTranslation()
+  const [category, setCategory] = useState<PluginCategory>('extensions')
+  const [filter, setFilter] = useState<PluginGroup | 'all'>('all')
+  const [scope, setScope] = useState<'global' | 'project'>('global')
   const [query, setQuery] = useState('')
-  const [category, setCategory] = useState<PluginCategory>('all')
-  const [showAllInstalled, setShowAllInstalled] = useState(false)
-  const [showAllCurated, setShowAllCurated] = useState(false)
-
-  const q = query.trim().toLowerCase()
-  const filteredInstalled = useMemo(
-    () =>
-      installedRows.filter(
-        (r) =>
-          (category === 'all' || r.category === category) &&
-          (!q || `${r.title} ${r.subtitle} ${r.badge}`.toLowerCase().includes(q)),
-      ),
-    [category, installedRows, q],
-  )
-  const filteredCurated = useMemo(
-    () =>
-      category !== 'all' && category !== 'extensions'
-        ? []
-        : curatedCards.filter((c) => !q || `${c.title} ${c.description} ${c.metaLine}`.toLowerCase().includes(q)),
-    [category, curatedCards, q],
-  )
-
-  const visibleInstalled = showAllInstalled || q || category !== 'all' ? filteredInstalled : filteredInstalled.slice(0, 6)
-  const visibleCurated = showAllCurated || q ? filteredCurated : filteredCurated.slice(0, 8)
-
-  return (
-    <OverlayScrollHost className="h-full min-h-0 flex-1 bg-[var(--chat-bg)]" scrollClassName="pb-12">
-      <div className="mx-auto w-full max-w-[920px] px-6 pt-7 sm:px-10" data-testid="plugins-hub-page">
-        <div className="flex items-center justify-between">
-          <h1 className="text-[22px] font-semibold tracking-tight text-foreground">{t('common:pluginsHub.title')}</h1>
-          <button
-            type="button"
-            onClick={() => openSettingsToPage('extensions')}
-            title={t('common:pluginsHub.manageExtensions')}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-foreground-secondary hover:bg-foreground/[0.06] hover:text-foreground"
-          >
-            <MoreHorizontal className="h-4 w-4" />
-          </button>
-        </div>
-
-        <PluginsToolbar query={query} category={category} onQueryChange={setQuery} onCategoryChange={setCategory} />
-
-        <section className="mt-8">
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-[13px] font-semibold text-foreground">{t('common:pluginsHub.yourPlugins')}</h2>
-            {!q && category === 'all' && filteredInstalled.length > 6 ? (
-              <button
-                type="button"
-                onClick={() => setShowAllInstalled((v) => !v)}
-                className="inline-flex items-center gap-1 text-[12px] text-foreground-secondary hover:text-foreground"
-              >
-                <span>{showAllInstalled ? t('common:pluginsHub.showLess') : t('common:pluginsHub.showAll')}</span>
-                <ArrowRight className="h-3 w-3" />
-              </button>
-            ) : null}
-          </div>
-          {visibleInstalled.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-border/50 px-4 py-6 text-center text-[12.5px] text-foreground-secondary/70">
-              {q ? t('common:pluginsHub.emptyMatch') : t('common:pluginsHub.emptyInstalled')}
-            </p>
-          ) : (
-            <div className="-mx-3 divide-y divide-border/30">
-              {visibleInstalled.map((row) => <InstalledPluginItem key={row.uid} row={row} />)}
-            </div>
-          )}
+  const [selected, setSelected] = useState('')
+  const { installedRows, installCurated, refresh, catalog, probeState, installingId } = usePluginsHubData(category, scope)
+  const entries = useMemo(() => buildPluginEntries(catalog?.adapters ?? [], installedRows, i18n.language), [catalog, installedRows, i18n.language])
+  const term = query.trim().toLowerCase()
+  const matches = entries.filter(item => !term || item.searchText.includes(term))
+  const filtered = matches.filter(item => filter === 'all' || item.group === filter)
+  const current = filtered.find(item => item.key === selected) ?? filtered[0]
+  const secondaryRows = installedRows.filter(row => row.category === category && [row.title, row.subtitle].join(' ').toLowerCase().includes(term))
+  const labels = {
+    all: t('common:pluginsHub.filterAll'), installed: t('common:pluginsHub.installed'),
+    available: t('common:workbench.available'), standalone: t('common:workbench.standalone'),
+    skills: t('common:pluginsHub.filterSkills'), mcp: t('common:pluginsHub.filterMcp'),
+    npm: 'npm', github: 'GitHub', diagnostics: t('common:workbench.diagnostics'),
+  }
+  function switchTo(next: PluginCategory, group: PluginGroup | 'all' = 'all') {
+    // The npm view sends its query to a registry. Never forward a local search into it.
+    if (category !== next) setQuery('')
+    setCategory(next)
+    setFilter(group)
+    setSelected('')
+  }
+  const search = <div className="workbench-search">
+    <Search className="size-3.5 shrink-0" />
+    <input type="search" aria-label={t('common:pluginsHub.searchPlaceholder')} value={query}
+      placeholder={category === 'extensions' ? t('settings:extensions.curatedSearchPlaceholder') : category === 'npm' ? t('common:pluginsHub.npmSection') : t('common:pluginsHub.searchPlaceholder')}
+      onChange={e => { setQuery(e.target.value); setSelected('') }} />
+    {query && <button type="button" className="workbench-icon" aria-label={t('common:sidebar.clearSearch')} onClick={() => setQuery('')}><X className="size-3.5" /></button>}
+  </div>
+  const empty = <p className="workbench-empty">{t('common:pluginsHub.emptyMatch')}</p>
+  return <div className="plugin-hub" data-testid="plugins-hub-page">
+    <header className="flex items-center gap-1.5">
+      <h1 className="mr-auto text-[22px] font-semibold tracking-tight">{t('common:pluginsHub.title')}</h1>
+      <span className="max-w-[45%] truncate text-xs text-muted-foreground" title={workspace}>{workspace.split(/[\\/]/).pop()}</span>
+      {category !== 'github' && category !== 'npm' && <button type="button" className="workbench-icon" disabled={probeState === 'loading'} onClick={() => void refresh()} title={t('common:refresh')} aria-label={t('common:refresh')}><RefreshCw className="size-3.5" /></button>}
+      <button type="button" className="workbench-icon" onClick={() => openSettingsToPage('extensions')} aria-label={t('common:pluginsHub.manageExtensions')} title={t('common:pluginsHub.manageExtensions')}><Settings className="size-4" /></button>
+    </header>
+    <nav className="plugin-filters" aria-label={t('common:pluginsHub.title')}>
+      {filters.map(group => <button type="button" key={group} aria-pressed={category === 'extensions' && group === filter} onClick={() => switchTo('extensions', group)}>
+        {labels[group]}{group !== 'all' && <span>{matches.filter(entry => entry.group === group).length}</span>}
+      </button>)}
+      {extras.map(key => <button type="button" key={key} aria-pressed={category === key} onClick={() => switchTo(key)}>
+        {labels[key]}{key === 'diagnostics' && !!catalog?.errors.length && <span className="text-destructive">{catalog.errors.length}</span>}
+      </button>)}
+    </nav>
+    {probeState === 'loading' ? <p role="status" className="workbench-empty">{t('common:loading')}</p>
+      : probeState === 'error' ? <div role="alert" className="workbench-error">{t('common:operationFailed')} <button type="button" className="workbench-button" onClick={() => void refresh()}>{t('common:reload')}</button></div>
+      : category === 'extensions' ? <div className="plugin-columns" data-detail={!!selected && current?.key === selected}>
+        <section className="plugin-list">
+          {search}
+          <OverlayScrollHost className="mt-2 flex-1">
+            {!filtered.length && empty}
+            {groups.map(group => {
+              const items = filtered.filter(entry => entry.group === group)
+              if (!items.length) return null
+              return <section key={group}>
+                <h2>{labels[group]}</h2>
+                {items.map(entry => {
+                  const ext = entry.row?.extension
+                  const Icon = group === 'standalone' ? PanelRight : Puzzle
+                  const caps = entry.adapter ? deriveCapabilities(entry.adapter, t) : []
+                  const summary = [ext && t(extensionScope(ext)), ext && !entry.row?.enabled && t('settings:extensions.piDisabled'),
+                    ext?.loadError && t('common:app.status.failed'), ...caps].filter(Boolean).join(' · ') || entry.description
+                  return <button type="button" className="plugin-row" key={entry.key} aria-current={entry === current} onClick={() => setSelected(entry.key)}>
+                    <Icon className="size-4 shrink-0" strokeWidth={1.6} />
+                    <span className="min-w-0 flex-1"><span className="block truncate text-[13px] font-medium text-foreground">{entry.title}</span>
+                      {summary && <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={summary}>{summary}</span>}</span>
+                    {group === 'available' ? <Plus className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+                  </button>
+                })}
+              </section>
+            })}
+          </OverlayScrollHost>
         </section>
-
-        {category === 'all' && (!q || 'github git'.includes(q) || q.includes('git')) ? <PluginsGitHubAccount /> : null}
-
-        {filteredCurated.length > 0 ? (
-          <section className="mt-9">
-            <div className="mb-2.5 flex items-center justify-between">
-              <h2 className="text-[13px] font-semibold text-foreground">{t('common:pluginsHub.curatedSection')}</h2>
-              {!q && filteredCurated.length > 8 ? (
-                <button
-                  type="button"
-                  onClick={() => setShowAllCurated((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[12px] text-foreground-secondary hover:text-foreground"
-                >
-                  <span>{showAllCurated ? t('common:pluginsHub.showLess') : t('common:pluginsHub.showAll')}</span>
-                  <ArrowRight className="h-3 w-3" />
-                </button>
-              ) : null}
-            </div>
-            <div className="-mx-3.5 grid grid-cols-1 gap-x-4 gap-y-1 md:grid-cols-2">
-              {visibleCurated.map((card) => <CuratedIntegrationItem key={card.id} card={card} />)}
-            </div>
-          </section>
-        ) : null}
-
-        {category === 'all' || category === 'extensions' ? (
-          <PluginsNpmSection query={query} onInstalled={() => void reloadAll()} />
-        ) : null}
-      </div>
-    </OverlayScrollHost>
-  )
+        {current && catalog && <OverlayScrollHost className="plugin-detail-scroll" key={current.key}>
+          <PluginDetail entry={current} catalog={catalog} scope={scope} onScopeChange={setScope} installingId={installingId} onInstall={installCurated} onBack={() => setSelected('')} />
+        </OverlayScrollHost>}
+      </div> : <OverlayScrollHost className="flex-1" scrollClassName="py-5" key={category}>
+        <div className="mx-auto max-w-[820px] px-1">
+          {category !== 'github' && <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div className="min-w-40 flex-1">{search}</div>
+            {(category === 'mcp' || category === 'skills') && <button type="button" className="workbench-button" onClick={() => openSettingsToPage(category)}>
+              {category === 'mcp' ? t('common:pluginsHub.addMcp') : t('common:pluginsHub.manageSkills')}
+            </button>}
+          </div>}
+          {category === 'github' ? <PluginsGitHubAccount />
+            : category === 'npm' ? <>{term.length < 2 && <p className="text-xs text-muted-foreground">{t('common:pluginsHub.npmSectionHint')}</p>}<PluginsNpmSection query={query} onInstalled={() => void refresh()} /></>
+            : category === 'diagnostics' ? <>
+              {catalog?.errors.map((err, index) => <p role="alert" key={index} className="workbench-error break-words">{err.adapterId} ({err.source}): {err.message}</p>)}
+              {catalog?.adapters.filter(a => [a.id, a.displayName, ...a.match.names ?? []].join(' ').toLowerCase().includes(term)).map(a => {
+                const bound = installedRows.filter(row => row.extension?.adapterId === a.id)
+                return <div className="plugin-attribute" key={a.id}>
+                  <code>{a.id}</code><span>{catalog.sources[a.id]} · {a.tier}</span>
+                  <span className="text-muted-foreground">{bound.map(row => row.extension?.id).join(', ') || (a.alwaysVisible || a.kind === 'desktop' ? labels.standalone : t('common:workbench.unmatched'))}</span>
+                </div>
+              })}
+            </> : secondaryRows.length ? secondaryRows.map(row => <InstalledPluginItem key={row.uid} row={row} />) : empty}
+        </div>
+      </OverlayScrollHost>}
+  </div>
 }

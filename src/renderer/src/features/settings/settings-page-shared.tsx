@@ -77,7 +77,7 @@ export function SettingRow({
           <span>{label}</span>
           {badge}
         </div>
-        {description && <div className="mt-0.5 max-w-xl text-[12px] leading-[1.55] text-foreground-secondary">{description}</div>}
+        {description && <div className="mt-0.5 max-w-xl [overflow-wrap:anywhere] text-[12px] leading-[1.55] text-foreground-secondary">{description}</div>}
       </div>
       <div role="group" aria-labelledby={labelId} className="settings-row-control min-w-0 shrink-0 sm:ml-6">{children}</div>
     </div>

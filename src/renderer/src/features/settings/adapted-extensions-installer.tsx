@@ -18,13 +18,8 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { useUIStore } from '@renderer/stores/ui-store'
 
-export interface InstalledExtensionItem {
-  id: string
-  name?: string
-  packageName?: string
-  adapterId?: string
-  registeredTools?: string[]
-}
+import { deriveCapabilities, hasConfigPage, isAdaptedPluginInstalled, type InstalledExtensionItem } from '../plugins/plugin-catalog'
+export { isAdaptedPluginInstalled, type InstalledExtensionItem } from '../plugins/plugin-catalog'
 
 const COMPAT_STYLES: Record<string, string> = {
   native: 'bg-green-500/10 text-green-600 dark:text-green-400',
@@ -48,66 +43,6 @@ function tierToCompatKey(tier: string): string {
   if (tier === 'partial') return 'basic'
   if (tier === 'headless') return 'headless'
   return 'blocked'
-}
-
-function extractSourcePackageName(source: string): string {
-  const s = source.trim()
-  if (s.startsWith('npm:')) {
-    const body = s.slice(4)
-    if (body.startsWith('@')) {
-      const secondAt = body.indexOf('@', 1)
-      return secondAt > 0 ? body.slice(0, secondAt) : body
-    }
-    const at = body.indexOf('@')
-    return at > 0 ? body.slice(0, at) : body
-  }
-  if (s.startsWith('git:')) {
-    const clean = s.slice(4).replace(/\.git$/i, '').replace(/#.*$/, '')
-    const segs = clean.split('/').filter(Boolean)
-    return segs[segs.length - 1] || clean
-  }
-  return s
-}
-
-function normalizePluginKey(raw: string): string {
-  const s = String(raw || '').trim().toLowerCase()
-  return s.startsWith('@') && s.includes('/') ? s.slice(s.indexOf('/') + 1) : s
-}
-
-export function isAdaptedPluginInstalled(
-  adapter: AdapterJson,
-  extensions: readonly InstalledExtensionItem[],
-): boolean {
-  const sourcePkg = adapter.install?.source ? extractSourcePackageName(adapter.install.source) : ''
-  const candidateIdentities = new Set(
-    [adapter.id, ...(adapter.match?.names ?? []), sourcePkg]
-      .filter(Boolean)
-      .map((name) => normalizePluginKey(name)),
-  )
-
-  for (const ext of extensions) {
-    if (ext.adapterId && ext.adapterId === adapter.id) return true
-    if (ext.packageName && candidateIdentities.has(normalizePluginKey(ext.packageName))) return true
-    if (ext.name && candidateIdentities.has(normalizePluginKey(ext.name))) return true
-  }
-  return false
-}
-
-function hasConfigPage(adapter: AdapterJson): boolean {
-  const c = adapter.config
-  if (!c) return false
-  return Boolean(c.customRenderer || (c.sections && c.sections.length > 0) || c.configFile || c.piSettingsKey)
-}
-
-function deriveCapabilities(adapter: AdapterJson, t: (key: string) => string): string[] {
-  const caps: string[] = []
-  if (adapter.interact) caps.push(t('settings:extensions.capInteract'))
-  if (adapter.statusBar) caps.push(t('settings:extensions.capStatusBar'))
-  if (adapter.widget) caps.push(t('settings:extensions.capWidget'))
-  if (adapter.sidePanel) caps.push(t('settings:extensions.capSidePanel'))
-  if (hasConfigPage(adapter)) caps.push(t('settings:extensions.capConfig'))
-  if (adapter.toolCard) caps.push(t('settings:extensions.capToolCard'))
-  return caps
 }
 
 export function AdaptedExtensionsInstaller({

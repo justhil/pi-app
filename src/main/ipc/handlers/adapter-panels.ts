@@ -5,7 +5,7 @@ import { workerManager } from '../../worker-manager'
 import { configStore } from '../../config-store'
 import { resolveSidePanelState } from '../../side-panel-registry'
 import { probeExtensionsShared } from '../../extension-probe-cache'
-import { prepareAdapterCatalog, onAdapterCatalogChanged, loadAdapterCatalog } from '../../../extension-compat/adapter-loader'
+import { prepareAdapterCatalog, onAdapterCatalogChanged } from '../../../extension-compat/adapter-loader'
 import { readAdapterConfig, writeAdapterConfig, runAdapterAction, fetchFieldOptions } from '../../../extension-compat/adapter-backend'
 import { listAdapterSidePanelMetas } from '../../../extension-compat/side-panel-catalog'
 import {
@@ -14,6 +14,15 @@ import {
   normalizeRightPanelPrefs,
   normalizeRightPanelOrder,
 } from '@shared/right-panels'
+
+async function activeAdapterPanels(cwd: string) {
+  const catalog = await prepareAdapterCatalog(cwd)
+  const needsInstalled = catalog.adapters.some((adapter) => adapter.sidePanel && adapter.kind !== 'desktop' && !adapter.alwaysVisible)
+  const probed = needsInstalled ? await probeExtensionsShared(cwd) : []
+  const names = probed.filter((probe) => probe.enabled && probe.inSettingsPackages !== false)
+    .flatMap((probe) => probe.packageName ? [probe.name, probe.packageName] : [probe.name])
+  return listAdapterSidePanelMetas(cwd, new Set(names))
+}
 
 export function registerAdapterPanelHandlers(): void {
   onAdapterCatalogChanged((catalog, workspaceId) => {
@@ -58,11 +67,7 @@ export function registerAdapterPanelHandlers(): void {
   registerHandler('ipc:rightPanels.catalog', async (req) => {
     await awaitWslVm()
     const cwd = req?.workspaceId ?? configStore.get('currentProject') ?? process.cwd()
-    await prepareAdapterCatalog(cwd)
-    const needsInstalled = loadAdapterCatalog(cwd).adapters.some((adapter) => adapter.sidePanel && adapter.kind !== 'desktop' && !adapter.alwaysVisible)
-    const probed = needsInstalled ? await probeExtensionsShared(cwd) : []
-    const installedNames = new Set(probed.filter((probe) => probe.enabled).flatMap((p) => [p.name, p.packageName].filter(Boolean) as string[]))
-    const adapterPanels = listAdapterSidePanelMetas(cwd, installedNames)
+    const adapterPanels = await activeAdapterPanels(cwd)
     const catalog = mergeRightPanelCatalog(adapterPanels)
     const stored = configStore.get('rightPanelPrefs')
     const prefs = normalizeRightPanelPrefs(stored, catalog)
@@ -79,11 +84,7 @@ export function registerAdapterPanelHandlers(): void {
   registerHandler('ipc:rightPanels.saveLayout', async (req) => {
     await awaitWslVm()
     const cwd = req?.workspaceId ?? configStore.get('currentProject') ?? process.cwd()
-    await prepareAdapterCatalog(cwd)
-    const needsInstalled = loadAdapterCatalog(cwd).adapters.some((adapter) => adapter.sidePanel && adapter.kind !== 'desktop' && !adapter.alwaysVisible)
-    const probed = needsInstalled ? await probeExtensionsShared(cwd) : []
-    const installedNames = new Set(probed.filter((probe) => probe.enabled).flatMap((p) => [p.name, p.packageName].filter(Boolean) as string[]))
-    const adapterPanels = listAdapterSidePanelMetas(cwd, installedNames)
+    const adapterPanels = await activeAdapterPanels(cwd)
     const catalog = mergeRightPanelCatalog(adapterPanels)
     const prefs = normalizeRightPanelPrefs(req?.prefs, catalog)
     const order = normalizeRightPanelOrder(req?.order, catalog)

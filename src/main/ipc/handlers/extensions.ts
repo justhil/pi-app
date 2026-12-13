@@ -38,13 +38,17 @@ export function registerExtensionHandlers(): void {
   })
 
   registerHandler('ipc:extensions.setEnabled', async (req) => {
-    const cwd = workerManager.cwd || configStore.get('currentProject') || process.cwd()
+    await awaitWslVm()
     const extensionId = String(req.extensionId || '')
     const enabled = req.enabled !== false
+    const requested = req.workspaceId ? authorizeProjectCwd(req.workspaceId) : null
+    if (requested && !requested.ok) return { ok: false, extensionId, enabled, error: requested.error }
+    const cwd = requested?.cwd || configStore.get('currentProject') || workerManager.cwd || process.cwd()
     const probes = await probeExtensionsShared(cwd)
     const { applyPiSyncToExtensionProbes } = await import('../../pi-extension-probe-sync.js')
     applyPiSyncToExtensionProbes(cwd, probes)
-    const ext = probes.find((p) => p.id === extensionId)
+    const candidates = probes.filter(p => p.id === extensionId && (!req.source || p.source === req.source))
+    const ext = candidates.length === 1 ? candidates[0] : null
     if (!ext?.toggleTarget) {
       return { ok: false, extensionId, enabled, error: mainLabel(getMainUiLanguage(), 'extensions.notSynced') }
     }
@@ -52,7 +56,7 @@ export function registerExtensionHandlers(): void {
     const r = setPiExtensionEnabled(cwd, ext.toggleTarget, enabled)
     invalidateExtensionProbeCache()
     if (!r.ok) return { ok: false, extensionId, enabled, error: r.error }
-    if (workerManager.isRunning) await workerManager.reloadResources().catch(() => {})
+    if (workerManager.isRunning) await workerManager.reloadResources(ext.piScope === 'project' ? cwd : undefined).catch(() => {})
     return { ok: true, extensionId, enabled, needsWorkerReload: true }
   })
 
@@ -143,7 +147,9 @@ export function registerExtensionHandlers(): void {
     async (req) =>
       runSerializedInstall(async () => {
         await awaitWslVm()
-        const cwd = req.workspaceId?.trim() || workerManager.cwd || configStore.get('currentProject') || process.cwd()
+        const requested = req.workspaceId?.trim() ? authorizeProjectCwd(req.workspaceId) : null
+        if (requested && !requested.ok) return { ok: false, error: requested.error }
+        const cwd = requested?.cwd || configStore.get('currentProject') || workerManager.cwd || process.cwd()
         const local = req.scope === 'project'
         if (local && !req.workspaceId?.trim() && !workerManager.cwd && !configStore.get('currentProject')) {
           return { ok: false, error: mainLabel(getMainUiLanguage(), 'extensions.noProject') }
@@ -165,7 +171,7 @@ export function registerExtensionHandlers(): void {
           invalidateExtensionProbeCache()
           invalidateAdapterCatalog()
           if (workerManager.isRunning) {
-            await workerManager.reloadResources().catch(() => {})
+            await workerManager.reloadResources(local ? cwd : undefined).catch(() => {})
           }
           return { ok: true, source }
         } catch (err) {

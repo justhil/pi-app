@@ -262,6 +262,10 @@ export interface ExtensionInfo {
   enabled: boolean
   compatibility: CompatibilityLevel
   source: 'global' | 'project' | 'package'
+  packageName?: string
+  piScope?: 'user' | 'project'
+  adapterId?: string
+  tuiOnly?: boolean
   registeredTools: string[]
   registeredCommands: string[]
   loadError?: string
@@ -274,7 +278,12 @@ export interface ExtensionInfo {
 }
 export interface ExtensionsListRequest { workspaceId?: string }
 export interface ExtensionsListResponse { extensions: ExtensionInfo[] }
-export interface ExtensionsSetEnabledRequest { extensionId: string; enabled: boolean }
+export interface ExtensionsSetEnabledRequest {
+  extensionId: string
+  enabled: boolean
+  workspaceId?: string
+  source?: ExtensionInfo['source']
+}
 export interface ExtensionsSetEnabledResponse { ok: boolean; extensionId: string; enabled: boolean; error?: string; needsWorkerReload?: boolean }
 
 // ── Registry ──

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
+import type { ExtensionInfo } from '@shared/ipc-contract'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
@@ -18,25 +19,7 @@ export function ExtensionsSettings() {
   const workspaceId = useUIStore((state) => state.currentWorkspace) || ''
   const adapterCatalog = useAdapterCatalog(workspaceId)
   const generation = useRef(0)
-  interface ExtRow {
-    id: string
-    name?: string
-    source?: string
-    description?: string
-    compatibility?: string
-    piSync?: boolean
-    piEnabled?: boolean
-    enabled?: boolean
-    inSettingsPackages?: boolean
-    workerLoadHint?: string
-    loadError?: string
-    registeredTools?: string[]
-    registeredCommands?: string[]
-    capabilitySource?: 'static' | 'runtime'
-    runtimeLoaded?: boolean
-    adapterId?: string
-    tuiOnly?: boolean
-  }
+  type ExtRow = ExtensionInfo
   type MissingPkg = { entry: string; repoFolder: string }
   const [extensions, setExtensions] = useState<ExtRow[]>([])
   const [runtimeTools, setRuntimeTools] = useState<Array<{ name?: string }>>([])
@@ -72,7 +55,7 @@ export function ExtensionsSettings() {
     const next = !(ext.piEnabled ?? ext.enabled)
     setTogglingId(ext.id)
     try {
-      const res = await ipcClient.invoke('extensions.setEnabled', { extensionId: ext.id, enabled: next })
+      const res = await ipcClient.invoke('extensions.setEnabled', { extensionId: ext.id, source: ext.source, workspaceId, enabled: next })
       if (!res?.ok) {
         toast.error(res?.error || t('common:saveFailed'))
         return
@@ -238,7 +221,7 @@ export function ExtensionsSettings() {
                       {COMPAT_LABELS[ext.compatibility ?? ''] || ext.compatibility}
                     </span>
                     <span className={cn(BADGE, ext.source === 'project' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}>
-                      {ext.source === 'package' ? t('settings:extensions.sourcePackage') : ext.source === 'project' ? t('settings:extensions.sourceProject') : t('settings:extensions.sourceGlobal')}
+                      {ext.piScope === 'project' ? t('settings:extensions.sourceProject') : ext.source === 'package' ? t('settings:extensions.sourcePackage') : ext.source === 'project' ? t('settings:extensions.sourceProject') : t('settings:extensions.sourceGlobal')}
                     </span>
                     {/* On/off is the switch's job; only an unsynced extension needs a word here. */}
                     {!ext.piSync ? (

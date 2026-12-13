@@ -155,24 +155,28 @@ export function applyPiSyncToExtensionProbes(cwd: string, probes: ExtensionProbe
         ext.piEnabled = ext.enabled
         continue
       }
-      const scope: 'project' | 'user' = 'user'
-      const settings = globalSettings
-      const entry = findPackageEntry(settings, ext.packageSource)
-      const overrides = entry?.extensions
+      const scope = ext.piScope ?? 'user'
+      const entry = findPackageEntry(scope === 'project' ? projectSettings : globalSettings, ext.packageSource)
+      if (!entry) {
+        ext.piSync = false
+        continue
+      }
+      const overrides = entry.extensions
       const pkg = readPackageJsonSafe(ext.packageRoot)
       if (!pkg) {
-        ext.piSync = true
+        ext.piSync = false
         ext.piEnabled = ext.enabled
         continue
       }
       const loadedPaths = collectLoadedExtensionRelPaths(ext.packageRoot, pkg, overrides)
       const togglePaths = collectPackageExtensionRelPaths(ext.packageRoot, pkg)
       const piEnabled = packageEnabledFromSettings(ext.packageRoot, pkg, overrides)
-      ext.piSync = true
+      ext.piSync = togglePaths.length > 0 || loadedPaths.length > 0
       ext.piScope = scope
       ext.piEnabled = piEnabled
       ext.enabled = piEnabled
-      ext.packageResourcePaths = loadedPaths
+      ext.packageResourcePaths ??= loadedPaths.map((file) => resolve(ext.packageRoot!, file))
+      if (!ext.piSync) continue
       ext.toggleTarget = {
         kind: 'package',
         scope,

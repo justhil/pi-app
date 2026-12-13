@@ -9,12 +9,13 @@ import { resolveAdapterText } from '@extension-compat/adapter-schema'
 import { useAdapterCatalog } from '@renderer/lib/adapter-catalog'
 import { SettingsPageHeader } from '@renderer/features/settings/settings-shell'
 
-export function ExtensionConfigSubpage({ extensionId }: { extensionId: string }) {
+export function ExtensionConfigSubpage({ extensionId, embedded = false }: { extensionId: string; embedded?: boolean }) {
   const { t, i18n } = useTranslation()
   const workspace = useUIStore((s) => s.currentWorkspace)
   const catalog = useAdapterCatalog(workspace || '')
   const loading = !catalog
-  const jsonAdapter = catalog?.adapters.find((adapter) => adapter.id === extensionId || adapter.match.names?.includes(extensionId)) ?? null
+  const jsonAdapter = catalog?.adapters.find(adapter => adapter.id === extensionId) ??
+    (embedded ? null : catalog?.adapters.find(adapter => adapter.match.names?.includes(extensionId))) ?? null
 
   if (loading) return <div className="text-sm text-muted-foreground/70">{t('common:loading')}</div>
 
@@ -50,7 +51,7 @@ export function ExtensionConfigSubpage({ extensionId }: { extensionId: string })
 
   return (
     <div className="space-y-4">
-      <SettingsPageHeader title={info.displayName} description={info.description} />
+      {!embedded && <SettingsPageHeader title={info.displayName} description={info.description} />}
 
       {jsonAdapter ? (
         CustomRenderer ? (
@@ -67,7 +68,7 @@ export function ExtensionConfigSubpage({ extensionId }: { extensionId: string })
         </div>
       )}
 
-      {info.tools.length > 0 && (
+      {!embedded && info.tools.length > 0 && (
         <div>
           <div className="mb-1.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground/50">{t('extension:registeredTools')}</div>
           <div className="flex flex-wrap gap-1">
@@ -78,7 +79,7 @@ export function ExtensionConfigSubpage({ extensionId }: { extensionId: string })
         </div>
       )}
 
-      {info.commands.length > 0 && (
+      {!embedded && info.commands.length > 0 && (
         <div>
           <div className="mb-1.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground/50">{t('extension:registeredCommands')}</div>
           <div className="flex flex-wrap gap-1">

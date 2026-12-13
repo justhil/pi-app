@@ -5,7 +5,7 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { ExtensionConfigSubpage } from '@renderer/features/extension-ui/extension-config-subpage'
 import { ModelsSettingsPanel } from '@renderer/features/settings/models-settings-panel'
 import { SlidersHorizontal, Palette, Cpu, Puzzle, Zap, MessageSquareText,
-  Bot, Cable, ChevronLeft, LayoutPanelLeft, Boxes, Search, X, Plug, Network, Smartphone, Terminal, type AppIconComponent, Activity } from '@renderer/components/icons'
+  Bot, ChevronLeft, LayoutPanelLeft, Boxes, Search, X, Plug, Network, Smartphone, Terminal, type AppIconComponent, Activity } from '@renderer/components/icons'
 import { SkillsSettingsPanel } from '@renderer/features/settings/skills-settings-panel'
 import { McpSettingsPanel } from '@renderer/features/settings/mcp-settings-panel'
 import { ModelRoutingPanel } from '@renderer/features/settings/model-routing-panel'
@@ -72,10 +72,19 @@ const NAV_GROUPS: NavGroup[] = [
       { key: 'prompts', icon: MessageSquareText },
       { key: 'extensions', icon: Puzzle },
       { key: 'mcp', icon: Plug },
-      { key: 'adapters', icon: Cable },
+
     ],
   },
 ]
+
+function AdapterDiagnostics() {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  return <details className="my-4 border-t border-border/60 py-3" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary className="cursor-pointer text-sm text-muted-foreground">{t('common:workbench.diagnostics')}</summary>
+    {open && <AdaptersSettings />}
+  </details>
+}
 
 const WIDE_PAGES: SettingsPage[] = ['appearance', 'rightPanels', 'pi', 'purge', 'models', 'skills', 'prompts', 'extensions', 'mcp', 'adapters', 'usage']
 
@@ -83,7 +92,7 @@ export function SettingsPage() {
   const { t } = useTranslation()
   const [page, setPage] = useState<SettingsPage>(() => {
     const pending = consumePendingSettingsPage()
-    return (pending as SettingsPage) || 'general'
+    return pending === 'adapters' ? 'extensions' : (pending as SettingsPage) || 'general'
   })
   const [settingsQuery, setSettingsQuery] = useState('')
   const [configExt, setConfigExt] = useState<string | null>(null)
@@ -98,7 +107,7 @@ export function SettingsPage() {
       const target = (ev as CustomEvent<{ page?: SettingsPage }>).detail?.page
       if (target) {
         setConfigExt(null)
-        setPage(target)
+        setPage(target === 'adapters' ? 'extensions' : target)
       }
     }
     window.addEventListener('pi-desktop:open-settings-page', onOpenPage)
@@ -109,7 +118,7 @@ export function SettingsPage() {
   useEffect(() => {
     if (pendingExtensionConfig) {
       setConfigExt(pendingExtensionConfig)
-      setPage('adapters')
+      setPage('extensions')
       requestExtensionConfig(null)
     }
   }, [pendingExtensionConfig, requestExtensionConfig])
@@ -168,7 +177,7 @@ export function SettingsPage() {
                 className="electron-no-drag chrome-icon-btn flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <ChevronLeft className="h-3 w-3" strokeWidth={2} />
-                {t('settings:adapters.backToAdapters')}
+                {t('common:pluginsHub.manageExtensions')}
               </button>
               <span className="text-base font-medium">{t('settings:adapters.configTitle', { id: configExt })}</span>
             </div>
@@ -189,10 +198,13 @@ export function SettingsPage() {
             {page === 'models' && <ModelsSettingsPanel />}
             {page === 'skills' && <SkillsSettingsPanel />}
             {page === 'prompts' && <PromptsSettingsPanel />}
-            {page === 'extensions' && <ExtensionsSettings />}
+            {page === 'extensions' && <>
+              <ExtensionsSettings />
+              <AdapterDiagnostics />
+            </>}
             {page === 'mcp' && <McpSettingsPanel />}
             {page === 'routing' && <ModelRoutingPanel />}
-            {page === 'adapters' && <AdaptersSettings />}
+
             {page === 'mobile' && <MobileSettingsPanel />}
             {page === 'ssh' && <SshSettingsPage />}
             {page === 'usage' && <UsageSettingsPanel />}
