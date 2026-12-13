@@ -20,7 +20,7 @@ export default defineConfig({
       'src/worker/**/*.test.ts',
       'packages/shared/**/*.test.ts',
       'src/browser-runtime/**/*.test.ts',
-      'src/extension-compat/**/*.test.ts',
+      'src/extension-compat/**/*.test.{ts,tsx}',
     ],
     exclude: ['node_modules/**', 'out/**', 'dist/**', 'e2e/**'],
   },

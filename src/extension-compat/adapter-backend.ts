@@ -133,12 +133,12 @@ function localConfig(ctx: Context): Record<string, unknown> {
 async function rawView(ctx: Context): Promise<Record<string, unknown>> {
   const cfg = ctx.config
   const local = localConfig(ctx)
-  if (!ctx.file) return { ...local }
-  const file = await readSharedFile(ctx.file)
-  if (cfg.piSettingsKey) return { [cfg.piSettingsKey]: file[cfg.piSettingsKey] }
   const fields = (cfg.sections ?? []).flatMap((section) => section.fields ?? [])
   const view: Record<string, unknown> = {}
   for (const field of fields) view[field.key] = field.default ?? ''
+  if (!ctx.file) return { ...view, ...local }
+  const file = await readSharedFile(ctx.file)
+  if (cfg.piSettingsKey) return { [cfg.piSettingsKey]: file[cfg.piSettingsKey] }
   for (const [key, fileKey] of Object.entries(cfg.fileKeyMap ?? {})) {
     view[key] = (cfg.envOverride?.[key] ? ctx.env[cfg.envOverride[key]] : undefined) ?? readFileKey(file, fileKey) ?? view[key]
   }
@@ -196,13 +196,21 @@ export async function writeAdapterConfig(adapterId: string, workspaceId: string,
     const local = { ...localConfig(ctx) }
     if (ctx.file) {
       const file = await readSharedFile(ctx.file)
+      let writeShared = false
       for (const [key, value] of Object.entries(updates)) {
-        if (ctx.config.localKeys?.includes(key)) local[key] = value
-        else if (ctx.config.piSettingsKey === key) file[key] = value
+        if (ctx.config.localKeys?.includes(key)) {
+          local[key] = value
+          continue
+        }
+        if (ctx.config.piSettingsKey === key) file[key] = value
         else if (ctx.config.fileKeyMap?.[key]) writeFileKey(file, ctx.config.fileKeyMap[key], value)
+        else continue
+        writeShared = true
       }
-      if (Object.keys(updates).length > 0) Object.assign(file, ctx.config.fileConstants ?? {})
-      await atomicWrite(ctx.file, file)
+      if (writeShared) {
+        Object.assign(file, ctx.config.fileConstants ?? {})
+        await atomicWrite(ctx.file, file)
+      }
     } else Object.assign(local, updates)
     if (!ctx.file || ctx.config.localKeys?.some((key) => key in updates)) configStore.setExtensionConfig(ctx.localScope, adapterId, local)
   })

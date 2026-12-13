@@ -82,22 +82,47 @@ export function loadAdapterCatalog(projectDir?: string): AdapterCatalog {
   return catalogs.get(catalogKey(projectDir))?.catalog ?? builtinCatalog
 }
 
-async function readDeclarations(dir: string, errors: AdapterLoadError[]): Promise<unknown[]> {
-  const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return []
-    throw error
-  })
+type DeclarationEntry = { name: string; size: number; mtimeMs: number } | AdapterLoadError
+
+function declarationError(adapterId: string, error: unknown): AdapterLoadError {
+  return { adapterId, source: 'override', message: error instanceof Error ? error.message : String(error) }
+}
+
+// Keep errors in directory/name order, even when individual stats settle out of order.
+async function scanDeclarations(dir: string): Promise<DeclarationEntry[]> {
+  let names: string[]
+  try {
+    names = await readdir(dir)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : [declarationError(dir, error)]
+  }
+  return Promise.all(names.filter((name) => name.endsWith('.json')).sort().map(async (name) => {
+    try {
+      const info = await stat(join(dir, name))
+      if (!info.isFile()) throw new Error('adapter declaration is not a file')
+      if (info.size > 256 * 1024) throw new Error('adapter file exceeds 256KB')
+      return { name, size: info.size, mtimeMs: info.mtimeMs }
+    } catch (error) {
+      return declarationError(name, error)
+    }
+  }))
+}
+
+async function readDeclarations(dir: string, entries: DeclarationEntry[], errors: AdapterLoadError[]): Promise<unknown[]> {
   const out: unknown[] = []
-  for (const name of names.sort()) {
-    if (!name.endsWith('.json')) continue
+  for (const entry of entries) {
+    if ('message' in entry) {
+      errors.push(entry)
+      continue
+    }
+    const { name } = entry
     try {
       const path = join(dir, name)
-      if ((await stat(path)).size > 256 * 1024) throw new Error('adapter file exceeds 256KB')
       const parsed = parseAdapterDeclaration(JSON.parse(await readFile(path, 'utf8')))
       if ('error' in parsed) throw new Error(parsed.error)
       out.push(parsed.adapter)
     } catch (error) {
-      errors.push({ adapterId: name, source: 'override', message: error instanceof Error ? error.message : String(error) })
+      errors.push(declarationError(name, error))
     }
   }
   return out
@@ -115,29 +140,22 @@ export function prepareAdapterCatalog(projectDir?: string, options?: { refresh?:
   const job = (async () => {
     const includeProject = projectDir && !isSshWindowsPath(projectDir)
     const dirs = [join(desktopDir, 'adapters'), ...(includeProject ? [join(projectDir, '.pi', 'desktop', 'adapters')] : [])]
-    const fingerprints = await Promise.all(dirs.map(async (dir) => {
-      const names = (await readdir(dir).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return []
-        throw error
-      })).filter((name) => name.endsWith('.json')).sort()
-      return Promise.all(names.map(async (name) => {
-        const info = await stat(join(dir, name))
-        return `${name}:${info.size}:${info.mtimeMs}`
-      }))
-    }))
-    const fingerprint = JSON.stringify(fingerprints)
+    const scans = await Promise.all(dirs.map(scanDeclarations))
+    const fingerprint = JSON.stringify(scans)
     if (previous?.fingerprint === fingerprint && !options?.refresh) {
       previous.checkedAt = Date.now()
       return previous.catalog
     }
     const errors: AdapterLoadError[] = []
-    const user = await readDeclarations(dirs[0], errors)
-    const project = dirs[1] ? await readDeclarations(dirs[1], errors) : []
+    const user = await readDeclarations(dirs[0], scans[0], errors)
+    const project = dirs[1] ? await readDeclarations(dirs[1], scans[1], errors) : []
+    // A failed read can recover without a change in size/mtime. Retry after the usual 1s TTL.
+    const retry = errors.length > 0
     const next = compileCatalog([BUILTIN, user, project], key, errors)
     if (epoch === generation) {
       entry.catalog = previous && previous.catalog.revision === next.revision ? previous.catalog : next
       entry.checkedAt = Date.now()
-      entry.fingerprint = fingerprint
+      entry.fingerprint = retry ? undefined : fingerprint
       catalogs.set(key, entry)
       if (previousRevision !== next.revision) {
         for (const listener of listeners) listener(entry.catalog, projectDir ?? '')

@@ -11,7 +11,7 @@ import { QuestionnaireDialog } from '@renderer/features/extension-ui/questionnai
 import { ExtensionUIHost } from '@renderer/features/extension-ui/extension-ui-host'
 import { clearDrafts } from '@renderer/features/extension-ui/questionnaire-model'
 import { useExtensionUIStore } from '@renderer/stores/extension-ui-store'
-import { normalizeMessages, timelineItemsFromBranchPath } from '@worker/worker-timeline'
+import { normalizeMessages, timelineItemsFromBranchPath } from '../worker/worker-timeline'
 
 vi.mock('@renderer/lib/ipc-client', () => ({
   ipcClient: {

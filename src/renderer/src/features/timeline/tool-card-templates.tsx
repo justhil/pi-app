@@ -30,60 +30,90 @@ export interface ToolItem {
   isError?: boolean
 }
 
-type ToolCardComponent = ComponentType<{ item: ToolItem }>
+type ToolCardComponent = ComponentType<{ item: ToolItem; adapterId?: string }>
 
 // ── helpers (shared across templates) ──
 
-function extractText(out: string): string {
-  if (!out) return ''
-  try {
-    const parsed = JSON.parse(out)
-    if (Array.isArray(parsed?.content)) {
-      return parsed.content.filter((c: { type?: string }) => c?.type === 'text').map((c: { text?: string }) => c.text || '').join('\n')
-    }
-    if (typeof parsed?.text === 'string') return parsed.text
-  } catch (e) { /* raw */ }
-  return out
+interface ToolOutput {
+  content?: unknown
+  text?: unknown
+  images?: unknown
+  result?: { images?: unknown }
+}
+
+function parseOutput(out: string): ToolOutput | null {
+  if (!out) return null
+  try { return JSON.parse(out) } catch { return null }
+}
+
+function extractText(out: string, parsed = parseOutput(out)): string {
+  if (Array.isArray(parsed?.content)) {
+    return parsed.content.filter(c => c?.type === 'text').map(c => c.text || '').join('\n')
+  }
+  return typeof parsed?.text === 'string' ? parsed.text : out
 }
 
 interface Asset { path?: string; url?: string; name?: string; label?: string }
 
 // Collect image/file assets from toolDetails + output (generic: file/url/paths/images).
-function collectAssets(details: Record<string, unknown> | null | undefined, out: string): Asset[] {
+function collectAssets(details: Record<string, unknown> | null | undefined, text: string, parsed: ToolOutput | null): Asset[] {
   const assets: Asset[] = []
   const seen = new Set<string>()
   const push = (a: Asset) => {
-    const key = a.path || a.url || ''
+    const path = typeof a.path === 'string' ? a.path : undefined
+    const url = typeof a.url === 'string' ? a.url : undefined
+    const key = path || url
     if (!key || seen.has(key)) return
     seen.add(key)
-    assets.push(a)
+    const name = typeof a.name === 'string' ? a.name : path?.split(/[/\\]/).pop()
+    assets.push({ path, url, name, label: a.label })
   }
-  const d = details as { file?: string; url?: string; paths?: unknown[]; images?: Array<{ path?: string; url?: string; name?: string }> } | null | undefined
-  if (d?.file) push({ path: d.file, name: String(d.file).split(/[\\/]/).pop() })
-  if (d?.url) push({ url: d.url, name: 'url' })
-  if (Array.isArray(d?.paths)) {
-    for (const p of d.paths) push({ path: String(p), name: String(p).split(/[\\/]/).pop() })
+  const addImages = (images: unknown) => {
+    if (!Array.isArray(images)) return
+    for (const img of images) {
+      if (img && typeof img === 'object') push({ path: img.path, url: img.url, name: img.name })
+    }
   }
-  if (Array.isArray(d?.images)) {
-    for (const img of d.images) push({ path: img.path, url: img.url, name: img.name })
+  if (typeof details?.file === 'string') push({ path: details.file })
+  if (typeof details?.url === 'string') push({ url: details.url, name: 'url' })
+  if (Array.isArray(details?.paths)) {
+    for (const path of details.paths) if (typeof path === 'string') push({ path })
   }
+  addImages(details?.images)
   // analyze_image: extract filename from output text
-  const text = extractText(out)
   const m = text.match(/filename="([^"]+)"/)
   if (m?.[1]) {
     const ws = useUIStore.getState().currentWorkspace
     if (ws) push({ path: `${ws.replace(/\\/g, '/')}/${m[1]}`, name: m[1], label: i18n.t('timeline:toolAnalyzedImage') })
     else push({ name: m[1], label: m[1] })
   }
-  let parsed: { images?: unknown; result?: { images?: unknown } } | null = null
-  try { parsed = typeof out === 'string' ? JSON.parse(out) : (out as typeof parsed) } catch { parsed = null }
-  const imgs = parsed?.images || parsed?.result?.images
-  if (Array.isArray(imgs)) for (const img of imgs) push({ path: img.path, url: img.url, name: img.name })
+  addImages(parsed?.images || parsed?.result?.images)
   return assets
 }
 
-function InlineImage({ path, workspaceRoot, enabled }: { path: string; workspaceRoot: string | null; enabled: boolean }) {
+function InlineImage({ path, workspaceRoot, adapterId }: { path: string; workspaceRoot: string | null; adapterId?: string }) {
   const { t } = useTranslation()
+  // Never start image I/O on a previous workspace's preference or before the first read.
+  const [enabled, setEnabled] = useState(!adapterId)
+  useEffect(() => {
+    if (!adapterId) return
+    const workspaceId = workspaceRoot ?? ''
+    let active = true
+    void ipcClient.invoke('adapter.config.get', { adapterId, workspaceId }).then((result) => {
+      if (active && result?.view) setEnabled(result.view.showInlinePreview !== false && !result.view.__configFileError)
+    }).catch(() => { /* Unreadable preferences: keep file actions, don't auto-load the image. */ })
+    const onSaved = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceId: string; adapterId: string; enabled: boolean }>).detail
+      if (detail.workspaceId !== workspaceId || detail.adapterId !== adapterId) return
+      active = false
+      setEnabled(detail.enabled)
+    }
+    window.addEventListener('pi-desktop:inline-preview-changed', onSaved)
+    return () => {
+      active = false
+      window.removeEventListener('pi-desktop:inline-preview-changed', onSaved)
+    }
+  }, [adapterId, workspaceRoot])
   const src = useImagePreview(workspaceRoot, enabled ? path : null)
   if (!enabled) return null
   if (src === null) return <div className="text-[10px] text-muted-foreground/50">{t('timeline:toolPreviewUnavailable')}</div>
@@ -92,26 +122,19 @@ function InlineImage({ path, workspaceRoot, enabled }: { path: string; workspace
 }
 
 // ── media template (image_gen / image_review / analyze_image / multimodal) ──
-const MediaTemplate: ToolCardComponent = ({ item }) => {
+const MediaTemplate: ToolCardComponent = ({ item, adapterId }) => {
   const { t } = useTranslation()
   const workspace = useUIStore((s) => s.currentWorkspace)
-  const [showInline, setShowInline] = useState(true)
   const details = item.toolDetails as Record<string, unknown> | null | undefined
-  const assets = collectAssets(details, item.toolOutput || '')
-
-  // local showInlinePreview is adapter-local; default true if unreadable
-  useEffect(() => {
-    // adapterId inferred from tool catalog via shell-open config; but local flag is workspace-scoped per adapter.
-    // Read via adapter.config.get using the tool's adapter id resolved server-side.
-    ipcClient.invoke('adapter.config.get', { adapterId: item.toolName || '' }).then(() => setShowInline(true)).catch(() => setShowInline(true))
-  }, [item.toolName])
-
-  const textSummary = extractText(item.toolOutput || '')
+  const out = item.toolOutput || ''
+  const parsed = parseOutput(out)
+  const textSummary = extractText(out, parsed)
+  const assets = collectAssets(details, textSummary, parsed)
   const previewPath = assets.find((a) => a.path)?.path
 
   return (
     <div className="mt-1 space-y-2 rounded-md border border-border/35 p-2">
-      {previewPath && <InlineImage path={previewPath} workspaceRoot={workspace} enabled={showInline} />}
+      {previewPath && <InlineImage key={JSON.stringify([workspace, adapterId])} path={previewPath} workspaceRoot={workspace} adapterId={adapterId} />}
       {assets.length === 0 && !textSummary && (
         <div className="text-[11px] text-muted-foreground/50">—</div>
       )}
@@ -291,8 +314,8 @@ export const TEMPLATE_RENDERERS: Record<string, ToolCardComponent> = {
 }
 
 /** Render the appropriate template for a tool item. templateFromAdapter overrides if present. */
-export function renderToolCard(item: ToolItem, templateFromAdapter?: string): React.ReactNode {
+export function renderToolCard(item: ToolItem, templateFromAdapter?: string, adapterId?: string): React.ReactNode {
   const template = templateFromAdapter || 'default'
   const Comp = TEMPLATE_RENDERERS[template] || DefaultTemplate
-  return <Comp item={item} />
+  return <Comp item={item} adapterId={adapterId} />
 }

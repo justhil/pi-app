@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, symlink, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -40,6 +40,57 @@ describe('scoped adapter catalog', () => {
     expect(catalog.adapters.some((a) => a.id === 'bad')).toBe(false)
     expect(catalog.adapters.some((a) => a.id === 'local.tasks')).toBe(true)
     expect(catalog.errors.some((a) => a.adapterId === 'bad.json')).toBe(true)
+  })
+
+  it('isolates a failed stat, keeps adjacent overrides and recovers after repair', async () => {
+    const folder = join(root, '.pi', 'desktop', 'adapters')
+    await mkdir(folder, { recursive: true })
+    const broken = join(folder, 'broken.json')
+    await symlink(join(root, 'missing'), broken, 'junction')
+    const declaration = (id: string) => JSON.stringify({ id, tier: 'partial', match: { names: [id] } })
+    await writeFile(join(folder, 'ok.json'), declaration('project.ok'))
+    await writeFile(join(dirs.desktop, 'adapters', 'ok.json'), declaration('user.ok'))
+    const first = await prepare(root)
+    expect(first.errors).toEqual([expect.objectContaining({ adapterId: 'broken.json', source: 'override' })])
+    expect(first.adapters.map((a) => a.id)).toEqual(expect.arrayContaining(['project.ok', 'user.ok', 'pi-search']))
+    await rm(broken)
+    await writeFile(broken, declaration('project.restored'))
+    const recovered = await prepare(root, { refresh: true })
+    expect(recovered.errors).toEqual([])
+    expect(loader.findAdapterById('project.restored', root)).toBeDefined()
+    expect(recovered.revision).not.toBe(first.revision)
+  })
+
+  it('keeps builtins available when a directory is unreadable and skips non-files and oversized entries', async () => {
+    const user = join(dirs.desktop, 'adapters')
+    await mkdir(join(user, 'folder.json'))
+    await writeFile(join(user, 'large.json'), ' '.repeat(256 * 1024 + 1))
+    const project = join(root, '.pi', 'desktop', 'adapters')
+    await mkdir(join(root, '.pi', 'desktop'), { recursive: true })
+    await writeFile(project, 'not a directory')
+    const catalog = await prepare(root)
+    expect(catalog.errors.map((error) => error.adapterId)).toEqual(['folder.json', 'large.json', project])
+    expect(catalog.errors[1].message).toContain('256KB')
+    expect(loader.findAdapterById('pi-search', root)).toBeDefined()
+  })
+
+  it('retries failed reads even when size and mtime are unchanged after repair', async () => {
+    const file = join(dirs.desktop, 'adapters', 'local.json')
+    const valid = JSON.stringify({ id: 'local', tier: 'partial', match: { names: ['pi-search'] } })
+    const stamp = new Date('2026-01-01T00:00:00Z')
+    await writeFile(file, valid.slice(0, -1) + '!')
+    await utimes(file, stamp, stamp)
+    expect((await prepare(root)).errors[0]?.adapterId).toBe('local.json')
+    await writeFile(file, valid)
+    await utimes(file, stamp, stamp)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 2000)
+      expect((await prepare(root)).errors).toEqual([])
+      expect(loader.resolveV2ByPluginName('pi-search', undefined, root)?.id).toBe('local')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('notifies consumers when an existing snapshot changes', async () => {

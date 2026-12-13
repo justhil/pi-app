@@ -26,6 +26,34 @@ beforeEach(async () => {
 })
 afterEach(async () => { await rm(mocks.root, { recursive: true, force: true }) })
 describe('adapter config persistence', () => {
+  it('uses declared panel defaults before the first save and preserves explicit false and zero', async () => {
+    expect(await readAdapterConfig('trellis', cwd)).toMatchObject({ showRecentJournal: true, journalLimit: 5 })
+    expect(mocks.local.size).toBe(0)
+    await writeAdapterConfig('trellis', cwd, { showRecentJournal: false, journalLimit: 0 })
+    expect(await readAdapterConfig('trellis', cwd)).toMatchObject({ showRecentJournal: false, journalLimit: 0 })
+  })
+
+  it.each(['pi-image-gen', 'pi-multimodal-proxy'])('keeps %s preview changes local to the adapter and workspace', async (id) => {
+    const dir = join(mocks.root, '.pi', 'agent')
+    const file = join(dir, id.slice(3) + '.json')
+    const original = '{ "unrelated": 1 }'
+    await mkdir(dir, { recursive: true })
+    await writeFile(file, original)
+    expect(await readAdapterConfig(id, cwd)).toMatchObject({ showInlinePreview: true })
+    expect(await writeAdapterConfig(id, cwd, { showInlinePreview: false })).toMatchObject({ showInlinePreview: false })
+    expect(await readAdapterConfig(id, cwd)).toMatchObject({ showInlinePreview: false })
+    expect(await readAdapterConfig(id, mocks.root)).toMatchObject({ showInlinePreview: true })
+    expect(await readFile(file, 'utf8')).toBe(original)
+    await expect(readFile(file + '.bak')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('stores only shared fields in a mixed media update', async () => {
+    const view = await writeAdapterConfig('pi-image-gen', cwd, { showInlinePreview: false, maxConcurrency: 2 })
+    expect(view).toMatchObject({ showInlinePreview: false, maxConcurrency: 2 })
+    const file = join(mocks.root, '.pi', 'agent', 'image-gen.json')
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ maxConcurrency: 2 })
+  })
+
   it('should_write_dotted_keys_into_nested_objects_and_stamp_file_constants', async () => {
     const file = join(cwd, '.pi', 'desktop', 'adapters', 'local.json')
     const adapter = JSON.parse(await readFile(file, 'utf8'))

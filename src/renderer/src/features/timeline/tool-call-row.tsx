@@ -14,7 +14,8 @@ import {
 } from './timeline-context-menu'
 import { ToolIcon } from './tool-icon'
 import { renderToolCard } from './tool-card-templates'
-import { resolveAdapterToolCardTemplate, resolveToolCardTemplate } from './tool-card-registry'
+import { useAdapterCatalog } from '@renderer/lib/adapter-catalog'
+import { resolveAdapterForTool, resolveAdapterToolCardTemplate } from './tool-card-registry'
 import { tryRenderAdapterToolCard } from '@extension-compat/renderer/render-adapter-tool-card'
 import { parseCodemodeCalls, stripCodemodeOutputHeader, summarizeCodemodeCalls } from '@shared/tool-call-detail'
 import { extractToolText } from '@extension-compat/renderer/tool-output'
@@ -30,7 +31,10 @@ const NATIVE_TOOLS = new Set(['read', 'edit', 'insert', 'write', 'grep', 'ffgrep
 
 function ToolOutputExpanded({ item }: { item: ToolTimelineItem }) {
   const name = item.toolName || ''
-  const adapterTpl = resolveAdapterToolCardTemplate(name)
+  const workspace = useUIStore((s) => s.currentWorkspace)
+  const catalog = useAdapterCatalog(workspace ?? '')
+  const adapter = resolveAdapterForTool(name, catalog?.adapters ?? [])
+  const adapterTpl = adapter?.toolCard?.template
   const adapterPreview = tryRenderAdapterToolCard(item, adapterTpl)
   if (adapterPreview) return <>{adapterPreview}</>
   if (!adapterTpl && resolveMcpTool(name, item.toolDetails, item.toolArgs)) return <McpToolPreview item={item} />
@@ -38,8 +42,7 @@ function ToolOutputExpanded({ item }: { item: ToolTimelineItem }) {
     const native = renderNativeToolPreview(item, { flat: true })
     if (native) return <>{native}</>
   }
-  const template = resolveToolCardTemplate(item.toolName)
-  return <>{renderToolCard(item, template)}</>
+  return <>{renderToolCard(item, adapterTpl, adapter?.id)}</>
 }
 
 function toolArgSummary(item: ToolTimelineItem): string {

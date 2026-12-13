@@ -5,8 +5,8 @@ export function invalidateToolCardCatalog(): void {
   invalidateAdapterSnapshots()
 }
 
-export function resolveAdapterForTool(toolName: string): AdapterJson | undefined {
-  return currentAdapterCatalog().find((adapter) => adapter.match.tools?.includes(toolName))
+export function resolveAdapterForTool(toolName: string, adapters = currentAdapterCatalog()): AdapterJson | undefined {
+  return adapters.find((adapter) => adapter.match.tools?.includes(toolName))
 }
 
 export function resolveToolCardTemplate(toolName: string | undefined): ToolCardTemplate | undefined {

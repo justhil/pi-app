@@ -6,6 +6,7 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { RefreshCw, Plug } from '@renderer/components/icons'
+import { Switch } from '@renderer/components/ui/switch'
 import type { AdapterJson, ConfigField, DerivedRow } from '@extension-compat/adapter-schema'
 import { resolveAdapterText } from '@extension-compat/adapter-schema'
 
@@ -27,25 +28,9 @@ function FieldRow({ field, value, isSet, adapterId, onChange }: { field: ConfigF
   const label = field.label || field.key
   if (field.type === 'boolean') {
     return (
-      <label className="flex items-center justify-between py-2">
-        <span className="text-[12px] text-foreground/85">{label}</span>
-        <button
-          type="button"
-          onClick={() => onChange(!value)}
-          className={cn(
-            'relative h-5 w-9 rounded-full transition-colors',
-            value === true ? 'bg-primary' : 'bg-muted-foreground/20 dark:bg-[var(--bg-3)]',
-          )}
-        >
-          <span
-            className={cn(
-              'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all',
-              'dark:bg-[var(--text-primary)]',
-              value === true && 'dark:bg-[hsl(var(--primary-foreground))]',
-              value === true ? 'left-4' : 'left-0.5',
-            )}
-          />
-        </button>
+      <label className="flex items-center justify-between gap-4 py-2">
+        <span className="text-[13px] text-foreground/85">{label}</span>
+        <Switch aria-label={label} checked={value === true} disabled={field.readOnly} onCheckedChange={onChange} />
       </label>
     )
   }
@@ -56,9 +41,10 @@ function FieldRow({ field, value, isSet, adapterId, onChange }: { field: ConfigF
     const set = !!isSet
     return (
       <label className="block py-2">
-        <span className="text-[10px] text-muted-foreground/70">{label}</span>
+        <span className="text-xs text-muted-foreground">{label}</span>
         <input
           type="password"
+          readOnly={field.readOnly}
           autoComplete="off"
           placeholder={set ? `${t('extension:configured')} ${(value as string) || ''}` : t('extension:notConfigured')}
           className="mt-0.5 w-full rounded-md border border-border bg-background px-2 py-1.5 font-mono text-[12px]"
@@ -69,12 +55,14 @@ function FieldRow({ field, value, isSet, adapterId, onChange }: { field: ConfigF
     )
   }
   return (
-    <label className="block py-2">
-      <span className="text-[10px] text-muted-foreground/70">{label}</span>
+    <label className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
+      <span className="text-[13px] text-foreground/85">{label}</span>
       <input
-        className="mt-0.5 w-full rounded-md border border-border bg-background px-2 py-1.5 text-[12px] font-mono"
+        className={cn('min-w-0 rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs', field.type === 'number' ? 'w-24' : 'w-full')}
+        type={field.type === 'number' ? 'number' : 'text'}
+        readOnly={field.readOnly}
         value={String(value ?? '')}
-        onChange={(e) => onChange(field.type === 'number' ? Number(e.target.value) : e.target.value)}
+        onChange={(e) => onChange(field.type === 'number' && e.target.value !== '' ? Number(e.target.value) : e.target.value)}
       />
     </label>
   )
@@ -207,10 +195,16 @@ export function AdapterConfigPanel({ adapter }: { adapter: AdapterJson }) {
   const save = async () => {
     const request = generation.current
     setSaving(true)
+    setError(null)
     try {
       const r = await ipcClient.invoke('adapter.config.set', { adapterId: adapter.id, patch: Object.fromEntries(Object.entries(draft).filter(([key, value]) => value !== view[key])), workspaceId })
       if (request !== generation.current) return
       const v = (r?.view || {}) as Record<string, unknown>
+      if (typeof v.showInlinePreview === 'boolean' && v.showInlinePreview !== view.showInlinePreview) {
+        window.dispatchEvent(new CustomEvent('pi-desktop:inline-preview-changed', {
+          detail: { workspaceId, adapterId: adapter.id, enabled: v.showInlinePreview },
+        }))
+      }
       setView(v)
       setDraft(v)
     } catch (e) {
@@ -265,8 +259,8 @@ export function AdapterConfigPanel({ adapter }: { adapter: AdapterJson }) {
         <button
           type="button"
           onClick={save}
-          disabled={saving || !!view.__configFileError}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-[11px] text-primary-foreground transition-all duration-motion-fast ease-motion-ease hover:bg-primary/90 active:scale-[0.97] disabled:opacity-50 disabled:pointer-events-none"
+          disabled={saving || !!view.__configFileError || !Object.keys(draft).some(key => view[key] !== draft[key])}
+          className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-[11px] text-primary-foreground hover:bg-primary/90 disabled:opacity-50 disabled:pointer-events-none"
         >
           {saving ? t('extension:saving') : t('extension:save')}
         </button>
@@ -277,8 +271,8 @@ export function AdapterConfigPanel({ adapter }: { adapter: AdapterJson }) {
       )}
 
       {resolved.sections.map((sec, i) => (
-        <div key={i} className="rounded-lg border border-border/50 bg-card/30 p-3 space-y-1">
-          {sec.title && <div className="text-[11px] font-medium text-foreground/85">{sec.title}</div>}
+        <div key={i} className="divide-y divide-border/50">
+          {sec.title && <div className="pb-2 text-xs font-medium text-foreground-secondary">{sec.title}</div>}
           {sec.fields?.map((f) => (
             <FieldRow
               key={f.key}

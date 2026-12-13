@@ -114,6 +114,8 @@ const interactDefaults = z
     options: strings.max(8).optional(),
     cancelLabel: z.string().optional(),
     allowFeedback: z.boolean().optional(),
+    // The questionnaire bridge converts seconds to a signed 32-bit millisecond timer.
+    timeoutSeconds: z.number().min(0.001).max(2_147_483.647).optional(),
   })
   .strict()
 const schema = z.object({
