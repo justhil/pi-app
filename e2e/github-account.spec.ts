@@ -19,7 +19,11 @@ test.describe('github account status', () => {
     try {
       await agent.newSession()
       await win.getByText('Plugins', { exact: true }).first().click()
-      const card = win.locator('[data-pi-slot="plugins-github-account"]')
+      const hub = win.getByTestId('plugins-hub-page')
+      const github = hub.getByRole('navigation').getByRole('button', { name: 'GitHub', exact: true })
+      const card = hub.locator('[data-pi-slot="plugins-github-account"]')
+      await expect(card).toHaveCount(0)
+      await github.click()
       await expect(card).toContainText('Accounts on this computer')
       await expect(card.locator('[data-pi-slot="github-gh-status"]')).toContainText('GitHub CLI is signed in as octo-dev (github.com)', { timeout: 30_000 })
       await expect(card).toContainText('token in the system keyring')
@@ -28,12 +32,11 @@ test.describe('github account status', () => {
       await expect(card).toContainText('Git Credential Manager')
       if (process.env.SHOT) await card.screenshot({ path: process.env.SHOT })
 
-      // Searching for something unrelated hides the card; "github" keeps it.
-      const search = win.getByTestId('plugins-hub-page').locator('input[type="search"]')
-      await search.fill('notion')
+      await hub.getByRole('navigation').getByRole('button', { name: 'All', exact: true }).click()
+      await hub.getByRole('searchbox').fill('github')
       await expect(card).toHaveCount(0)
-      await search.fill('github')
-      await expect(win.locator('[data-pi-slot="plugins-github-account"]')).toBeVisible()
+      await github.click()
+      await expect(card).toBeVisible()
     } finally {
       delete process.env.PI_DESKTOP_GITHUB_STATUS_FIXTURE
       await agent.close()

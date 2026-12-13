@@ -110,9 +110,11 @@ test.describe('pi packages', () => {
     }
   })
 
-  test('the plugins page also finds pi packages on npm while searching', async () => {
+  test('the plugins page searches npm only from its dedicated view', async () => {
     test.setTimeout(150_000)
-    const registry = http.createServer((_req, res) => {
+    const queries: string[] = []
+    const registry = http.createServer((req, res) => {
+      queries.push(new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('text') ?? '')
       res.setHeader('Content-Type', 'application/json')
       res.end(JSON.stringify({
         objects: [
@@ -132,8 +134,14 @@ test.describe('pi packages', () => {
     try {
       await agent.newSession()
       await win.getByText('Plugins', { exact: true }).first().click()
-      await win.getByTestId('plugins-hub-page').locator('input[type="search"]').fill('GitHub')
-      const section = win.locator('[data-pi-slot="plugins-npm-section"]')
+      const hub = win.getByTestId('plugins-hub-page')
+      const search = hub.getByRole('searchbox')
+      await search.fill('local-only')
+      const section = hub.locator('[data-pi-slot="plugins-npm-section"]')
+      await expect(section).toHaveCount(0)
+      await hub.getByRole('navigation').getByRole('button', { name: 'npm', exact: true }).click()
+      await expect(search).toHaveValue('')
+      await search.fill('GitHub')
       await expect(section).toContainText('pi packages on npm')
       const hits = section.locator('[data-pi-slot="plugins-npm-hit"]')
       await expect(hits).toHaveCount(2, { timeout: 30_000 })
@@ -142,7 +150,8 @@ test.describe('pi packages', () => {
       await expect(hits.nth(0).getByRole('button', { name: 'Install pi-github-demo' })).toBeEnabled()
       await expect(hits.nth(1)).toContainText('pi-already-here')
       await expect(hits.nth(1).getByTitle('Installed')).toBeVisible()
-      // A featured package is shown once, under Featured integrations.
+      expect(queries).toEqual(['keywords:pi-package GitHub'])
+      // Featured packages are already in the local catalog.
       await expect(section).not.toContainText('Already featured')
       if (process.env.SHOT) await win.screenshot({ path: process.env.SHOT.replace('.png', '-hub.png') })
     } finally {
