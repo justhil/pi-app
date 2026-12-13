@@ -6,6 +6,7 @@ import { requestTimelineViewEntry } from './timeline-view-jump'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import type { TimelineItem } from '@renderer/stores/ui-store-types'
 import { clearSessionHistoryCache } from '@renderer/lib/session-history'
+import { bumpSessionHydrateEpoch } from '@renderer/lib/session-shell'
 
 vi.mock('@renderer/lib/ipc-client', () => ({
   ipcClient: { invoke: vi.fn(async () => ({ items: [], totalCount: 0, sourceCount: 0 })) },
@@ -43,6 +44,7 @@ beforeEach(() => {
     timelineItems: items.slice(TAIL_START),
     historyTotalCount: TOTAL,
     historyLoadedCount: TOTAL - TAIL_START,
+    olderUserAnchors: undefined,
     historyLoading: false,
     streamingAssistantId: null,
     optimisticPendingUserText: null,
@@ -68,6 +70,7 @@ describe('Timeline view-entry reveal', () => {
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
     const target = scrollIntoView.mock.contexts[0] as HTMLElement
     expect(target?.dataset?.sessionEntryId).toBe('entry-45')
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', container: 'nearest' })
   })
 
   it('fetches missing history and reveals a target older than the loaded tail', async () => {
@@ -97,6 +100,53 @@ describe('Timeline view-entry reveal', () => {
     expect(storeItems.some((it) => it.sessionEntryId === 'entry-3')).toBe(true)
     const target = scrollIntoView.mock.contexts[0] as HTMLElement
     expect(target?.dataset?.sessionEntryId).toBe('entry-3')
+  })
+
+  it('loads only the missing source interval and rebases it on a growing live tail', async () => {
+    const target = message(38, 'user')
+    const reply = message(39, 'assistant')
+    useUIStore.setState({ olderUserAnchors: [{ entryId: 'entry-38', sourceIndex: 38, preview: 'message-38' }] })
+    vi.mocked(ipcClient.invoke)
+      .mockResolvedValueOnce({ items: [reply, message(40, 'user')], sourceCount: 2, totalCount: TOTAL + 1 })
+      .mockResolvedValueOnce({ items: [target, reply], sourceCount: 2, totalCount: TOTAL + 1 })
+    render(<Timeline />)
+    act(() => requestTimelineViewEntry('entry-38'))
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+    expect(vi.mocked(ipcClient.invoke).mock.calls.map(([, args]) => args)).toEqual([
+      { sessionFile: '/tmp/proj/s.jsonl', workspaceId: '/tmp/proj', offset: 20, limit: 2 },
+      { sessionFile: '/tmp/proj/s.jsonl', workspaceId: '/tmp/proj', offset: 21, limit: 2 },
+    ])
+    const state = useUIStore.getState()
+    expect(state.timelineItems.slice(0, 3).map((it) => it.sessionEntryId)).toEqual(['entry-38', 'entry-39', 'entry-40'])
+    expect(state.historyTotalCount - state.historyLoadedCount).toBe(38)
+  })
+
+  it('discards an indexed jump if the branch is refreshed during the fetch', async () => {
+    useUIStore.setState({ olderUserAnchors: [{ entryId: 'entry-38', sourceIndex: 38, preview: 'message-38' }] })
+    vi.mocked(ipcClient.invoke).mockImplementationOnce(async () => {
+      bumpSessionHydrateEpoch('/tmp/proj/s.jsonl')
+      return { items: [message(38, 'user'), message(39, 'assistant')], sourceCount: 2, totalCount: TOTAL }
+    })
+    render(<Timeline />)
+    await act(async () => requestTimelineViewEntry('entry-38'))
+    expect(ipcClient.invoke).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(useUIStore.getState().historyLoadedCount).toBe(TOTAL - TAIL_START)
+  })
+
+  it('a later jump wins even when the first disk request is still in flight', async () => {
+    let finishFirst!: (page: { items: TimelineItem[]; totalCount: number }) => void
+    vi.mocked(ipcClient.invoke).mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
+      .mockResolvedValue({ items: [message(7, 'user')], totalCount: TOTAL })
+    render(<Timeline />)
+    // Finish the initial two-frame window growth; it must not incidentally retry a lost jump.
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    act(() => requestTimelineViewEntry('entry-3'))
+    act(() => requestTimelineViewEntry('entry-7'))
+    await act(async () => finishFirst({ items: [message(3, 'user')], totalCount: TOTAL }))
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+    expect((scrollIntoView.mock.contexts.at(-1) as HTMLElement).dataset.sessionEntryId).toBe('entry-7')
+    expect(useUIStore.getState().timelineItems.some((it) => it.sessionEntryId === 'entry-3')).toBe(false)
   })
 
   it('allows another history jump after cancelling a pending load with the wheel', async () => {

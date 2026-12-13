@@ -9,6 +9,7 @@ import { errorMessage } from '@shared/error-message'
 import type { SettingsManager } from '@earendil-works/pi-coding-agent'
 import { sessionFilePathsEqual } from '@shared/session-file-path'
 import { extractBranchTouchedFiles, timelineItemsFromBranchPath } from '../worker-timeline.js'
+import { backgroundExitMessageTypes } from '../../extension-compat/status-bar-adapters.js'
 import { boundThinkingLevel } from '../worker-model-thinking.js'
 import type { WorkerIncomingMessage } from '../worker-port-types.js'
 import type { WorkerReply } from '../worker-handler-types.js'
@@ -718,6 +719,7 @@ export async function handleGetmessages(msg: WorkerIncomingMessage, reply: Worke
               limit: msg.limit,
               leafId,
               activeSdkPath: st.activeSdkPath,
+              statusMessageTypes: backgroundExitMessageTypes(st.currentCwd),
             },
             timelineItemsFromBranchPath,
             extractBranchTouchedFiles,

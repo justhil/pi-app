@@ -1,3 +1,4 @@
+import type { TimelineUserAnchor } from '@shared/timeline-user-anchors'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { normalizeSessionFileKey } from '@renderer/lib/session-file-key'
 import { clearTimelineHistoryPageCache } from '@renderer/lib/session-timeline-sync'
@@ -7,6 +8,7 @@ export interface GetMessagesResult {
   items: unknown[]
   sourceCount: number
   totalCount: number
+  olderUserAnchors?: TimelineUserAnchor[]
   sessionMeta?: { model?: string; thinkingLevel?: string }
   touchedFiles?: Array<{ path: string; source: 'edit' | 'write'; changeType: 'created' | 'modified' }>
   error?: string
@@ -15,12 +17,8 @@ export interface GetMessagesResult {
 const sliceCache = new Map<
   string,
   {
-    sourceCount: number
-    totalCount: number
-    items: unknown[]
     at: number
-    sessionMeta?: GetMessagesResult['sessionMeta']
-    touchedFiles?: GetMessagesResult['touchedFiles']
+    page: GetMessagesResult
   }
 >()
 const SLICE_TTL_MS = 120_000
@@ -51,13 +49,7 @@ export async function fetchSessionHistoryTail(
   if (!opts?.bypassCache) {
     const hit = sliceCache.get(key)
     if (hit && Date.now() - hit.at < SLICE_TTL_MS) {
-      return {
-        items: hit.items,
-        sourceCount: hit.sourceCount,
-        totalCount: hit.totalCount,
-        sessionMeta: hit.sessionMeta,
-        touchedFiles: hit.touchedFiles,
-      }
+      return hit.page
     }
   }
   const res = await ipcClient.invoke('session.getMessages', {
@@ -79,10 +71,11 @@ export async function fetchSessionHistoryTail(
   if (err) {
     return { items: [], sourceCount: 0, totalCount: 0, sessionMeta, error: err }
   }
+  const page: GetMessagesResult = { items, sourceCount, totalCount, sessionMeta, touchedFiles, olderUserAnchors: res?.olderUserAnchors }
   if (sourceCount > 0 || totalCount > 0) {
-    sliceCache.set(key, { items, sourceCount, totalCount, at: Date.now(), sessionMeta, touchedFiles })
+    sliceCache.set(key, { page, at: Date.now() })
   }
-  return { items, sourceCount, totalCount, sessionMeta, touchedFiles }
+  return page
 }
 
 export async function fetchSessionHistoryOlder(
@@ -93,7 +86,7 @@ export async function fetchSessionHistoryOlder(
   const key = cacheKey(sessionFile, offset, limit)
   const hit = sliceCache.get(key)
   if (hit && Date.now() - hit.at < SLICE_TTL_MS) {
-    return { items: hit.items, sourceCount: hit.sourceCount, totalCount: hit.totalCount }
+    return hit.page
   }
   const existing = inflightOlderPrefetches.get(key)
   if (existing) return existing
@@ -112,8 +105,9 @@ export async function fetchSessionHistoryOlder(
           : items.length
       const totalCount = typeof res?.totalCount === 'number' ? res.totalCount : sourceCount
       const sessionMeta = res?.sessionMeta
-      sliceCache.set(key, { items, sourceCount, totalCount, at: Date.now() })
-      return { items, sourceCount, totalCount, sessionMeta }
+      const page = { items, sourceCount, totalCount, sessionMeta }
+      sliceCache.set(key, { page, at: Date.now() })
+      return page
     })
     .finally(() => {
       if (inflightOlderPrefetches.get(key) === req) inflightOlderPrefetches.delete(key)
@@ -168,7 +162,7 @@ export async function getSessionMessagesFromDiskViaIpc(
   const sessionMeta = res?.sessionMeta
   const err = (res as { error?: string })?.error
   if (err) return { items: [], sourceCount: 0, totalCount: 0, sessionMeta, error: err }
-  return { items, sourceCount, totalCount, sessionMeta }
+  return { items, sourceCount, totalCount, sessionMeta, olderUserAnchors: res?.olderUserAnchors }
 }
 
 export const SESSION_HISTORY_PAGE = PAGE

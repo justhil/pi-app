@@ -16,7 +16,7 @@ import { ReplyPlaceholder } from './reply-placeholder'
 import { ToolCallRow } from './tool-call-row'
 import { ToolGroupSummary } from './tool-group-summary'
 import { TimelineShellRow } from './timeline-shell-row'
-import { buildTimelineDisplayItems, type TimelineDisplayItem, type TimelineRawItem } from './timeline-display-items'
+import type { TimelineDisplayItem, TimelineRawItem } from './timeline-display-items'
 import { MessageHoverActions, MessageHoverShell } from './message-hover-actions'
 import { MessageInlineEditor } from './message-inline-editor'
 import { registerTimelineScrollEl } from './timeline-scroll-bridge'
@@ -57,11 +57,11 @@ import {
 } from './timeline-bottom-anchor'
 import { TimelineBottomAnchorButton } from './timeline-bottom-anchor-button'
 import {
-  budgetedTailRows,
+  buildTimelineRenderWindow,
   nextTurnWindowStep,
   rowsForTurns,
   splitTimelineRenderSegments,
-  sliceHistoryForViewport,
+  STEADY_TIMELINE_BLOCKS,
   turnsForRows,
 } from './timeline-render-segments'
 import {
@@ -82,6 +82,9 @@ import { UserMessageBubble } from './user-message-content'
 import { TimelineSelectionToolbar } from './timeline-selection-toolbar'
 
 const MarkdownView = lazy(() => import('./markdown-view'))
+
+// Scrolling every ancestor also shifts the entire app frame by a pixel at fractional zoom.
+const VIEW_JUMP_SCROLL = { block: 'center', container: 'nearest' } as const
 
 const TimelineItemBase = memo(function TimelineItem({
   item,
@@ -570,7 +573,7 @@ export function Timeline() {
   const PAGE_TURNS = useUIStore((s) => s.timelineVisibleTurns)
   const FIRST_PAINT_TURNS = Math.min(2, PAGE_TURNS)
   const firstRows = 18
-  const steadyRows = 48
+  const steadyRows = STEADY_TIMELINE_BLOCKS
   const windowSessionFile = historySessionFile ?? null
   const [windowState, setWindowState] = useState(() => ({
     sessionFile: windowSessionFile, count: FIRST_PAINT_TURNS, rows: firstRows,
@@ -603,12 +606,12 @@ export function Timeline() {
   }, [items, streamingAssistantId, agentRunning])
   /** Rows of history the turn window covers (what the row-based reveal/jump logic works in). */
   const requestedRows = useMemo(() => rowsForTurns(segments.history, windowTurns), [segments.history, windowTurns])
-  const renderCount = useMemo(() => {
-    if (rowBudget > steadyRows) return Math.min(rowBudget, requestedRows)
-    const cap = Math.max(0, rowBudget - segments.liveHead.length)
-    return budgetedTailRows(segments.history, requestedRows, cap, rowBudget === firstRows ? 8_000 : 14_000,
-      rowBudget === steadyRows && segments.liveHead.length === 0)
-  }, [requestedRows, rowBudget, segments.history, segments.liveHead.length])
+  const isSessionTurnLive =
+    !!streamingAssistantId || agentRunning || agentBoot || sessionChrome.phase === 'waiting_ui'
+  const { renderCount, visibleItems, displayItems } = useMemo(
+    () => buildTimelineRenderWindow(segments, requestedRows, rowBudget, !isSessionTurnLive),
+    [segments, requestedRows, rowBudget, isSessionTurnLive],
+  )
   const containerRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -630,7 +633,7 @@ export function Timeline() {
 
   // ---- Non-destructive view jumps from the session tree (click = view, dblclick = rewind) ----
   const viewSeqRef = useRef(0)
-  const viewLoadRef = useRef<Promise<void> | null>(null)
+  const viewLoadRef = useRef<{ entryId: string; seq: number } | null>(null)
   const viewTailSnapshotRef = useRef<{ id?: string; type?: string } | null>(null)
   const viewLandedRef = useRef<{ entryId: string; seq: number } | null>(null)
   const [viewTarget, setViewTarget] = useState<string | null>(null)
@@ -676,6 +679,8 @@ export function Timeline() {
       const detail = (e as CustomEvent<TimelineViewEntryDetail>).detail
       const entryId = detail?.entryId
       if (!entryId || typeof entryId !== 'string') return
+      const pending = viewLoadRef.current
+      if (pending?.entryId === entryId && pending.seq === viewSeqRef.current) return
       viewSeqRef.current += 1
       viewLandedRef.current = null
       viewTailSnapshotRef.current = useUIStore.getState().timelineItems.at(-1) ?? null
@@ -701,7 +706,7 @@ export function Timeline() {
       const row = el.querySelector(`[data-session-entry-id="${escaped}"]`)
       if (row) {
         followLiveRef.current = false
-        row.scrollIntoView({ block: 'center' })
+        row.scrollIntoView(VIEW_JUMP_SCROLL)
         window.dispatchEvent(new Event('timeline-scroll'))
         viewSeqRef.current += 1
         // Remember the landing: if a later store replacement (e.g. a late
@@ -729,7 +734,7 @@ export function Timeline() {
         : null
       if (anchor) {
         followLiveRef.current = false
-        anchor.scrollIntoView({ block: 'center' })
+        anchor.scrollIntoView(VIEW_JUMP_SCROLL)
         window.dispatchEvent(new Event('timeline-scroll'))
         viewSeqRef.current += 1
         viewLandedRef.current = { entryId: viewTarget, seq: viewSeqRef.current }
@@ -743,7 +748,8 @@ export function Timeline() {
       return
     }
     if (plan.kind === 'load') {
-      if (viewLoadRef.current) return
+      // A different target must not wait for an obsolete request to finish.
+      if (viewLoadRef.current?.seq === seq) return
       const sessionFile = st.historySessionFile
       if (!sessionFile) return
       const navToken = getSessionNavigationToken()
@@ -751,14 +757,19 @@ export function Timeline() {
         sessionFilesEqual(useUIStore.getState().historySessionFile, sessionFile)
       const captured = viewTailSnapshotRef.current
       const tail = all.at(-1) ?? null
-      const load: Promise<void> = loadViewRevealChunk({ sessionFile, entryId: plan.entryId, stillCurrent, captured, tail })
+      const load = { entryId: plan.entryId, seq }
+      viewLoadRef.current = load
+      void loadViewRevealChunk({ sessionFile, entryId: plan.entryId, stillCurrent, captured, tail })
         .catch((error: unknown) => {
           console.error('[Timeline] view-entry load failed', error)
         })
         .finally(() => {
-          if (viewLoadRef.current === load) viewLoadRef.current = null
+          if (viewLoadRef.current !== load) return
+          viewLoadRef.current = null
+          if (stillCurrent() && !useUIStore.getState().timelineItems.some((it) => it.sessionEntryId === load.entryId || it.id === load.entryId)) {
+            setViewTarget(null)
+          }
         })
-      viewLoadRef.current = load
     }
   }, [viewTarget, renderCount, items, historySessionFile])
 
@@ -931,14 +942,6 @@ export function Timeline() {
     }
   }, [fetchingOlder, rowBudget, requestedRows, setWindowTurns])
 
-  const historyWindow = useMemo(
-    () => sliceHistoryForViewport(segments.history, renderCount),
-    [segments.history, renderCount],
-  )
-  const visibleItems = useMemo(
-    () => (segments.liveHead.length === 0 ? historyWindow : [...historyWindow, ...segments.liveHead]),
-    [historyWindow, segments.liveHead],
-  )
   const visibleHeadId = visibleItems[0]?.id ?? null
 
   // Restore scroll anchor ONLY when the actually mounted DOM slice (`visibleItems`) prepends rows —
@@ -1086,8 +1089,6 @@ export function Timeline() {
     [segments.liveHead],
   )
   const structureEpoch = `${historyStructureEpoch}||${liveStructureEpoch}`
-  const isSessionTurnLive =
-    !!streamingAssistantId || agentRunning || agentBoot || sessionChrome.phase === 'waiting_ui'
   const editDisabled = isSessionTurnLive || readOnlySubagentPreview
   const activeEditingItemId =
     editingState &&
@@ -1096,14 +1097,6 @@ export function Timeline() {
       ? editingState.itemId
       : null
   const onStartEditRow = readOnlySubagentPreview ? undefined : handleStartEdit
-  // Grouping is cheap and must see live item references (streaming text).
-  const displayItems = useMemo(
-    () =>
-      buildTimelineDisplayItems(visibleItems as unknown as TimelineRawItem[], {
-        turnSettled: !isSessionTurnLive,
-      }),
-    [visibleItems, isSessionTurnLive],
-  )
   const { leading, turns: turnGroups } = useMemo(
     () => groupDisplayBlocksByTurn(displayItems),
     [displayItems],
@@ -1166,7 +1159,7 @@ export function Timeline() {
     )
   }
 
-  const hiddenInMemory = Math.max(0, segments.history.length - historyWindow.length)
+  const hiddenInMemory = Math.max(0, segments.history.length - renderCount)
   const hiddenOnServer = Math.max(0, historyTotalCount - historyLoadedCount)
   const hiddenCount = hiddenOnServer + hiddenInMemory
   const showHonestyBanner = shouldShowTimelineHonestyBanner({

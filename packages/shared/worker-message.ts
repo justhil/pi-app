@@ -12,6 +12,8 @@ export type PiContentBlock = PiTextBlock | PiToolResultBlock | { type: string; t
 
 export type PiSessionMessage = {
   role?: string
+  customType?: string
+  display?: boolean
   content?: string | PiContentBlock[]
   sections?: Record<string, string | null | undefined>
   summary?: string
@@ -50,6 +52,12 @@ export function normalizeUserMessageDisplayText(text: string): string {
 
   const args = match[2]?.trim()
   return `/skill:${match[1]}${args ? ` ${args}` : ''}`
+}
+
+/** A custom status receipt belongs to its panel, not to the assistant's chat or completion preview. */
+export function customMessageDisplayText(message: PiSessionMessage, statusMessageTypes: readonly string[]): string {
+  if (message.display !== true || (message.customType && statusMessageTypes.includes(message.customType.trim()))) return ''
+  return extractTextFromPiMessage(message).trim()
 }
 
 export function extractTextFromPiMessage(message: PiSessionMessage | string | null | undefined): string {

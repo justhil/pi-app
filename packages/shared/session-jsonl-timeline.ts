@@ -2,6 +2,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { stat } from 'node:fs/promises'
 import { dirname, join, isAbsolute } from 'node:path'
 import { errorMessage } from './error-message'
+import { olderUserAnchors, type TimelineUserAnchor } from './timeline-user-anchors'
 
 export type SessionTimelineMeta = { model?: string; thinkingLevel?: string }
 
@@ -14,6 +15,7 @@ export type SessionTouchedFile = {
 export type SessionTimelinePage = {
   items: Array<Record<string, unknown>>
   totalCount: number
+  olderUserAnchors?: TimelineUserAnchor[]
   sessionMeta?: SessionTimelineMeta
   touchedFiles?: SessionTouchedFile[]
 }
@@ -28,10 +30,13 @@ type SessionManagerOpen = {
   getBranch: () => unknown[]
 }
 
+type TimelineBuilder = (path: unknown[], statusMessageTypes?: readonly string[]) => Array<Record<string, unknown>>
+
 interface ParsedBranchCacheEntry {
   mtimeMs: number
   size: number
-  builder: (path: unknown[]) => Array<Record<string, unknown>>
+  builder: TimelineBuilder
+  statusTypesKey?: string
   touchedExtractor?: (path: unknown[]) => SessionTouchedFile[]
   all: Array<Record<string, unknown>>
   sessionMeta: SessionTimelineMeta
@@ -115,6 +120,17 @@ function paginateItems<T extends { type?: unknown }>(
   return all
 }
 
+function timelinePage(all: SessionTimelinePage['items'], offset: number, requestedLimit?: number): SessionTimelinePage {
+  const totalCount = all.length
+  const limit = Math.min(500, Math.max(1, Number(requestedLimit) || totalCount || 1))
+  const items = paginateItems(all, offset, limit)
+  const page: SessionTimelinePage = { items, totalCount }
+  if (offset === 0 && items.length < totalCount) {
+    page.olderUserAnchors = olderUserAnchors(all, totalCount - items.length)
+  }
+  return page
+}
+
 /**
  * Read session JSONL from disk and build timeline items (preview path — no Worker loadSession).
  * Caches the parsed branch keyed by `(sessionFile, leafId)` validated against `(mtimeMs, size)`
@@ -127,12 +143,15 @@ export async function buildTimelinePageFromSessionFile(
     limit?: number
     leafId?: string | null
     activeSdkPath?: string | null
+    statusMessageTypes?: readonly string[]
   },
-  timelineItemsFromBranchPath: (path: unknown[]) => Array<Record<string, unknown>>,
+  timelineItemsFromBranchPath: TimelineBuilder,
   extractBranchTouchedFiles?: (path: unknown[]) => SessionTouchedFile[],
 ): Promise<SessionTimelinePage> {
   const offset = Math.max(0, Number(opts.offset) || 0)
   const key = cacheKeyFor(sessionFile, opts.leafId)
+  // Project adapters can change the visible rows without modifying the JSONL file.
+  const statusTypesKey = JSON.stringify(opts.statusMessageTypes)
 
   let fileStat: { mtimeMs: number; size: number } | null = null
   try {
@@ -150,15 +169,12 @@ export async function buildTimelinePageFromSessionFile(
     cached.mtimeMs === fileStat.mtimeMs &&
     cached.size === fileStat.size &&
     cached.builder === timelineItemsFromBranchPath &&
+    cached.statusTypesKey === statusTypesKey &&
     (!needsTouched || (cached.touchedExtractor === extractBranchTouchedFiles && cached.touchedFiles !== undefined))
   ) {
     touchCacheEntry(key, cached)
-    const totalCount = cached.all.length
-    const limit = Math.min(500, Math.max(1, Number(opts.limit) || totalCount || 1))
-    const items = paginateItems(cached.all, offset, limit)
     return {
-      items,
-      totalCount,
+      ...timelinePage(cached.all, offset, opts.limit),
       sessionMeta: cached.sessionMeta,
       ...(needsTouched && cached.touchedFiles ? { touchedFiles: cached.touchedFiles } : {}),
     }
@@ -178,7 +194,7 @@ export async function buildTimelinePageFromSessionFile(
   }
 
   const branchPath = smOpen.getBranch()
-  const all = timelineItemsFromBranchPath(branchPath)
+  const all = timelineItemsFromBranchPath(branchPath, opts.statusMessageTypes)
   const touchedFiles = needsTouched ? extractBranchTouchedFiles(branchPath) : undefined
 
   if (fileStat) {
@@ -186,6 +202,7 @@ export async function buildTimelinePageFromSessionFile(
       mtimeMs: fileStat.mtimeMs,
       size: fileStat.size,
       builder: timelineItemsFromBranchPath,
+      statusTypesKey,
       touchedExtractor: needsTouched ? extractBranchTouchedFiles : undefined,
       all,
       sessionMeta,
@@ -193,12 +210,8 @@ export async function buildTimelinePageFromSessionFile(
     })
   }
 
-  const totalCount = all.length
-  const limit = Math.min(500, Math.max(1, Number(opts.limit) || totalCount || 1))
-  const items = paginateItems(all, offset, limit)
   return {
-    items,
-    totalCount,
+    ...timelinePage(all, offset, opts.limit),
     sessionMeta,
     ...(touchedFiles ? { touchedFiles } : {}),
   }

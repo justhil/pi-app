@@ -185,9 +185,10 @@ export interface UIState {
   prependHistoryItems: (items: TimelineItem[]) => void
   historyTotalCount: number
   historyLoadedCount: number
+  olderUserAnchors?: SessionState['olderUserAnchors']
   historySessionFile: string | null
   historyLoading: boolean
-  setHistoryMeta: (total: number, loaded: number, sessionFile: string | null) => void
+  setHistoryMeta: (total: number, loaded: number, sessionFile: string | null, anchors?: SessionState['olderUserAnchors']) => void
   setHistoryLoading: (v: boolean) => void
   subagentSessionGroup: SubagentSessionGroup | null
   setSubagentSessionGroup: (group: SubagentSessionGroup | null) => void

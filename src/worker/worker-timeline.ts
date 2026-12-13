@@ -1,4 +1,6 @@
+import { DEFAULT_BACKGROUND_JOBS_SPEC } from '@shared/background-tasks'
 import {
+  customMessageDisplayText,
   extractTextFromPiMessage,
   extractThinkingFromPiMessage,
   extractToolResultFromPiMessage,
@@ -99,7 +101,10 @@ function shellItem(m: unknown, ts: number, sid?: string): Record<string, unknown
   }
 }
 
-export function normalizeMessages(messages: unknown[]): Array<Record<string, unknown>> {
+export function normalizeMessages(
+  messages: unknown[],
+  statusMessageTypes: readonly string[] = DEFAULT_BACKGROUND_JOBS_SPEC.exitMessageTypes,
+): Array<Record<string, unknown>> {
   const items: Array<Record<string, unknown>> = []
   const now = Date.now()
   const toolCallIndex = new Map<string, number>()
@@ -193,8 +198,8 @@ export function normalizeMessages(messages: unknown[]): Array<Record<string, unk
       }
     } else if ((pm.role as string) === 'bashExecution') {
       items.push(shellItem(pm, ts))
-    } else if (pm.role === 'custom' && (pm as { display?: boolean }).display === true) {
-      const text = extractText(pm).trim()
+    } else if (pm.role === 'custom') {
+      const text = customMessageDisplayText(pm, statusMessageTypes)
       if (text) {
         items.push({ id: nextHistId(), type: 'assistant-message', text, timestamp: ts })
       }
@@ -207,13 +212,16 @@ export function normalizeMessages(messages: unknown[]): Array<Record<string, unk
 }
 
 /** 按当前 leaf 的 getBranch() 顺序建时间线，与 TUI 树上路径一致。 */
-export function timelineItemsFromBranchPath(path: unknown[]): Array<Record<string, unknown>> {
+export function timelineItemsFromBranchPath(
+  path: unknown[],
+  statusMessageTypes: readonly string[] = DEFAULT_BACKGROUND_JOBS_SPEC.exitMessageTypes,
+): Array<Record<string, unknown>> {
   const items: Array<Record<string, unknown>> = []
   const toolCallIndex = new Map<string, number>()
   const now = Date.now()
 
   for (const entry of path) {
-    const e = entry as {
+    const e = entry as PiSessionMessage & {
       timestamp?: string
       id?: string
       type?: string
@@ -243,8 +251,9 @@ export function timelineItemsFromBranchPath(path: unknown[]): Array<Record<strin
       })
       continue
     }
-    if (e.type === 'custom_message' && (e as { display?: boolean }).display === true) {
-      const text = extractText(e as unknown as PiSessionMessage).trim()
+    const custom = e.type === 'custom_message' ? e : e.type === 'message' && e.message?.role === 'custom' ? e.message : null
+    if (custom) {
+      const text = customMessageDisplayText(custom, statusMessageTypes)
       if (text) {
         items.push({
           id: nextHistId(),
@@ -260,20 +269,6 @@ export function timelineItemsFromBranchPath(path: unknown[]): Array<Record<strin
 
     const m = e.message
     const content = m.content || []
-
-    if (m.role === 'custom' && (m as { display?: boolean }).display === true) {
-      const text = extractText(m).trim()
-      if (text) {
-        items.push({
-          id: nextHistId(),
-          type: 'assistant-message',
-          text,
-          timestamp: ts,
-          sessionEntryId: sid,
-        })
-      }
-      continue
-    }
 
     if (m.role === 'user') {
       const text = normalizeUserMessageDisplayText(extractText(m))

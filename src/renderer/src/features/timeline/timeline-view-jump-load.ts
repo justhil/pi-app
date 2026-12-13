@@ -1,6 +1,10 @@
 import { useUIStore } from '@renderer/stores/ui-store'
 import type { TimelineItem } from '@renderer/stores/ui-store-types'
 import { fetchSessionHistoryOlder, fetchSessionHistoryTail } from '@renderer/lib/session-history'
+import { getSessionHydrateEpoch } from '@renderer/lib/session-shell'
+import { projectTimelineItems } from '@shared/timeline-projection'
+import { fetchTimelineHistoryPage } from '@renderer/lib/session-timeline-sync'
+import { mergePrependedHistoryItems } from '@renderer/lib/timeline-dedupe'
 import { VIEW_REVEAL_CHUNK_LIMIT, isTargetNewerThanStore, missingOlderItems, userSentSince } from './timeline-view-jump'
 
 /**
@@ -24,6 +28,50 @@ export async function loadViewRevealChunk({
   /** Store tail when the load started. */
   tail: TimelineItem | null
 }): Promise<void> {
+  // An indexed prompt is already known to be on the active branch. Fill only the missing
+  // interval, without opening another leaf, rereading the loaded tail or committing half a jump.
+  const before = useUIStore.getState()
+  const anchor = before.olderUserAnchors?.find((a) => a.entryId === entryId)
+  if (anchor) {
+    const epoch = getSessionHydrateEpoch(sessionFile)
+    let total = before.historyTotalCount
+    let end = total - before.historyLoadedCount
+    const pages: TimelineItem[][] = []
+    let rebased = false
+    while (end > anchor.sourceIndex) {
+      const limit = Math.min(500, end - anchor.sourceIndex)
+      const page = await fetchTimelineHistoryPage(sessionFile, total - end, limit)
+      const current = useUIStore.getState()
+      if (
+        !stillCurrent() || getSessionHydrateEpoch(sessionFile) !== epoch ||
+        current.olderUserAnchors !== before.olderUserAnchors || current.historyLoadedCount !== before.historyLoadedCount ||
+        userSentSince(captured, current.timelineItems.at(-1) ?? null)
+      ) return
+      if (page.error || !page.sourceCount) return
+      // A running reply can extend the disk tail. Positions from the start are unchanged,
+      // but the offset from the end must be recalculated before accepting this page.
+      if (page.totalCount !== total) {
+        if (rebased || page.totalCount < total) return
+        total = page.totalCount
+        rebased = true
+        continue
+      }
+      if (page.sourceCount !== limit) return
+      pages.push(page.items)
+      end -= page.sourceCount
+    }
+    const rows = pages.reverse().flat()
+    if (rows[0]?.sessionEntryId !== entryId) return
+    const latest = useUIStore.getState()
+    const merged = mergePrependedHistoryItems(rows, latest.timelineItems)
+    useUIStore.setState({
+      timelineItems: projectTimelineItems(merged.items),
+      historyTotalCount: total,
+      historyLoadedCount: total - anchor.sourceIndex,
+    })
+    return
+  }
+
   const res = await fetchSessionHistoryTail(sessionFile, VIEW_REVEAL_CHUNK_LIMIT, {
     leafId: entryId,
     bypassCache: true,

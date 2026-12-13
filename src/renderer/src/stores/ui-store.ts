@@ -115,8 +115,8 @@ export const useUIStore = create<UIState>()(
   historyLoadedCount: 0,
   historySessionFile: null,
   historyLoading: false,
-  setHistoryMeta: (total, loaded, sessionFile) => {
-    set({ historyTotalCount: total, historyLoadedCount: loaded, historySessionFile: sessionFile })
+  setHistoryMeta: (total, loaded, sessionFile, olderUserAnchors) => {
+    set({ historyTotalCount: total, historyLoadedCount: loaded, historySessionFile: sessionFile, olderUserAnchors })
   },
   setHistoryLoading: (v) => set({ historyLoading: v }),
   subagentSessionGroup: null,
@@ -152,7 +152,7 @@ export const useUIStore = create<UIState>()(
   },
   clearTimeline: () => {
     clearStreamPendingFor(get)
-    set({ timelineItems: [], streamingAssistantId: null, optimisticPendingUserText: null, agentTurnBootstrapping: false })
+    set({ timelineItems: [], olderUserAnchors: undefined, streamingAssistantId: null, optimisticPendingUserText: null, agentTurnBootstrapping: false })
   },
 
   workerLiveSnapshot: { sessionId: null, sessionFile: null, status: 'idle' },

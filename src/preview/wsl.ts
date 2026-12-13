@@ -103,6 +103,7 @@ async function handleRequest(message: WslPreviewRequest): Promise<void> {
         message.limit == null ? undefined : Number(message.limit),
         message.leafId as string | null | undefined,
         message.sdkPath,
+        String(message.cwd || ''),
       )
     } else if (message.type === 'session.tree') {
       result = await flattenTreeFromSessionFile(

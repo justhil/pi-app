@@ -217,9 +217,13 @@ export function stableToolGroupId(tools: TimelineRawItem[]): string {
   return `tg-${tools[0]?.id || 'x'}`
 }
 
+/** Index in the input slice, including any leading thinking/empty bridges of a group. */
+type PositionedDisplayItem = TimelineDisplayItem & { sourceIndex: number }
+
 function pushFlatActivitySlice(
-  out: TimelineDisplayItem[],
+  out: PositionedDisplayItem[],
   slice: TimelineRawItem[],
+  start: number,
   keepTrailingShell: boolean,
 ): void {
   for (let at = 0; at < slice.length; at++) {
@@ -227,13 +231,14 @@ function pushFlatActivitySlice(
     if (isEmptyAssistantShell(row) && !isThinkingOnlyAssistant(row)) {
       // The live reply slot waiting for the next message stays visible (placeholder).
       if (keepTrailingShell && at === slice.length - 1) {
-        out.push({ kind: 'single', item: row, prevType: prevTypeFromOut(out) })
+        out.push({ kind: 'single', sourceIndex: start + at, item: row, prevType: prevTypeFromOut(out) })
       }
       continue
     }
     if (isToolCall(row) || row.type === 'assistant-message') {
       out.push({
         kind: 'single',
+        sourceIndex: start + at,
         item: row,
         prevType: prevTypeFromOut(out),
       })
@@ -244,8 +249,8 @@ function pushFlatActivitySlice(
 export function buildTimelineDisplayItems(
   items: TimelineRawItem[],
   opts?: BuildTimelineDisplayOptions,
-): TimelineDisplayItem[] {
-  const out: TimelineDisplayItem[] = []
+): PositionedDisplayItem[] {
+  const out: PositionedDisplayItem[] = []
   let index = 0
 
   while (index < items.length) {
@@ -286,6 +291,7 @@ export function buildTimelineDisplayItems(
             const children = buildClusterChildren(slice)
             out.push({
               kind: 'tool-group',
+              sourceIndex: index,
               groupId: stableToolGroupId(tools),
               tools,
               children,
@@ -293,7 +299,7 @@ export function buildTimelineDisplayItems(
             })
           } else {
             // Still open: flat tools/thinking, no hierarchy (avoids flash on each new tool).
-            pushFlatActivitySlice(out, slice, clusterEnd === items.length)
+            pushFlatActivitySlice(out, slice, index, clusterEnd === items.length)
           }
           index = clusterEnd
           continue
@@ -309,6 +315,7 @@ export function buildTimelineDisplayItems(
 
     out.push({
       kind: 'single',
+      sourceIndex: index,
       item,
       prevType: prevTypeFromOut(out),
     })

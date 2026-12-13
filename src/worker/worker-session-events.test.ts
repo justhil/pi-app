@@ -9,6 +9,7 @@ import {
 } from './worker-session-events'
 import type { SessionEventDeps } from './worker-session-events'
 import { st } from './worker-runtime'
+import { createDesktopStatusBarHost } from './desktop-status-bar-host'
 
 const expandedSkill = `<skill name="demo-skill" location="/skills/demo-skill/SKILL.md">
 References are relative to /skills/demo-skill.
@@ -218,6 +219,39 @@ describe('worker session event lifecycle', () => {
     expect(completion).toMatchObject({ outcome: 'success', settled: true })
     expect(completion && 'promptPreview' in completion ? completion.promptPreview : '').not.toContain('secret.env')
     expect(completion && 'responsePreview' in completion ? completion.responsePreview : '').not.toContain('sk-')
+  })
+
+  it('routes a batch once to background tasks, never to chat or the completion preview', async () => {
+    const { dependencies, emittedEvents } = createSessionEventHarness()
+    const host = createDesktopStatusBarHost({ ...dependencies, projectDir: '/workspace' })
+    dependencies.captureAdapterCustomMessage = host.captureCustomMessage
+    const message = {
+      role: 'custom' as const, customType: 'background-exit', display: true, timestamp: 1,
+      content: '2 background tasks finished: echoed script',
+      details: [
+        { id: 'bg_1', command: 'echo one', status: 'exited', exitCode: 0 },
+        { id: 'bg_2', command: 'echo two', status: 'exited', exitCode: 1 },
+      ],
+    }
+    try {
+      handleSessionEvent({ type: 'agent_start' } as AgentSessionEvent, dependencies)
+      handleSessionEvent({
+        type: 'message_end', message: { ...message, customType: 'other-notice', content: 'real notice' },
+      }, dependencies)
+      handleSessionEvent({ type: 'message_start', message }, dependencies)
+      handleSessionEvent({ type: 'message_end', message }, dependencies)
+      handleSessionEvent({ type: 'agent_settled' } as AgentSessionEvent, dependencies)
+      await Promise.resolve()
+      expect(emittedEvents.filter((e) => e.type === 'message')).toMatchObject([
+        { role: 'assistant', phase: 'end', text: 'real notice' },
+      ])
+      expect(emittedEvents.find((e) => e.type === 'completion')).toMatchObject({ responsePreview: 'real notice' })
+      const updates = emittedEvents.filter((e) => e.type === 'background_tasks')
+      expect(updates).toHaveLength(1)
+      expect(updates[0].tasks).toEqual(expect.arrayContaining(message.details.map((task) => expect.objectContaining(task))))
+    } finally {
+      host.dispose()
+    }
   })
 
   it('should_display_skill_command_when_sdk_expands_skill_block', () => {

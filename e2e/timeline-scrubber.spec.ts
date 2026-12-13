@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { test, expect } from '@playwright/test'
 import { launchAgentApp, listen, startScriptedModel, type Seen } from './helpers/scripted-agent'
 
@@ -55,6 +58,16 @@ test.describe('timeline scrubber', () => {
       expect(mid).toBeLessThan(7)
       await expect.poll(() => inView(`QUESTION-${mid} about`)).toBe(true)
 
+      // CSS zoom scales the drawn rail, but pointer coordinates stay in viewport pixels.
+      for (const key of ['Minus', 'Equal']) {
+        for (let i = 0; i < 3; i++) await win.keyboard.press('Control+' + key)
+        await expect.poll(() => win.evaluate(() => document.documentElement.style.zoom)).toBe(key === 'Minus' ? '0.7' : '1.3')
+        const mark = rail.locator('.timeline-scrubber-mark').nth(1)
+        await mark.hover()
+        await expect(rail.getByText('QUESTION-2 about part 2')).toBeVisible()
+        await win.keyboard.press('Control+0')
+      }
+
       // Keyboard: focused rail steps with arrows; Alt+arrows work from anywhere.
       await rail.focus()
       await win.keyboard.press('ArrowDown')
@@ -82,6 +95,71 @@ test.describe('timeline scrubber', () => {
     } finally {
       await agent.close()
       model.close()
+    }
+  })
+
+  test('keeps the full branch scale while a drag crosses unloaded history and after reopening', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-e2e-scrubber-'))
+    const project = path.join(home, 'code', 'demo')
+    const dir = path.join(home, '.pi', 'agent', 'sessions', '--' + project.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--')
+    fs.mkdirSync(dir, { recursive: true })
+    const count = 56
+    const time = Date.now() - count * 2000
+    const rows: string[] = [JSON.stringify({ type: 'session', version: 3, id: 'rail', cwd: project, timestamp: new Date(time).toISOString() })]
+    for (let i = 1; i <= count; i++) {
+      for (const role of ['user', 'assistant']) {
+        const user = role === 'user'
+        const timestamp = time + i * 2000 - (user ? 1000 : 0)
+        const text = user ? 'Prompt number ' + i : LONG
+        rows.push(JSON.stringify({
+          type: 'message', id: role + i, parentId: user ? (i === 1 ? null : 'assistant' + (i - 1)) : 'user' + i,
+          timestamp: new Date(timestamp).toISOString(), message: { role, content: [{ type: 'text', text }], timestamp },
+        }))
+      }
+    }
+    fs.writeFileSync(path.join(dir, 'rail.jsonl'), rows.join('\n') + '\n')
+    const agent = await launchAgentApp(1, { home })
+    const { win } = agent
+    try {
+      const session = win.locator('[data-session-file]').filter({ hasText: 'Prompt number 1' }).locator('button').first()
+      if (!(await session.isVisible())) await win.getByText('demo', { exact: true }).first().click()
+      await session.click()
+      const rail = win.locator('[data-timeline-scrubber]')
+      const marks = rail.locator('.timeline-scrubber-mark')
+      await expect(marks).toHaveCount(count)
+      await expect(rail).toHaveAttribute('aria-valuenow', String(count))
+      const loaded = () => win.evaluate(() => {
+        const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { getState: () => { historyLoadedCount: number } } } }).__piE2E
+        return useUIStore.getState().historyLoadedCount
+      })
+      const scale = () => marks.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top))
+      const positions = await scale()
+      const initial = await loaded()
+      expect(initial).toBeLessThan(count * 2)
+      const target = win.locator('[data-session-entry-id="user8"]')
+      await expect(target).toHaveCount(0)
+      const box = (await rail.boundingBox())!
+      const x = box.x + box.width / 2
+      await win.mouse.move(x, positions[0] + 1)
+      await win.mouse.down()
+      await win.mouse.move(x, positions[7] + 1, { steps: 6 })
+      await expect(rail.getByText('Prompt number 8', { exact: true })).toBeVisible()
+      expect(await loaded()).toBe(initial)
+      await win.mouse.up()
+      await expect(target).toBeInViewport()
+      await expect(rail).toHaveAttribute('aria-valuenow', '8')
+      expect(await scale()).toEqual(positions)
+      await rail.press('Home')
+      await expect(win.locator('[data-session-entry-id="user1"]')).toBeInViewport()
+      await expect(rail).toHaveAttribute('aria-valuenow', '1')
+      expect(await scale()).toEqual(positions)
+      await agent.newSession()
+      await expect(rail).toHaveCount(0)
+      await session.click()
+      await expect(marks).toHaveCount(count)
+      await expect(rail).toHaveAttribute('aria-valuenow', String(count))
+    } finally {
+      await agent.close()
     }
   })
 

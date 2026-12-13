@@ -1,9 +1,13 @@
+import { userMessagePreview as previewText, type TimelineUserAnchor } from '@shared/timeline-user-anchors'
+
+export { previewText }
+
 // Pure model of the timeline scrubber: one mark per real user message, laid out evenly on
 // the rail (order matters, pixel offsets of unrendered history are unknown).
 
 export interface ScrubberMark {
-  /** Timeline item id (DOM anchor `data-item-id`). */
-  id: string
+  /** DOM row id once this message has entered the in-memory tail. */
+  id?: string
   /** Session entry id for view jumps (falls back to the item id). */
   entryId: string
   preview: string
@@ -11,18 +15,18 @@ export interface ScrubberMark {
 
 type ItemLike = { id: string; type: string; text?: string; sessionEntryId?: string }
 
-export function previewText(text: string, max = 80): string {
-  const flat = text.replace(/\s+/g, ' ').trim()
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
-}
-
-export function scrubberMarks(items: readonly ItemLike[]): ScrubberMark[] {
-  const out: ScrubberMark[] = []
+export function scrubberMarks(items: readonly ItemLike[], older: readonly TimelineUserAnchor[] = []): ScrubberMark[] {
+  // A page arriving should bind its DOM ids to the existing marks, never shift the scale.
+  const out: ScrubberMark[] = older.map(({ entryId, preview }) => ({ entryId, preview }))
+  const positions = new Map(older.map(({ entryId }, index) => [entryId, index]))
   for (const it of items) {
     if (it.type !== 'user-message') continue
     const preview = previewText(String(it.text ?? ''))
     if (!preview) continue
-    out.push({ id: it.id, entryId: it.sessionEntryId || it.id, preview })
+    const mark = { id: it.id, entryId: it.sessionEntryId || it.id, preview }
+    const index = positions.get(mark.entryId)
+    if (index === undefined) out.push(mark)
+    else out[index] = mark
   }
   return out
 }
@@ -56,6 +60,7 @@ export function nearestMark(y: number, n: number, h: number, pad = 6): number {
   if (n <= 0) return -1
   if (n === 1) return 0
   const gap = layoutGap(n, h, pad)
+  if (gap <= 0) return y < h / 2 ? 0 : n - 1
   const top = h / 2 - ((n - 1) * gap) / 2
   return Math.max(0, Math.min(n - 1, Math.round((y - top) / gap)))
 }

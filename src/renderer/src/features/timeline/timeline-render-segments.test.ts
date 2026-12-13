@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { budgetedTailRows, rowsForTurns, splitTimelineRenderSegments, sliceHistoryForViewport, turnsForRows } from './timeline-render-segments'
+import { budgetedTailRows, buildTimelineRenderWindow, rowsForTurns, splitTimelineRenderSegments, sliceHistoryForViewport, STEADY_TIMELINE_BLOCKS, turnsForRows } from './timeline-render-segments'
 import type { TimelineItem } from '@renderer/stores/ui-store-types'
 
 describe('splitTimelineRenderSegments', () => {
@@ -23,6 +23,39 @@ describe('splitTimelineRenderSegments', () => {
     const { history, liveHead } = splitTimelineRenderSegments(items, { streamingAssistantId: '3' })
     expect(history.map((i) => i.id)).toEqual(['1'])
     expect(liveHead.map((i) => i.id)).toEqual(['2', '3'])
+  })
+})
+
+describe('default display window', () => {
+  const tools = (count: number): TimelineItem[] => Array.from({ length: count }, (_, i) => ({
+    id: 't' + i, type: 'tool-call', toolPhase: 'end', timestamp: i,
+  }))
+  const prompt: TimelineItem = { id: 'q', type: 'user-message', text: 'question', timestamp: 0 }
+  const windowFor = (items: TimelineItem[], running = false) => {
+    const segments = splitTimelineRenderSegments(items, { streamingAssistantId: null, agentRunning: running })
+    return buildTimelineRenderWindow(segments, segments.history.length, STEADY_TIMELINE_BLOCKS, !running)
+  }
+
+  it('counts an open tool sequence as flat rows until prose seals it across the live split', () => {
+    const items = [prompt, ...tools(90)]
+    const open = windowFor(items, true)
+    expect(open.displayItems).toHaveLength(STEADY_TIMELINE_BLOCKS)
+    expect(open.visibleItems).toEqual(items.slice(-STEADY_TIMELINE_BLOCKS))
+    expect(open.renderCount).toBe(STEADY_TIMELINE_BLOCKS - 32)
+    const reply: TimelineItem = { id: 'a', type: 'assistant-message', text: 'result', timestamp: 91 }
+    const sealed = windowFor([...items, reply], true)
+    expect(sealed.displayItems.map(b => b.kind)).toEqual(['single', 'tool-group', 'single'])
+    expect(sealed.visibleItems).toEqual([...items, reply])
+  })
+
+  it('keeps whole recent turns within the text budget and bounds a single huge group', () => {
+    const reply: TimelineItem = { id: 'a', type: 'assistant-message', text: 'x'.repeat(9000), timestamp: 12 }
+    const dense = windowFor([prompt, reply, { ...prompt, id: 'q2' }, ...tools(80), { ...reply, id: 'a2' }])
+    expect(dense.visibleItems[0].id).toBe('q2')
+    expect(dense.renderCount).toBe(82)
+    expect(dense.displayItems).toHaveLength(3)
+    expect(windowFor([prompt, ...tools(2000)]).renderCount).toBe(384)
+    expect(windowFor([prompt, { ...reply, text: 'x'.repeat(20000) }]).renderCount).toBe(1)
   })
 })
 

@@ -333,6 +333,7 @@ export function registerSessionHandlers(): void {
         sourceCount: disk.items.length,
         totalCount: disk.totalCount,
         sessionMeta: disk.sessionMeta,
+        ...(disk.olderUserAnchors ? { olderUserAnchors: disk.olderUserAnchors } : {}),
         ...(disk.touchedFiles ? { touchedFiles: disk.touchedFiles } : {}),
       }
     } catch (e: unknown) {

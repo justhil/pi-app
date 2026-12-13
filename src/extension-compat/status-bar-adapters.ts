@@ -44,6 +44,10 @@ export function listBackgroundJobsSpecs(projectDir?: string): BackgroundJobsProt
     .filter((spec): spec is BackgroundJobsProtocolSpec => spec !== null)
 }
 
+export function backgroundExitMessageTypes(projectDir?: string): string[] {
+  return listBackgroundJobsSpecs(projectDir).flatMap((spec) => spec.exitMessageTypes)
+}
+
 export function resolveBackgroundJobsSpecByTool(
   toolName: string,
   projectDir?: string,

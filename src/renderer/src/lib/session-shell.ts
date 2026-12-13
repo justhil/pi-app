@@ -221,7 +221,7 @@ export function evictSessionViewsIfNeeded(runtime?: Record<string, boolean>): vo
   let overflow = keys.length - MAX_SESSION_VIEWS
   for (const key of candidates) {
     if (overflow <= 0) break
-    patchSessionState(key, { timelineItems: [], streamingAssistantId: null, historyTotalCount: 0, historyLoadedCount: 0 })
+    patchSessionState(key, { timelineItems: [], olderUserAnchors: undefined, streamingAssistantId: null, historyTotalCount: 0, historyLoadedCount: 0 })
     meta.delete(key)
     overflow--
   }
@@ -436,6 +436,7 @@ export async function hydrateSessionView(
         streamingAssistantId,
         historyTotalCount: hist.totalCount,
         historyLoadedCount,
+        olderUserAnchors: hist.olderUserAnchors,
         ...(mergedFileChanges ? { fileChanges: mergedFileChanges } : {}),
       })
       hydrateEpochByKey.set(sessionKey, (hydrateEpochByKey.get(sessionKey) ?? 0) + 1)

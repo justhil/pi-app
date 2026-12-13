@@ -1,6 +1,9 @@
 import type { TimelineItem } from '@renderer/stores/ui-store-types'
+import { buildTimelineDisplayItems, type TimelineRawItem } from './timeline-display-items'
 
 const DEFAULT_LIVE_TAIL_MAX = 32
+export const STEADY_TIMELINE_BLOCKS = 48
+const MAX_DEFAULT_HISTORY = STEADY_TIMELINE_BLOCKS * 8
 
 /**
  * Split displayed timeline into stable history vs live tail (Paseo head/tail render model lite).
@@ -30,24 +33,57 @@ export function splitTimelineRenderSegments(
 
 /** A single dense Markdown response can cost more than dozens of collapsed tools.
  * Budget whole rows; never split Markdown, and always keep the newest row. */
-export function budgetedTailRows(items: TimelineItem[], requested: number, maxRows: number, maxChars: number, settled = false): number {
+export function budgetedTailRows(items: TimelineItem[], requested: number, maxRows: number, maxChars: number): number {
+  const limit = Math.min(items.length, requested, maxRows)
   let chars = 0
-  let cost = 0
   let wholeTurn = 0
-  let inCluster = false
-  // Settled, consecutive tools share a single display row. Keep ordinary turns
-  // whole when they fit, but bound even a single huge collapsed cluster.
-  const limit = Math.min(items.length, requested, settled ? maxRows * 8 : maxRows)
   for (let n = 0; n < limit; n++) {
     const item = items[items.length - 1 - n]
-    const collapsed = settled && item.type === 'tool-call' && item.toolPhase === 'end'
-    if (!collapsed || !inCluster) cost++
-    inCluster = collapsed
     if (item.type === 'assistant-message') chars += item.text?.length ?? 0
-    if (n > 0 && (chars > maxChars || cost > maxRows)) return wholeTurn || n
+    if (n > 0 && chars > maxChars) return wholeTurn || n
     if (item.type === 'user-message') wholeTurn = n + 1
   }
   return limit < requested && wholeTurn ? wholeTurn : limit
+}
+
+/** Project once, across the history/live boundary. A sealed activity costs one block
+ * even when tool calls alternate with thinking. An open tail still costs one per row. */
+export function buildTimelineRenderWindow(
+  { history, liveHead }: { history: TimelineItem[]; liveHead: TimelineItem[] },
+  requestedRows: number,
+  rowBudget: number,
+  turnSettled: boolean,
+) {
+  const steady = rowBudget === STEADY_TIMELINE_BLOCKS
+  // Keep the switch commit cheap; explicit reveals and jumps use raw row offsets.
+  const count = rowBudget < STEADY_TIMELINE_BLOCKS
+    ? budgetedTailRows(history, requestedRows, Math.max(0, rowBudget - liveHead.length), 8_000)
+    : Math.min(history.length, requestedRows, steady ? MAX_DEFAULT_HISTORY : rowBudget)
+  const tail = sliceHistoryForViewport(history, count)
+  const visibleItems = liveHead.length ? tail.concat(liveHead) : tail
+  const displayItems = buildTimelineDisplayItems(visibleItems as unknown as TimelineRawItem[], { turnSettled })
+  const full = { visibleItems, displayItems, renderCount: count }
+  if (!steady) return full
+
+  let chars = 0
+  let wholeTurn = -1
+  let first = 0
+  for (let i = displayItems.length - 1; i >= 0; i--) {
+    const block = displayItems[i]
+    if (block.sourceIndex >= count) continue // Always mount the live tail, never split streamed text.
+    const item = block.kind === 'single' ? block.item : null
+    if (item?.type === 'assistant-message') chars += String(item.text ?? '').length
+    const cost = displayItems.length - i
+    if (cost > 1 && (cost > STEADY_TIMELINE_BLOCKS || chars > 14_000)) {
+      first = i + 1
+      break
+    }
+    if (item?.type === 'user-message') wholeTurn = i
+  }
+  if ((first > 0 || count < requestedRows) && wholeTurn >= 0) first = wholeTurn
+  if (!first) return full
+  const skip = Math.min(count, displayItems[first].sourceIndex)
+  return { visibleItems: visibleItems.slice(skip), displayItems: displayItems.slice(first), renderCount: count - skip }
 }
 
 export function sliceHistoryForViewport(history: TimelineItem[], renderCount: number): TimelineItem[] {

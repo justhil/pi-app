@@ -1,17 +1,19 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useUIStore } from '@renderer/stores/ui-store'
+import { useUIStore, type UIState } from '@renderer/stores/ui-store'
 import { getTimelineScrollEl } from './timeline-scroll-bridge'
 import { requestTimelineViewEntry } from './timeline-view-jump'
 import { activeMark, magnify, markY, nearestMark, sameScrubberMarks, scrubberMarks, type ScrubberMark } from './timeline-scrubber-model'
 
 function useStableScrubberMarks(): ScrubberMark[] {
-  const cacheRef = useRef<{ items: unknown; marks: ScrubberMark[] }>({ items: null, marks: [] })
+  const cacheRef = useRef<{ items: UIState['timelineItems']; older: UIState['olderUserAnchors']; marks: ScrubberMark[] } | null>(null)
   return useUIStore((s) => {
-    if (cacheRef.current.items === s.timelineItems) return cacheRef.current.marks
-    const next = scrubberMarks(s.timelineItems)
-    const marks = sameScrubberMarks(cacheRef.current.marks, next) ? cacheRef.current.marks : next
-    cacheRef.current = { items: s.timelineItems, marks }
+    const prev = cacheRef.current
+    const older = s.historySessionFile ? s.olderUserAnchors : undefined
+    if (prev?.items === s.timelineItems && prev.older === older) return prev.marks
+    const next = scrubberMarks(s.timelineItems, older)
+    const marks = prev && sameScrubberMarks(prev.marks, next) ? prev.marks : next
+    cacheRef.current = { items: s.timelineItems, older, marks }
     return marks
   })
 }
@@ -31,8 +33,8 @@ function TimelineScrubberImpl() {
   const [hover, setHover] = useState<number | null>(null)
   // Pointer position on the rail: marks near it grow (hover magnet), farther ones fade back.
   const [pointerY, setPointerY] = useState<number | null>(null)
-  const dragging = useRef(false)
-  const lastJump = useRef(-1)
+  const dragging = useRef<number | null>(null)
+  const lastJump = useRef<string | null>(null)
   const marksRef = useRef(marks)
   marksRef.current = marks
   const activeRef = useRef(active)
@@ -57,6 +59,8 @@ function TimelineScrubberImpl() {
     const ro = new ResizeObserver(() => schedule())
     const measure = () => {
       raf = 0
+      // During capture the pointer owns the mark. A scroll event can still describe the previous jump.
+      if (dragging.current !== null) return
       const el = getTimelineScrollEl()
       if (el !== observed) {
         ro.disconnect()
@@ -66,14 +70,17 @@ function TimelineScrubberImpl() {
       const list = marksRef.current
       if (!el || list.length === 0) return
       const box = el.getBoundingClientRect()
+      // The rail can span thousands of turns; query the mounted window only once.
+      const mounted = new Map<string, HTMLElement>()
+      for (const row of el.querySelectorAll<HTMLElement>('[data-item-id]')) mounted.set(row.dataset.itemId!, row)
       const tops = list.map((m) => {
-        const node = el.querySelector(`[data-item-id="${CSS.escape(m.id)}"]`)
+        const node = m.id && mounted.get(m.id)
         return node ? node.getBoundingClientRect().top - box.top : null
       })
       const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 8
       const atTop = el.scrollTop <= 4
       // View jumps scroll target rows to `block: 'center'` (~47–50% of viewport height), so keep the reading line just below center.
-      setActive(activeMark(tops, el.clientHeight * 0.55, { atTop, atBottom }))
+      setActive(activeMark(tops, box.height * 0.55, { atTop, atBottom }))
     }
     function schedule() {
       if (!raf) raf = requestAnimationFrame(measure)
@@ -97,7 +104,8 @@ function TimelineScrubberImpl() {
   const jump = useCallback((i: number) => {
     const m = marksRef.current[i]
     if (!m) return
-    lastJump.current = i
+    lastJump.current = m.entryId
+    activeRef.current = i
     setActive(i)
     requestTimelineViewEntry(m.entryId)
   }, [])
@@ -120,10 +128,18 @@ function TimelineScrubberImpl() {
   if (marks.length < 2) return null
 
   const indexAt = (clientY: number) => {
+    // Use the same unzoomed layout coordinates as markY, including its fixed 12px gap.
     const rect = railRef.current!.getBoundingClientRect()
-    return nearestMark(clientY - rect.top, marks.length, rect.height)
+    const localY = rect.height ? (clientY - rect.top) * height / rect.height : 0
+    setPointerY(localY)
+    return nearestMark(localY, marks.length, height)
   }
-  const shown = hover ?? null
+  // Keep in-memory scrubbing live. Older marks preview immediately but fetch only on release.
+  const track = (i: number) => {
+    setHover(i)
+    if (marks[i]?.id && lastJump.current !== marks[i].entryId) jump(i)
+  }
+  const shown = hover
 
   return (
     <div
@@ -140,27 +156,34 @@ function TimelineScrubberImpl() {
       data-timeline-scrubber=""
       className="timeline-scrubber group electron-no-drag absolute right-2.5 z-[45] w-4 cursor-pointer touch-none select-none outline-none"
       onPointerMove={(e) => {
-        setPointerY(e.clientY - railRef.current!.getBoundingClientRect().top)
+        if (dragging.current !== null && dragging.current !== e.pointerId) return
         const i = indexAt(e.clientY)
-        if (i !== hover) setHover(i)
-        if (dragging.current && i !== lastJump.current) jump(i)
+        if (dragging.current === e.pointerId) track(i)
+        else if (i !== hover) setHover(i)
       }}
       onPointerLeave={() => {
-        if (dragging.current) return
+        if (dragging.current !== null) return
         setHover(null)
         setPointerY(null)
       }}
       onPointerDown={(e) => {
-        if (e.button !== 0) return
-        dragging.current = true
+        if (e.button !== 0 || dragging.current !== null) return
+        dragging.current = e.pointerId
+        lastJump.current = null
         e.currentTarget.setPointerCapture(e.pointerId)
-        jump(indexAt(e.clientY))
+        track(indexAt(e.clientY))
       }}
-      onPointerUp={() => {
-        dragging.current = false
+      onPointerUp={(e) => {
+        if (dragging.current !== e.pointerId) return
+        dragging.current = null
+        const i = indexAt(e.clientY)
+        if (marks[i]?.entryId !== lastJump.current) jump(i)
       }}
-      onPointerCancel={() => {
-        dragging.current = false
+      onLostPointerCapture={(e) => {
+        if (dragging.current !== e.pointerId) return
+        dragging.current = null
+        setHover(null)
+        setPointerY(null)
       }}
       onKeyDown={(e) => {
         let next = -1
@@ -170,9 +193,11 @@ function TimelineScrubberImpl() {
         else if (e.key === 'End') next = marks.length - 1
         else return
         e.preventDefault()
+        setHover(next)
+        setPointerY(null)
         jump(next)
       }}
-      onFocus={() => setHover(active)}
+      onFocus={() => { if (dragging.current === null) setHover(active) }}
       onBlur={() => setHover(null)}
     >
       {marks.map((m, i) => {
@@ -182,7 +207,7 @@ function TimelineScrubberImpl() {
         const base = i === active ? 0.32 : 0.13
         return (
           <span
-            key={m.id}
+            key={m.entryId}
             aria-hidden
             className="timeline-scrubber-mark absolute right-0 h-[2px] -translate-y-1/2 rounded-full"
             style={{
@@ -208,4 +233,7 @@ function TimelineScrubberImpl() {
   )
 }
 
-export const TimelineScrubber = memo(TimelineScrubberImpl)
+export const TimelineScrubber = memo(function TimelineScrubber() {
+  const sessionKey = useUIStore((s) => s.viewSessionKey)
+  return <TimelineScrubberImpl key={sessionKey} />
+})

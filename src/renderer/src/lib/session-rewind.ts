@@ -193,11 +193,11 @@ export async function navigateSessionToEntry(targetId: string): Promise<boolean>
         }
         const items = sanitizeHistoryTimeline((disk.items || []) as TimelineItem[])
         st.loadHistoryItems(items)
-        st.setHistoryMeta(disk.totalCount ?? disk.sourceCount, disk.sourceCount, file)
+        st.setHistoryMeta(disk.totalCount ?? disk.sourceCount, disk.sourceCount, file, disk.olderUserAnchors)
       } else {
         const items = sanitizeHistoryTimeline((hist.items || []) as TimelineItem[])
         st.loadHistoryItems(items)
-        st.setHistoryMeta(hist.totalCount ?? hist.sourceCount, hist.sourceCount, file)
+        st.setHistoryMeta(hist.totalCount ?? hist.sourceCount, hist.sourceCount, file, hist.olderUserAnchors)
       }
 
       st.setHistoryLoading(false)

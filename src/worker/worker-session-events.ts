@@ -4,6 +4,7 @@ import { sanitizeCompletionPreview, COMPLETION_BODY_MAX, COMPLETION_TITLE_MAX } 
 import { assistantStreamDeltaFromMessageUpdate } from '@shared/pi-message-update'
 import { takeStreamUpdate } from '@shared/stream-merge'
 import {
+  customMessageDisplayText,
   extractTextFromPiMessage,
   normalizeUserMessageDisplayText,
   piUsageTotals,
@@ -11,6 +12,7 @@ import {
   type PiSessionMessage,
 } from '@shared/worker-message'
 import { resolveInteractByTool } from '../extension-compat/adapter-loader.js'
+import { backgroundExitMessageTypes } from '../extension-compat/status-bar-adapters.js'
 import { extractJsonPath, extractStatusFromOutput } from '../extension-compat/json-path.js'
 import {
   computeMutateCallDiffStats,
@@ -199,9 +201,6 @@ export function handleSessionEvent(event: AgentSessionEvent, deps: SessionEventD
     }
     case 'message_start': {
       const msg = event.message as PiSessionMessage
-      if ((msg as { role?: string })?.role === 'custom') {
-        deps.captureAdapterCustomMessage?.(msg)
-      }
       if (msg?.role === 'assistant') {
         assistantTextSnapshot = ''
         assistantThinkingSnapshot = ''
@@ -260,13 +259,14 @@ export function handleSessionEvent(event: AgentSessionEvent, deps: SessionEventD
     }
     case 'message_end': {
       const msg = event.message as PiSessionMessage
-      if ((msg as { role?: string })?.role === 'custom') {
+      let customText = ''
+      if (msg?.role === 'custom') {
+        // Pi emits both start and end for one custom message. Route the finalized details once.
         deps.captureAdapterCustomMessage?.(msg)
+        const projectDir = typeof base.workspaceId === 'string' ? base.workspaceId : undefined
+        customText = customMessageDisplayText(msg, backgroundExitMessageTypes(projectDir))
+        if (!customText) break
       }
-      const isDisplayCustom =
-        (msg as { role?: string; display?: boolean })?.role === 'custom' &&
-        (msg as { display?: boolean })?.display === true
-      const customText = isDisplayCustom ? extractTextFromPiMessage(msg).trim() : ''
       if (msg?.role === 'assistant') {
         pendingTerminalError = terminalErrorFromAssistant(msg)
         lastAssistantPreview = extractTextFromPiMessage(msg)

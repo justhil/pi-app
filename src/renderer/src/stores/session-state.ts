@@ -6,6 +6,7 @@
  * `sessionStates[viewSessionKey]` kept by `reconcileSessionMirror` until every reader uses the
  * keyed state.
  */
+import type { TimelineUserAnchor } from '@shared/timeline-user-anchors'
 import type { AdapterWidgetProjection } from '@shared/adapter-widget'
 import { normalizeSessionFileKey } from '@shared/session-file-key'
 import { workspacePathKey } from '@shared/workspace-path'
@@ -18,6 +19,7 @@ export interface SessionState {
   streamingAssistantId: string | null
   historyTotalCount: number
   historyLoadedCount: number
+  olderUserAnchors?: TimelineUserAnchor[]
   runState: RunState
   workerLiveSnapshot: WorkerLiveSnapshot
   optimisticPendingUserText: string | null
@@ -40,6 +42,7 @@ export const SESSION_FIELDS: readonly SessionField[] = [
   'streamingAssistantId',
   'historyTotalCount',
   'historyLoadedCount',
+  'olderUserAnchors',
   'runState',
   'workerLiveSnapshot',
   'optimisticPendingUserText',
@@ -64,6 +67,7 @@ export const KEYED_SESSION_FIELDS: ReadonlySet<SessionField> = new Set<SessionFi
   'streamingAssistantId',
   'historyTotalCount',
   'historyLoadedCount',
+  'olderUserAnchors',
   // Run state: a switch shows the target session's own run, never the previous one's.
   'runState',
   'workerLiveSnapshot',

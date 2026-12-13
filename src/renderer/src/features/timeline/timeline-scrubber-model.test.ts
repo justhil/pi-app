@@ -15,6 +15,24 @@ describe('scrubberMarks', () => {
       { id: 'u3', entryId: 'u3', preview: 'next' },
     ])
   })
+  it('keeps the same ordered entry targets as older pages mount, without conflating repeated prompts', () => {
+    const anchors = [
+      { entryId: 'first', sourceIndex: 0, preview: 'continue' },
+      { entryId: 'second', sourceIndex: 15, preview: 'continue' },
+    ]
+    const live = [
+      { id: 'u3', type: 'user-message', text: 'continue', sessionEntryId: 'third' },
+      { id: 'opt-user-4', type: 'user-message', text: 'more' },
+    ]
+    const cold = scrubberMarks(live, anchors)
+    const paged = scrubberMarks([{ id: 'hist-2', type: 'user-message', text: 'continue', sessionEntryId: 'second' }, ...live], anchors)
+    for (const marks of [cold, paged]) {
+      expect(marks.map((m) => m.entryId)).toEqual(['first', 'second', 'third', 'opt-user-4'])
+    }
+    expect(cold[1].id).toBeUndefined()
+    expect(paged[1].id).toBe('hist-2')
+    expect(scrubberMarks(live).map((m) => m.entryId)).toEqual(['third', 'opt-user-4'])
+  })
   it('shortens long text', () => {
     expect(previewText('x'.repeat(100), 10)).toBe(`${'x'.repeat(9)}…`)
   })
@@ -44,6 +62,7 @@ describe('rail geometry', () => {
     expect(nearestMark(0, 3, 200)).toBe(0)
     expect(nearestMark(500, 3, 200)).toBe(2)
     expect(nearestMark(10, 0, 200)).toBe(-1)
+    expect(nearestMark(6, 3, 12)).toBe(2)
   })
   it('magnifies marks near the pointer and fades with distance', () => {
     expect(magnify(0)).toBe(1)

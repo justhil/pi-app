@@ -102,6 +102,29 @@ describe('worker timeline tool-result projection', () => {
   })
 })
 
+describe('background job receipts', () => {
+  it('keeps single and batched exits out of both history shapes without matching message text', () => {
+    const content = '2 background tasks finished: echo result'
+    const task = { id: 'bg_1', command: 'echo result', status: 'exited', exitCode: 0 }
+    const exit = { role: 'custom', customType: 'background-exit', display: true, content, details: task }
+    const batch = { ...exit, details: [task, { ...task, id: 'bg_2', exitCode: 1 }] }
+    const visible = [
+      { role: 'user', content },
+      { ...exit, customType: 'other-notice' },
+      { role: 'assistant', content: [{ type: 'text', text: content }] },
+    ]
+    const messages = [exit, batch, ...visible, { ...exit, customType: 'other-notice', display: false }]
+    const branch = messages.map((message, i) => ({ type: 'message', id: String(i), message }))
+    const entries = [{ ...batch, type: 'custom_message', id: 'batch' }, ...branch]
+    for (const rows of [normalizeMessages(messages), timelineItemsFromBranchPath(entries)]) {
+      expect(rows.map((row) => [row.type, row.text])).toEqual([
+        ['user-message', content], ['assistant-message', content], ['assistant-message', content],
+      ])
+    }
+    expect(timelineItemsFromBranchPath(entries).map((row) => row.sessionEntryId)).toEqual(['2', '3', '4'])
+  })
+})
+
 describe('worker timeline row ids', () => {
   it('stay unique when another process (or a restarted counter) builds the same rows', () => {
     const messages = [

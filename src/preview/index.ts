@@ -77,6 +77,7 @@ process.parentPort.on('message', async (event: { data?: PreviewRequest } | Previ
         message.payload.limit == null ? undefined : Number(message.payload.limit),
         message.payload.leafId as string | null | undefined,
         message.activeSdkPath,
+        String(message.payload.cwd || ''),
       )
     } else if (message.type === 'session.tree') {
       result = await flattenTreeFromSessionFile(

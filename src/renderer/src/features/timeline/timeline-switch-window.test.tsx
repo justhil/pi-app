@@ -89,6 +89,46 @@ describe('timeline mounted window on session switch (D261-style)', () => {
     expect(mountedRows()).toBe(20)
   })
 
+  it('keeps recent questions across a switch when thinking and tool rows collapse into summaries', async () => {
+    const items: TimelineItem[] = rows('earlier', 4)
+    items.push({ id: 'question', type: 'user-message', text: 'Compare the two layouts', timestamp: 10 })
+    for (let i = 0; i < 60; i++) {
+      items.push({ id: 'bridge-' + i, type: 'assistant-message', thinkingText: i % 2 ? 'Inspecting' : '', timestamp: 11 + i })
+      items.push({ id: 'tool-' + i, type: 'tool-call', toolName: 'read', toolPhase: 'end', timestamp: 11 + i })
+      if (i === 44) items.push({ id: 'progress', type: 'assistant-message', text: 'First pass', timestamp: 56 })
+    }
+    items.push({ id: 'reply', type: 'assistant-message', text: 'Final comparison', timestamp: 90 })
+    const session = sessionState('/tmp/proj/compare.jsonl', items)
+    useUIStore.setState({ ...sessionState('/tmp/proj/other.jsonl', rows('other', 20)), timelineVisibleTurns: 2 })
+    const { container } = render(<Timeline />)
+    await nextFrames()
+    act(() => useUIStore.setState({ ...session, streamingAssistantId: 'reply' }))
+    expect(container.querySelector('[data-item-id="question"]')).toBeNull()
+    await nextFrames()
+    const checkRecent = () => {
+      expect(container.querySelector('[data-item-id="question"]')).not.toBeNull()
+      expect(container.querySelector('[data-item-id="earlier-2"]')).not.toBeNull()
+      expect(container.querySelector('[data-item-id="earlier-0"]')).toBeNull()
+      expect(container.querySelectorAll('.tool-group-hit')).toHaveLength(2)
+      expect(container.textContent).toContain('First pass')
+      expect(container.textContent).toContain('Final comparison')
+    }
+    const group = () => container.querySelectorAll('.tool-group-hit')[1]
+    checkRecent()
+    expect(group().getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(group())
+    act(() => useUIStore.setState({ streamingAssistantId: null }))
+    checkRecent()
+    expect(group().getAttribute('aria-expanded')).toBe('true')
+    act(() => useUIStore.setState(sessionState('/tmp/proj/other.jsonl', rows('other', 20))))
+    act(() => useUIStore.setState(session))
+    await nextFrames()
+    checkRecent()
+    expect(group().getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(group())
+    expect(group().getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('shows whole user turns, however many tool calls they hold', async () => {
     // 15 turns, each: user message, 30 tool calls, a reply.
     const items: TimelineItem[] = []

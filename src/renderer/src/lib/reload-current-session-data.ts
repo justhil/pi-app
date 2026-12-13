@@ -58,7 +58,7 @@ export async function reloadCurrentSessionData(): Promise<{ ok: boolean; error?:
     const nextLoaded = keptOlderPrefix
       ? Math.min(totalCount, Math.max(diskCount, prevLoaded + Math.max(0, totalCount - prevTotal)))
       : diskCount
-    useUIStore.getState().setHistoryMeta(totalCount, nextLoaded, sessionFile)
+    useUIStore.getState().setHistoryMeta(totalCount, nextLoaded, sessionFile, hist.olderUserAnchors)
     bumpSessionHydrateEpoch(sessionFile)
     captureVisibleLiveSessionTimeline()
     await applyComposerDisplayMeta(sessionMeta)
