@@ -156,8 +156,26 @@ describe('R8 image preview IPC', () => {
     await expect(readImage('grow.png')).resolves.toEqual({ ok: false, error: 'too_large' })
   })
 
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+
+  it('previews the same direct image via the OS temp alias or its canonical path', async () => {
+    const dir = await realpath(await mkdtemp(join(tmpdir(), 'pi-preview-temp-')))
+    const alias = join(root, 'temp-alias')
+    try {
+      await symlink(dir, alias, process.platform === 'win32' ? 'junction' : 'dir')
+      vi.stubEnv(process.platform === 'win32' ? 'TEMP' : 'TMPDIR', alias)
+      expect(tmpdir()).toBe(alias)
+      await writeFile(join(dir, 'preview.png'), png)
+      for (const parent of [alias, dir]) {
+        await expect(readImage(join(parent, 'preview.png'))).resolves.toMatchObject({ ok: true, mimeType: 'image/png' })
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('limits temp previews to direct raster images, not nested files, links or renamed text', async () => {
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
     const image = root + '.png'
     const link = root + '-link.png'
     const nested = await mkdtemp(join(tmpdir(), 'pi-nested-'))

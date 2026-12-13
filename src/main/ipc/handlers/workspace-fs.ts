@@ -51,12 +51,16 @@ async function resolveImagePreviewPath(req: { workspaceRoot: string; path: strin
   const resolved = await resolvePathUnderWorkspace(root, pathInput)
   if (resolved.ok || resolved.error !== 'outside_workspace') return resolved
   if (!isAbsolute(pathInput) || /^[/\\]{2}/.test(pathInput) || !/\.(png|jpe?g|gif|webp|bmp)$/i.test(pathInput) ||
-      basename(pathInput).includes(':') || relative(tmpdir(), dirname(resolve(pathInput))) !== '') return outside
+      basename(pathInput).includes(':')) return outside
+  // The OS can report an alias (e.g. a Windows short path) while the agent returns the real path.
+  const osTemp = tmpdir()
+  const temp = await realpath(osTemp).catch(() => null)
+  const parent = dirname(resolve(pathInput))
+  if (!temp || (relative(osTemp, parent) !== '' && relative(temp, parent) !== '')) return outside
   const info = await lstat(pathInput).catch(() => null)
   if (!info?.isFile() || info.nlink !== 1) return outside
   const canonical = await realpath(pathInput).catch(() => null)
-  const temp = await realpath(tmpdir()).catch(() => null)
-  if (!temp || !canonical || dirname(canonical) !== temp) return outside
+  if (!canonical || dirname(canonical) !== temp) return outside
   return { ok: true, abs: canonical, temporary: true }
 }
 
