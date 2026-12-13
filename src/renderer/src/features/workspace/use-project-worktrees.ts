@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { GitWorktreeList } from '@shared/git-worktree'
 import { workspacePathKey } from '@shared/workspace-path'
 import { ipcClient } from '@renderer/lib/ipc-client'
@@ -9,7 +9,10 @@ export function useProjectWorktrees(paths: string[]) {
   const [loading, setLoading] = useState(false)
   const [missingPaths, setMissingPaths] = useState<Set<string>>(() => new Set())
   const [revision, setRevision] = useState(0)
-  const signature = JSON.stringify([...paths].sort((a, b) => workspacePathKey(a).localeCompare(workspacePathKey(b))))
+  const refresh = useCallback(() => setRevision((value) => value + 1), [])
+  const signature = useMemo(() => JSON.stringify(
+    [...paths].sort((a, b) => workspacePathKey(a).localeCompare(workspacePathKey(b))),
+  ), [paths])
 
   useEffect(() => {
     let cancelled = false
@@ -54,5 +57,5 @@ export function useProjectWorktrees(paths: string[]) {
     return () => { cancelled = true }
   }, [signature, revision])
 
-  return { listings, missingPaths, failed, loading, refresh: () => setRevision((value) => value + 1) }
+  return { listings, missingPaths, failed, loading, refresh }
 }

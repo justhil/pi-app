@@ -118,15 +118,30 @@ export function ProjectSidebar({
   const scopeLabel = t(sessionScope === 'project' ? 'common:sidebar.thisProject' : 'common:sidebar.allProjects')
   const searchActive = sessionQuery.trim().length > 0
   const searchOpen = searchExpanded || searchActive
+  const sectionExpanded = searchActive || sectionOpen
+  const searchTriggerRef = useRef<HTMLButtonElement>(null)
+  const restoreSearchFocus = useRef(false)
+  const closeSearch = () => {
+    restoreSearchFocus.current = true
+    setSessionQuery('')
+    setSearchExpanded(false)
+  }
+  useLayoutEffect(() => {
+    // With both header shortcuts hidden, the trigger lives in the filtered project section.
+    if (searchOpen) searchInputRef.current?.focus()
+    else if (restoreSearchFocus.current) searchTriggerRef.current?.focus()
+    restoreSearchFocus.current = false
+  }, [searchOpen])
+
   const projectPaths = useMemo(() => projectFolderOrder(
     recentProjects.filter((path) => !isSandboxPath(path)),
     currentWorkspace && !isSandboxPath(currentWorkspace) ? currentWorkspace : null,
     recentProjectsFixedOrder,
   ), [recentProjects, currentWorkspace, recentProjectsFixedOrder])
-  const worktrees = useProjectWorktrees(projectPaths)
+  const { listings, missingPaths, failed: worktreesFailed, refresh: refreshWorktrees } = useProjectWorktrees(projectPaths)
   const projectGroups = useMemo(() => groupSidebarProjects(
-    projectPaths.filter((path) => !worktrees.missingPaths.has(workspacePathKey(path))), worktrees.listings,
-  ), [projectPaths, worktrees.listings, worktrees.missingPaths])
+    projectPaths.filter((path) => !missingPaths.has(workspacePathKey(path))), listings,
+  ), [projectPaths, listings, missingPaths])
   const diskPaths = useMemo(() => projectGroups.flatMap((group) => group.projects.map((project) => project.path)), [projectGroups])
   const activeRepository = projectGroups.find((group) => group.repositoryPath && group.projects.some((project) => workspacePathsEqual(project.path, currentWorkspace)))?.key
 
@@ -356,10 +371,10 @@ export function ProjectSidebar({
   }, [currentWorkspace])
 
   const handleProjectListChange = useCallback(() => {
-    worktrees.refresh()
+    refreshWorktrees()
     reloadSidebarSettings()
     refreshSessionsAfterMutation()
-  }, [worktrees, reloadSidebarSettings, refreshSessionsAfterMutation])
+  }, [refreshWorktrees, reloadSidebarSettings, refreshSessionsAfterMutation])
   const projectMenu = useProjectContextMenu(handleProjectListChange)
 
   useEffect(() => {
@@ -386,7 +401,7 @@ export function ProjectSidebar({
   // The top-right reload button also refreshes projects, worktrees and open session lists.
   const refreshProjects = useRef<() => void>(() => {})
   refreshProjects.current = () => {
-    worktrees.refresh()
+    refreshWorktrees()
     reloadSidebarSettings()
     refreshSandboxes()
     const visible = diskPaths.filter((path) => expandedPaths.has(workspacePathKey(path)))
@@ -395,18 +410,17 @@ export function ProjectSidebar({
   useEffect(() => {
     const onReload = () => refreshProjects.current()
     window.addEventListener(SIDEBAR_RELOAD_EVENT, onReload)
-    const onBranchSwitched = () => worktrees.refresh()
-    window.addEventListener('pi-desktop:git-branch-switched', onBranchSwitched)
+    window.addEventListener('pi-desktop:git-branch-switched', refreshWorktrees)
     const offGit =
       typeof window.piDesktop?.onGitWorkspaceChanged === 'function'
-        ? window.piDesktop.onGitWorkspaceChanged(() => worktrees.refresh())
+        ? window.piDesktop.onGitWorkspaceChanged(refreshWorktrees)
         : () => {}
     return () => {
       window.removeEventListener(SIDEBAR_RELOAD_EVENT, onReload)
-      window.removeEventListener('pi-desktop:git-branch-switched', onBranchSwitched)
+      window.removeEventListener('pi-desktop:git-branch-switched', refreshWorktrees)
       if (typeof offGit === 'function') offGit()
     }
-  }, [worktrees])
+  }, [refreshWorktrees])
 
   // Current project only on startup / workspace switch — never every recent project.
   useEffect(() => {
@@ -516,10 +530,15 @@ export function ProjectSidebar({
     return next
   }, [sessionsByWorkspace, currentWorkspace, currentKey, sessionsWorkspace, sessions])
 
-  const visiblePaths = searchActive
-    ? diskPaths.filter((path) => (sessionScope === 'all' || workspacePathsEqual(path, currentWorkspace))
-      && (mergedSessionsByWorkspace[workspacePathKey(path)]?.some((session) => matchesSessionQuery(session, sessionQuery)) || loadingSessionPaths.has(workspacePathKey(path)) || sessionErrors[workspacePathKey(path)]))
-    : diskPaths
+  const visiblePaths = useMemo(() => {
+    if (!searchActive) return null
+    return new Set(diskPaths.filter((path) => {
+      if (sessionScope !== 'all' && !workspacePathsEqual(path, currentWorkspace)) return false
+      const key = workspacePathKey(path)
+      return loadingSessionPaths.has(key) || sessionErrors[key]
+        || mergedSessionsByWorkspace[key]?.some((session) => matchesSessionQuery(session, sessionQuery))
+    }))
+  }, [searchActive, diskPaths, sessionScope, currentWorkspace, loadingSessionPaths, sessionErrors, mergedSessionsByWorkspace, sessionQuery])
   const visibleSandboxes = searchActive
     ? sandboxes.filter((box) => (sessionScope === 'all' || box.path === currentWorkspace)
       && box.label.toLowerCase().includes(sessionQuery.trim().toLowerCase()))
@@ -624,7 +643,7 @@ export function ProjectSidebar({
           siblingPaths,
         })
       }
-      onBranchSwitched={() => worktrees.refresh()}
+      onBranchSwitched={refreshWorktrees}
       sessionTree={<ProjectSessionTree
         workspacePath={path}
         projectSessions={rows}
@@ -785,17 +804,16 @@ export function ProjectSidebar({
   const renderSearchTrigger = () => (
     <button
       type="button"
+      ref={searchTriggerRef}
       data-pi-slot="sidebar-search-trigger"
       title={t('common:sidebar.search')}
       aria-label={t('common:sidebar.search')}
       aria-pressed={searchOpen}
+      onMouseDown={(e) => { if (searchOpen && e.button === 0) e.preventDefault() }}
       onClick={() => {
-        if (searchOpen && !searchActive) {
-          setSearchExpanded(false)
-        } else {
-          setSearchExpanded(true)
-          requestAnimationFrame(() => searchInputRef.current?.focus())
-        }
+        if (!searchOpen) setSearchExpanded(true)
+        else if (searchActive) searchInputRef.current?.focus()
+        else closeSearch()
       }}
       className={cn(
         'flex h-7 w-7 items-center justify-center rounded-md transition-colors',
@@ -834,22 +852,24 @@ export function ProjectSidebar({
         {/* Expandable inline search */}
         {searchOpen ? (
           <div className="sidebar-search-block px-3 pb-2">
-            <div className="workbench-search sidebar-search">
+            <div
+              className="workbench-search sidebar-search"
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+                e.preventDefault()
+                e.stopPropagation()
+                closeSearch()
+              }}
+              onBlur={(e) => {
+                if (!searchActive && !e.currentTarget.contains(e.relatedTarget)) setSearchExpanded(false)
+              }}
+            >
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
               <input
                 ref={searchInputRef}
                 type="search"
                 value={sessionQuery}
                 onChange={(e) => setSessionQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    setSessionQuery('')
-                    setSearchExpanded(false)
-                  }
-                }}
-                onBlur={() => {
-                  if (!sessionQuery.trim()) setSearchExpanded(false)
-                }}
                 aria-label={t('common:sidebar.searchSessions')}
                 aria-description={`${t('common:sidebar.searchScope')}: ${scopeLabel}`}
                 placeholder={t('common:sidebar.searchSessions')}
@@ -864,7 +884,7 @@ export function ProjectSidebar({
                     setSessionQuery('')
                     searchInputRef.current?.focus()
                   } else {
-                    setSearchExpanded(false)
+                    closeSearch()
                   }
                 }}
               >
@@ -880,7 +900,8 @@ export function ProjectSidebar({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setSessionScope((scope) => (scope === 'project' ? 'all' : 'project'))}
               >
-                <span>{t(sessionScope === 'project' ? 'common:sidebar.scopeProject' : 'common:sidebar.scopeAll')}</span>
+                <span className="sidebar-search-scope-label" aria-hidden={sessionScope !== 'project'}>{t('common:sidebar.scopeProject')}</span>
+                <span className="sidebar-search-scope-label" aria-hidden={sessionScope !== 'all'}>{t('common:sidebar.scopeAll')}</span>
                 <span className="sidebar-search-scope-track" aria-hidden />
               </button>
             </div>
@@ -927,16 +948,13 @@ export function ProjectSidebar({
           </div>
         ) : null}
 
-        {searchActive && !visiblePaths.length && !visibleSandboxes.length && (
+        {visiblePaths?.size === 0 && !visibleSandboxes.length && (
           <div className="px-5 py-6 text-center text-xs text-foreground-secondary">
             <p>{t('common:sidebar.noResults')}</p>
             <button
               type="button"
               className="workbench-button mt-2"
-              onClick={() => {
-                setSessionQuery('')
-                setSearchExpanded(false)
-              }}
+              onClick={closeSearch}
             >
               {t('common:sidebar.clearSearch')}
             </button>
@@ -1049,7 +1067,7 @@ export function ProjectSidebar({
         ) : null}
 
         {/* Primary Section: Projects & Sessions */}
-        <div className={cn(pinnedQuickItems.length > 0 && !searchActive ? 'mt-5' : showNewChat ? 'mt-5' : 'mt-1', 'px-3')} hidden={searchActive && visiblePaths.length === 0}>
+        <div className={cn(pinnedQuickItems.length > 0 && !searchActive ? 'mt-5' : showNewChat ? 'mt-5' : 'mt-1', 'px-3')} hidden={visiblePaths?.size === 0}>
           <div className="sidebar-section-head">
             <span className="sidebar-section-title flex-1">{t('common:sidebar.projects')}</span>
             {!showBrand && !showNewChat ? renderSearchTrigger() : null}
@@ -1064,7 +1082,7 @@ export function ProjectSidebar({
               <Plus className="h-3.5 w-3.5" strokeWidth={1.65} />
             </button>
           </div>
-          {worktrees.failed && <div role="status" className="px-2 pb-2 text-xs text-foreground-secondary">{t('common:sidebar.worktreeReadFailed')}</div>}
+          {worktreesFailed && <div role="status" className="px-2 pb-2 text-xs text-foreground-secondary">{t('common:sidebar.worktreeReadFailed')}</div>}
           {diskPaths.length === 0 ? (
             <button
               type="button"
@@ -1077,7 +1095,7 @@ export function ProjectSidebar({
           ) : (
             <div className="space-y-2">
               {projectGroups.map((group) => {
-                const projects = group.projects.filter((project) => visiblePaths.includes(project.path))
+                const projects = visiblePaths ? group.projects.filter((project) => visiblePaths.has(project.path)) : group.projects
                 if (!projects.length) return null
                 if (!group.repositoryPath) {
                   return projects.map((project) =>
@@ -1102,7 +1120,8 @@ export function ProjectSidebar({
                         aria-expanded={open}
                         title={group.repositoryPath}
                         {...projectDragProps(group.key, name)}
-                        onClick={() => setRepositoryOpen((previous) => ({ ...previous, [group.key]: !open }))}
+                        aria-disabled={searchActive}
+                        onClick={() => { if (!searchActive) setRepositoryOpen((previous) => ({ ...previous, [group.key]: !open })) }}
                         onContextMenu={(event) =>
                           projectMenu.open(event, group.repositoryPath!, name, {
                             isRepositoryGroup: true,
@@ -1167,16 +1186,17 @@ export function ProjectSidebar({
           <div className="sidebar-section-head">
             <button
               type="button"
-              onClick={() => setSectionOpen(!sectionOpen)}
+              aria-disabled={searchActive}
+              onClick={() => { if (!searchActive) setSectionOpen(!sectionOpen) }}
               className="sidebar-section-hit flex min-w-0 flex-1 items-center gap-1 py-0.5 text-left"
-              aria-expanded={sectionOpen}
+              aria-expanded={sectionExpanded}
             >
               <span className="sidebar-section-title">
                 {t('common:sidebar.conversations')}
               </span>
               <ChevronRight
                 className="chevron-expand h-3 w-3 shrink-0 text-foreground-secondary/50"
-                data-open={sectionOpen ? 'true' : 'false'}
+                data-open={sectionExpanded ? 'true' : 'false'}
               />
             </button>
             <button
@@ -1189,7 +1209,7 @@ export function ProjectSidebar({
               <Plus className="h-3.5 w-3.5" strokeWidth={1.65} />
             </button>
           </div>
-          <SidebarAnimatedCollapse open={searchActive || sectionOpen}>
+          <SidebarAnimatedCollapse open={sectionExpanded}>
             <div className="space-y-0.5">
               {sortedVisibleSandboxes.length === 0 ? null : (
                 sortedVisibleSandboxes.map((box) => (

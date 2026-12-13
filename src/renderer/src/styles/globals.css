@@ -662,41 +662,26 @@
     overflow: hidden;
     min-height: 0;
   }
-  /* 侧栏折叠：height 由组件精确测量，避免 max-height 过大导致视觉上瞬间展开。
-     240ms 对齐 files-tree / adapter-widget，原 520ms 在会话树上明显拖沓。 */
+  /* 侧栏与子会话树用相同的布局过渡。网格跟随内容高度，反向切换时从当前帧继续。 */
   .sidebar-collapse {
-    overflow: hidden;
-    height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 0fr;
     opacity: 0;
     transition:
-      height 240ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
+      grid-template-rows 200ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 150ms ease-out;
   }
-  .sidebar-collapse-inner {
-    transform: translateY(-6px) scaleY(0.98);
-    transform-origin: top;
-    transition:
-      transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
-    opacity: 0.6;
-  }
-  .sidebar-collapse-open .sidebar-collapse-inner,
-  .sidebar-collapse[data-open='true'] .sidebar-collapse-inner {
-    transform: translateY(0) scaleY(1);
+  .sidebar-collapse[data-open='true'] {
+    grid-template-rows: 1fr;
     opacity: 1;
   }
+  .sidebar-collapse-inner {
+    min-height: 0;
+    overflow: hidden;
+  }
   @media (prefers-reduced-motion: reduce) {
-    .sidebar-collapse {
-      transition: none !important;
-      opacity: 1 !important;
-      height: auto !important;
-    }
-    .sidebar-collapse:not(.sidebar-collapse-open):not([data-open='true']) {
-      display: none;
-    }
-    .sidebar-collapse-inner {
-      transform: none !important;
-    }
+    .sidebar-collapse,
     .chevron-expand,
     .nav-row,
     .chrome-icon-btn,
@@ -2532,6 +2517,7 @@
 /* Every search box draws its own clear button (or none); the native one would make a second X. */
 input[type='search']::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
 .workbench-search .workbench-icon { width: 26px; min-height: 28px; margin-right: -6px; }
+.sidebar-search-block { container-type: inline-size; }
 .workbench-search.sidebar-search {
   min-height: 30px;
   gap: 6px;
@@ -2568,7 +2554,15 @@ input[type='search']::-webkit-search-cancel-button { display: none; -webkit-appe
   white-space: nowrap;
   cursor: pointer;
 }
-.sidebar-search:focus-within .sidebar-search-scope { display: inline-flex; }
+.sidebar-search:focus-within .sidebar-search-scope { display: inline-grid; grid-template-columns: auto 20px; }
+/* Both translations size the same slot, so toggling scope never moves the clear button. */
+.sidebar-search-scope-label { grid-area: 1 / 1; }
+.sidebar-search-scope-label[aria-hidden='true'] { visibility: hidden; }
+@container (max-width: 224px) {
+  .workbench-search.sidebar-search { gap: 3px; padding-left: 7px; }
+  .sidebar-search > svg { display: none; }
+  .sidebar-search-scope { padding-inline: 4px; }
+}
 .sidebar-search-scope:hover { background: var(--bg-hover); color: hsl(var(--foreground)); }
 .sidebar-search-scope:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -3px; }
 .sidebar-search-scope[aria-checked='true'] { color: hsl(var(--foreground)); }
@@ -2677,6 +2671,9 @@ input[type='search']::-webkit-search-cancel-button { display: none; -webkit-appe
   background: var(--bg-hover);
   color: hsl(var(--foreground) / 0.85);
 }
+.sidebar-project-hit:focus-visible,
+.sidebar-repository-hit:focus-visible,
+[data-pi-slot='sidebar-search-trigger']:focus-visible,
 .sidebar-section-action:focus-visible {
   outline: 2px solid hsl(var(--ring));
   outline-offset: -2px;

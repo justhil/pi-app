@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { __resetRefreshWorkspaceSessionListsForTests } from '@renderer/lib/refresh-workspace-session-lists'
 import { ProjectSidebar } from './project-sidebar'
@@ -64,6 +65,66 @@ describe('repository / checkout / session sidebar', () => {
       ['session.list', { workspaceId: '/copies/feature', refresh: true }],
     ])
     expect(mocks.invoke.mock.calls.filter(([method]) => method === 'desktop.gitWorktrees').every(([, req]) => !!req.workspaceId)).toBe(true)
+  })
+
+  it('keeps the git listener across search renders and still refreshes on a branch switch', async () => {
+    const subscribe = vi.spyOn(window, 'addEventListener')
+    try {
+      sidebar()
+      await screen.findByText('/copies/feature question')
+      const reads = () => mocks.invoke.mock.calls.filter(([method]) => method === 'desktop.gitWorktrees').length
+      const before = reads()
+      fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'lookup' } })
+      expect(reads()).toBe(before)
+      fireEvent(window, new Event('pi-desktop:git-branch-switched'))
+      await waitFor(() => expect(reads()).toBeGreaterThan(before))
+      expect(subscribe.mock.calls.filter(([event]) => event === 'pi-desktop:git-branch-switched')).toHaveLength(1)
+    } finally {
+      subscribe.mockRestore()
+    }
+  })
+
+  it('keeps focus inside empty search on Tab, restores it on Escape, and respects outside focus', async () => {
+    const user = userEvent.setup()
+    sidebar()
+    await screen.findByText('/copies/feature question')
+    const trigger = screen.getByRole('button', { name: 'Search' })
+    await user.click(trigger)
+    await waitFor(() => expect(screen.getByRole('searchbox')).toHaveFocus())
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Clear search' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('switch')).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(trigger).toHaveFocus()
+    await user.click(trigger)
+    await waitFor(() => expect(screen.getByRole('searchbox')).toHaveFocus())
+    const outside = screen.getByRole('button', { name: 'Open folder' })
+    act(() => outside.focus())
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(outside).toHaveFocus()
+  })
+
+  it('returns focus to the project header after leaving a search with no matches', async () => {
+    const uiCustomization = useUIStore.getState().uiCustomization
+    useUIStore.setState({ uiCustomization: { ...uiCustomization, shellSidebarShowBrand: false, shellSidebarShowNewChat: false } })
+    try {
+      sidebar()
+      await screen.findByText('/copies/feature question')
+      const trigger = screen.getByRole('button', { name: 'Search' })
+      fireEvent.click(trigger)
+      const input = screen.getByRole('searchbox')
+      input.focus()
+      fireEvent.change(input, { target: { value: 'no matching session' } })
+      expect(trigger.closest('[hidden]')).not.toBeNull()
+      fireEvent.keyDown(input, { key: 'Escape' })
+      expect(trigger.closest('[hidden]')).toBeNull()
+      expect(trigger).toHaveFocus()
+    } finally {
+      act(() => useUIStore.setState({ uiCustomization }))
+    }
   })
 
   it('keeps one scope switch inside the search frame and returns focus after clearing', async () => {

@@ -1,4 +1,4 @@
-import { act, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { __resetRefreshWorkspaceSessionListsForTests } from '@renderer/lib/refresh-workspace-session-lists'
@@ -36,6 +36,23 @@ function tempChatsToggle(container: HTMLElement): HTMLElement {
 }
 
 describe('temp chats section', () => {
+  it('shows the effective open state in search without changing the folded preference', async () => {
+    useUIStore.setState({ ephemeralSandboxDraft: false, currentWorkspace: '/project' })
+    const { container } = render(<ProjectSidebar onOpenProject={() => {}} openProjectLabel="Open folder" />)
+    const toggle = tempChatsToggle(container)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    fireEvent.click(screen.getByRole('switch'))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'older' } })
+    await screen.findByText('older chat')
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(toggle.querySelector('.chevron-expand')).toHaveAttribute('data-open', 'true')
+    fireEvent.click(toggle)
+    fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Escape' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(localStorage.getItem('pi-desktop:sidebar-temp-chats-open')).toBe('0')
+  })
+
   it('should_stay_open_when_the_first_message_moves_a_draft_into_a_sandbox_not_listed_yet', async () => {
     const { container } = render(<ProjectSidebar onOpenProject={() => {}} openProjectLabel="Open folder" />)
     await waitFor(() => expect(tempChatsToggle(container).getAttribute('aria-expanded')).toBe('true'))
