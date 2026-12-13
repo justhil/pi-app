@@ -6,51 +6,67 @@
 
 ## [0.8.3] — 2026-12-13
 
+[v0.8.2 → v0.8.3](https://github.com/justhil/pi-app/compare/v0.8.2...v0.8.3)：空间画板支持手写和跨端同步，输入框新增提示词润色，对话中的引用可保留发送时的快照。
+
 ### 新增
 
-- **桌面和 Android 共用一张画板**：在 pi Remote 里拍照、导入图片或多页 PDF，用笔写下解题过程，圈选一部分或选中整页向 AI 提问。桌面端可同步查看和接着编辑；短暂断网时先在本机保留画板修改，重连后补发。使用跨端画布时，建议将两端都更新到 0.8.3
-- **画布 v3：压感书写与独立窗口（#158、#163）**：新增六种笔刷、荧光笔、渐隐激光笔、停笔规整图形、整笔擦和局部擦。可用套索一起移动或缩放笔迹和卡片，把画板保存为 `.canvas.json` 文件，或在副屏置顶显示。桌面画布支持中、英、日、俄四种语言
-- **把网页、文件和画布引用到对话**：从浏览器发送网页正文、选区或批注截图，也能引用项目文件、画布选区和对话中的文字。重开会话仍能预览发送时的快照，也可点「回到来源」查看原件。引用网页不会自动开启 AI 浏览器控制
-- **提示词润色（#158）**：可结合最近几轮对话润色草稿，支持两阶段深度润色、查看差异和单独指定快速模型。按 `Tab` 采纳、`Esc` 放弃；采纳后保留 `@文件` 引用，不会自动发送，可撤销还原
-- **回答中的文件链接（#163）**：点击 `src/main.ts` 这样的路径打开文件，右键可复制路径或在文件夹中显示。Office 文档、PDF、音视频和压缩包用系统默认应用打开，已发送的图片附件可直接放大查看
-- **插件目录**：「已安装」「可添加」「独立面板」集中展示，选中插件即可查看功能、配置和安装范围。同名插件可按项目或全局分别开关。查找线上包请切到「npm」，查看本机账号请切到「GitHub」；本地搜索词不会带到 npm
-- **模型设置（#158、#162、#164）**：「设置 → 模型」集中管理供应商登录与密钥，新增 Atlas Cloud 渠道预设。「模型编排」提供按难度分流、首次编辑后切换轻量模型、接口失败时换用备用模型等预设
-- **窗口缩放（#160）**：用 `Ctrl/⌘` 配合 `=`、`-` 或 `0` 放大、缩小或重置，也可用 `Ctrl` + 滚轮和浮动控件调整。缩放范围为 70%–150%，重启后保留
+- **画板手写与批注（#158、#163）**：用压感笔在画板或放大的卡片上书写。支持六种笔刷、荧光笔、渐隐激光笔、停笔规整图形、整笔擦和局部擦。套索可一起移动、缩放笔迹与卡片，也可圈选内容让 AI 在原板上批注
+- **画板文件与独立窗口（#158）**：画板按会话自动保存，不在项目里生成文件。可另存为 `.canvas.json` 文件并重新打开，也可将画布移到副屏、置顶或召回主窗口
+- **Android 画板与桌面同步**：在会话顶部点「画板」或输入 `/canvas`，拍照、插入图片或导入多页 PDF，圈题提问或请 AI 检查推导。用笔书写、单指平移、双指缩放，兼容设备可自定义笔身双击和侧键。断网时暂存修改，重连后补发。跨端使用请将 pi Desktop 和 pi Remote 都更新到 0.8.3
+- **提示词润色（#158）**：在输入框按 `Alt+P`，选择精简、结构化、消歧或深入，预览草稿改动。可指定润色模型，选择是否参考最近对话和 Git 变更文件名。按 `Tab` 采纳或 `Esc` 放弃。采纳后保留 `@文件` 引用，不会自动发送，也可撤销
+- **带来源的对话引用**：网页选区、批注截图、项目文件、画布选区和对话摘录都可作为引用插入输入框。发送前可更新文件引用，发送后重开会话仍可查看当时的快照，点「回到来源」再看原件。网页批注也可以直接放到画布上
+
+### 使用变化
+
+- **浏览器控制**：打开网页或引用网页内容不再自动让 AI 控制浏览器。需要 AI 操作时，在浏览器面板的「控制」菜单选择内置浏览器或 Chrome
+- **右侧栏**：点 `+` 可直接搜索并打开项目文件，也可从最近打开的文件中选择。右键标签可将常用面板置顶到选择器。文件面板较窄时，文件树和正文改为切换显示
+- **插件中心**：按「已安装」「可添加」「独立面板」筛选，在详情中查看扩展的显示位置和适配诊断。同名扩展的项目与全局开关互不影响。npm 搜索和 GitHub 账号各有独立入口，本地搜索词不再自动发往 npm
+- **模型设置（#158、#162、#164）**：在「设置 → 模型」可直接登录供应商账号、管理密钥，登录后自动刷新状态。新增 Atlas Cloud 渠道预设。模型路由新增三种配置模板：按任务难度分流、首次编辑后换用轻量模型、请求失败时切换备用模型
+- **窗口缩放（#160）**：从 90%、100%、110% 三档扩展到 70%–150% 九档。支持 `Ctrl/⌘` 配合 `+`、`-`、`0` 或滚轮调整，也可点击浮动缩放控件
+- **运行与消息队列（#161、#163）**：运行面板显示当前工具、耗时与超时上限。转向消息会注明在等哪条命令；队列增加「拉回编辑」和「停止并编辑」按钮。修复并行调用时运行状态提前消失的问题
+- **回答中的文件路径（#163）**：现在也能点开反引号内的文件名和正文中的 Windows 绝对路径。点击 `src/main.ts:42` 这样的路径可定位到指定行。右键可复制路径或在文件夹中显示；Office 文档、PDF、音视频和压缩包用系统默认应用打开
 
 ### 优化与修复
 
-- **长会话与历史跳转**：切换时先显示最近的内容，不再反复加载多余的历史消息。右侧刻度覆盖当前分支的全部提问，拖到未加载的旧提问时，松手再加载并定位。修复拖动后跳回上一条，以及工具执行完毕后新回复排到工具前面的问题
-- **运行进度与排队消息（#161、#163）**：思考和工具卡片显示已用时间与最新输出，并行调用时不再丢失运行状态。转向消息会提示正在等待哪条命令完成；按 `Alt+↑` 可拉回编辑。输入框与运行面板的输出速度显示保持一致
-- **公式、图片与排版（#163）**：修复安装版中积分、分式和矩阵显示为红字或源码的问题，尚未输出完整的公式不再闪红。修复本地临时图片因目录别名无法预览、远程图片误报过大的问题；宽表格、公式和代码支持横向滚动
-- **侧栏与工作区（#159、#163）**：长分支名不再挤掉项目名，快速折叠或展开会话列表更平稳。修复搜索框按 `Tab` 丢失焦点、收起的侧栏仍能获得焦点、窄文件面板遮挡正文，以及 WSL 下工作树路径转换错误
-- **书写与远程连接**：拖动画板或写长笔迹时减少重绘，笔迹随卡片移动，橡皮划过即擦除。Android 支持笔写、手指平移和双指缩放，兼容设备可自定义手写笔侧键。弱网下按连接质量调节传输频率，文件上传中断后可续传，回到同一局域网时优先尝试直连
-- **插件与适配器**：单个损坏的适配器不再阻止其他条目加载，修复修改声明后仍使用旧配置的问题。关闭媒体预览后保留文件操作，不再改写插件共享配置
-- **启动与输入（#158、#163）**：按窗口加载所需界面和语言资源，减少重复加载。未安装 `fd` 时也可用 `@` 搜索文件；回退会话、切换模型或等待首字时，输入框保持正确的模型和思考等级
+- **长会话**：切换时先显示最近内容，减少重复读盘。右侧刻度现在覆盖当前分支的全部提问，不再局限于已加载的消息。拖到早期提问时，松手再加载并定位。修复拖动后跳回上一条，以及新回复错排到已完成的工具调用之前的问题
+- **公式与图片（#163）**：修复安装版中积分、分式和矩阵显示为红字或源码的问题，以及 Windows 临时目录使用别名时图片无法预览的问题。历史消息里的图片附件可以点击放大
+- **侧栏与输入（#158、#163）**：长分支名优先截断，给项目名留出空间。修复快速折叠时列表跳动、搜索框按 `Tab` 丢焦点、隐藏侧栏仍可聚焦，以及回退会话后模型和思考等级显示错误。没有 `fd` 也能用 `@` 搜索文件
+- **启动与 Git（#158、#159）**：按窗口和语言加载界面资源，限制 Git 快照读取未跟踪文件的数量和大小。WSL 模式下按所选发行版读取 GitHub 和 Git 账号信息，修复创建、移除工作树时的路径转换错误
+- **适配器**：单份声明损坏不再阻断其他适配器加载。修复声明更新后仍用旧配置、问卷超时字段被误拒的问题。关闭媒体预览只影响桌面显示，保留文件操作，不改写插件共享设置
+- **Android 连接**：应用切到后台后，空闲连接的保留时间从 30 秒延长到 3 分钟。弱网下自动调整图片质量和传输频率，大附件上传短暂中断后可续传，回到同一局域网时优先尝试直连
 
 ---
 
 ### English
 
+[v0.8.2 → v0.8.3](https://github.com/justhil/pi-app/compare/v0.8.2...v0.8.3): Write on a shared board, polish a draft in the composer and revisit a snapshot of what you quoted in chat.
+
 #### New
 
-- **One board across desktop and Android**: Take a photo or import an image or multi-page PDF in pi Remote, write out your solution, then ask AI about a selection or a whole page. Keep editing the same board on desktop. Android queues edits during brief outages and syncs them on reconnect. For shared boards, update both apps to 0.8.3
-- **Canvas v3: pressure-sensitive ink and pop-out windows (#158, #163)**: Choose from six pen styles, a highlighter, a fading laser pointer, hold-to-snap shapes, and stroke or partial erasing. Lasso ink and cards to move or resize them together, save a `.canvas.json` file, or keep a board on top on a second display. Desktop Canvas is available in Chinese, English, Japanese and Russian
-- **Quote sources in chat**: Send page text, selections or annotated screenshots from the browser, or quote project files, board selections and text from a conversation. Reopen a chat to preview what you sent, then choose **Go to source** to see the original. Quoting a page does not turn on AI browser control
-- **Prompt polish (#158)**: Refine a draft using recent conversation context, compare changes, try a two-stage deep polish or pick a dedicated fast model. Press `Tab` to accept or `Esc` to discard. Applying a suggestion keeps `@file` references, supports undo and never sends the message automatically
-- **File links in answers (#163)**: Click a path like `src/main.ts` to open it, or right-click to copy the path or reveal the file. Office documents, PDFs, media and archives open in the default app. Click an image attachment in a sent message to enlarge it
-- **Plugin directory**: Browse installed extensions, available integrations and standalone panels together. Inspect capabilities and settings, and toggle project and global installs independently. Open **npm** to search online or **GitHub** to check local accounts. Local search terms stay out of npm queries
-- **Model settings (#158, #162, #164)**: Manage provider sign-ins and keys under **Settings → Models**, with a new Atlas Cloud preset. Model routing presets can match task difficulty, switch to a lighter model after the first edit or fall back to another model on errors
-- **Window zoom (#160)**: Use `Ctrl/⌘` with `=`, `-` or `0` to zoom in, out or reset, or use `Ctrl` + scroll and the floating controls. Zoom levels from 70% to 150% persist across restarts
+- **Handwriting and annotations (#158, #163)**: Write on a board or an expanded card with a pressure-sensitive pen. Choose from six brushes, a highlighter, a fading laser pointer, hold-to-snap shapes, and stroke or partial erasing. Lasso ink and cards to move or resize them together, or ask AI to annotate a selection on the same board
+- **Board files and pop-out windows (#158)**: Boards autosave per session, outside your project. Open and save `.canvas.json` files, move a board to a second display, keep it on top or bring it back to the main window
+- **Android boards and desktop sync**: Open a board from the chat header or with `/canvas`. Take a photo, insert an image or import a multi-page PDF, then circle a problem to ask a question or have AI check your work. Write with a pen, pan with a finger and pinch to zoom. Compatible pens support custom double-tap and side-button actions. Offline edits sync on reconnect. Update both pi Desktop and pi Remote to 0.8.3 to work on the same board
+- **Prompt polish (#158)**: Press `Alt+P` to preview a rewrite in one of four styles: Concise, Structured, Clarify or Deep. Compare changes, pick a dedicated model and choose whether to include recent chat context and the names of files changed in Git. Press `Tab` to accept or `Esc` to discard. Accepting preserves `@file` references, supports undo and never sends the message
+- **Source references in chat**: Insert web selections, annotated screenshots, project files, board selections or chat excerpts as references. Refresh a file reference before sending. Reopen the chat to see the snapshot you sent, or choose **Go to source** to see the original. You can also send web annotations straight to a board
 
-#### Improvements & Fixes
+#### What changed
 
-- **Long chats and navigation**: Switching sessions shows recent content first without repeatedly loading older pages. The timeline covers every prompt on the current branch, loading older history when you release the scrubber. Fixed jumps back to the previous prompt and replies appearing before the tools they followed
-- **Live progress and queued messages (#161, #163)**: Thinking and tool cards show elapsed time and the latest output. Parallel tool calls keep their running status. Steering messages show which command they are waiting for; press `Alt+↑` to bring a message back for editing. The composer and Run panel now agree on output speed
-- **Math, images and layout (#163)**: Fixed integrals, fractions and matrices showing as red text or raw source in installed builds. Incomplete formulas no longer flash red. Fixed image previews for aliased temporary directories and misleading size errors for remote images. Wide tables, formulas and code scroll horizontally
-- **Sidebar and workspace (#159, #163)**: Long branch names leave room for project names, and session lists handle rapid toggles more smoothly. Fixed lost focus on `Tab` in search, hidden sidebars taking focus, narrow Files panels covering documents and incorrect WSL worktree paths
-- **Ink and remote connections**: Panning and long strokes redraw less of the board. Ink stays with moved cards and erasing takes effect as you swipe. On Android, write with a pen, pan with one finger and pinch to zoom. Compatible pens have configurable side buttons. Transfers adapt to link quality, interrupted uploads can resume, and pi Remote tries a direct connection when back on the same LAN
-- **Plugins and adapters**: A malformed adapter no longer blocks the rest of the catalog. Fixed stale settings after editing a definition. Turning off media previews keeps file actions available without changing shared plugin configuration
-- **Startup and input (#158, #163)**: Each window loads only the UI and language resources it needs. `@` file search works without `fd`. The composer keeps the correct model and thinking level after rewinds, model changes and slow first responses
+- **Browser control**: Opening or quoting a page no longer enables AI browser control. To let AI interact with pages, select the built-in browser or Chrome from **Control** in the browser panel
+- **Right sidebar**: Click `+` to search project files or reopen recent ones. Right-click a tab to pin its panel in the picker. In a narrow Files panel, switch between the file tree and the document instead of squeezing them side by side
+- **Plugins**: Browse installed extensions, available integrations and standalone panels. Check where each appears and diagnose adapter issues. Project and global switches are independent. npm search and GitHub accounts have separate views, and local searches are no longer sent to npm automatically
+- **Model settings (#158, #162, #164)**: Sign in or manage keys directly in **Settings → Models**. Status refreshes after sign-in. Added an Atlas Cloud provider preset and three routing templates: choose a model by task difficulty, switch to a lighter model after the first edit or fall back to another model on errors
+- **Window zoom (#160)**: Expanded from three levels (90%, 100%, 110%) to nine (70%–150%). Use `Ctrl/⌘` with `+`, `-`, `0` or the mouse wheel, or use the floating controls
+- **Run panel and queue (#161, #163)**: See the active tool, elapsed time and timeout. Steering messages show which command they are waiting for. New buttons bring queued messages back for editing with or without stopping the run. Fixed active tools disappearing during parallel calls
+- **File paths in replies (#163)**: File detection now covers names in backticks, absolute Windows paths in prose and line numbers such as `src/main.ts:42`. Right-click to copy a path or reveal a file. Office documents, PDFs, media and archives open in the default app
+
+#### Improvements & fixes
+
+- **Long chats**: Switching sessions shows recent content first and avoids repeated history reads. The timeline now marks every prompt on the current branch, not just loaded messages. Older turns load when you release the scrubber. Fixed jumps back to the previous prompt and replies appearing before completed tools
+- **Math and images (#163)**: Fixed integrals, fractions and matrices appearing in red or as raw source in packaged builds. Fixed image previews for aliased Windows temp directories. Click image attachments in chat history to enlarge them
+- **Sidebar and input (#158, #163)**: Long branch names truncate before project names. Fixed jumps during rapid toggles, lost focus on `Tab` in search, hidden sidebars taking focus and incorrect model or thinking levels after rewinding. `@` file search works without `fd`
+- **Startup and Git (#158, #159)**: Load UI resources by window and language. Git snapshots limit the number and total size of untracked files read. WSL uses the selected distribution for GitHub and Git account details and converts paths correctly when creating or removing worktrees
+- **Adapters**: One broken definition no longer blocks other adapters. Fixed stale definitions and rejected questionnaire timeouts. Disabling media previews keeps file actions available and leaves shared plugin settings untouched
+- **Android connectivity**: Idle connections stay open in the background for three minutes instead of 30 seconds. Image quality and transfer frequency adapt to weak links. Large uploads can resume after a brief interruption, and pi Remote tries a direct connection when back on the same LAN
 
 ## [0.8.2] — 2026-12-01
 
