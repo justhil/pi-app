@@ -4,26 +4,28 @@
 
 ## [Unreleased]
 
-## [0.8.3] — 2026-12-07
+## [0.8.3] — 2026-12-13
 
 ### 新增
 
-- **回答里的文件路径变成文件链接**：回答中反引号里的路径（如 `D:\作业\报告.docx`、`src/main.ts`）和正文里的 Windows 绝对路径，显示为「文件类型图标 + 文件名」的链接；右键可「打开文件」「在资源管理器中显示」「复制路径」，文本类文件另有「用默认应用打开」。Word、PDF、PPT、Excel、音视频与压缩包点击即用系统默认应用打开；悬停不再弹出预览卡片
-- **画布 v3：压感墨迹、`.canvas.json` 文件与独立窗口（#158）**：统一空间画板的容器与命中逻辑，新增压感书写、套索选择与移动笔迹、把画板保存为可见的 `.canvas.json` 文件，以及可置顶、支持副屏的画布独立窗口；画布界面补齐中/英/日/俄四语
-- **上下文感知的提示词润色（#158）**：输入框可按当前会话上下文润色提示词，支持两段式深度润色、差异对比与一键应用、`Ctrl+Z` 撤销，并保留 `@文件` 引用；可单独指定润色用的快速模型
-- **模型编排页重做（#158）**：「设置 → 模型编排」改用通俗说明、预设方案与统一卡片布局
+- **桌面和 Android 共用一张画板**：在 pi Remote 里拍照、导入图片或多页 PDF，用笔写下解题过程，圈选一部分或选中整页向 AI 提问。桌面端可同步查看和接着编辑；短暂断网时先在本机保留画板修改，重连后补发。使用跨端画布时，建议将两端都更新到 0.8.3
+- **画布 v3：压感书写与独立窗口（#158、#163）**：新增六种笔刷、荧光笔、渐隐激光笔、停笔规整图形、整笔擦和局部擦。可用套索一起移动或缩放笔迹和卡片，把画板保存为 `.canvas.json` 文件，或在副屏置顶显示。桌面画布支持中、英、日、俄四种语言
+- **把网页、文件和画布引用到对话**：从浏览器发送网页正文、选区或批注截图，也能引用项目文件、画布选区和对话中的文字。重开会话仍能预览发送时的快照，也可点「回到来源」查看原件。引用网页不会自动开启 AI 浏览器控制
+- **提示词润色（#158）**：可结合最近几轮对话润色草稿，支持两阶段深度润色、查看差异和单独指定快速模型。按 `Tab` 采纳、`Esc` 放弃；采纳后保留 `@文件` 引用，不会自动发送，可撤销还原
+- **回答中的文件链接（#163）**：点击 `src/main.ts` 这样的路径打开文件，右键可复制路径或在文件夹中显示。Office 文档、PDF、音视频和压缩包用系统默认应用打开，已发送的图片附件可直接放大查看
+- **插件目录**：「已安装」「可添加」「独立面板」集中展示，选中插件即可查看功能、配置和安装范围。同名插件可按项目或全局分别开关。查找线上包请切到「npm」，查看本机账号请切到「GitHub」；本地搜索词不会带到 npm
+- **模型设置（#158、#162、#164）**：「设置 → 模型」集中管理供应商登录与密钥，新增 Atlas Cloud 渠道预设。「模型编排」提供按难度分流、首次编辑后切换轻量模型、接口失败时换用备用模型等预设
+- **窗口缩放（#160）**：用 `Ctrl/⌘` 配合 `=`、`-` 或 `0` 放大、缩小或重置，也可用 `Ctrl` + 滚轮和浮动控件调整。缩放范围为 70%–150%，重启后保留
 
 ### 优化与修复
 
-- **打包后数学公式显示错乱**：修复安装版中 `\int`、`\frac`、`\sum` 等命令显示成红色乱码、矩阵与方程组整段显示源码的问题（打包工具把 KaTeX 词法规则中的代理字符转义写坏）；新增构建产物检查防止复发。流式输出中尚未写完的公式改为淡灰色显示，不再闪红
-- **运行中信息更清楚**：思考中固定显示「思考中 · N 秒」并紧跟最新思考内容；运行中的工具显示转圈图标、「正在运行 某命令」、已运行秒数与最新一行输出；输出速度改为按 token 估算（中文按字计），输入框与右侧面板显示一致，工具运行期间不再显示过期速度；工具汇总行按界面语言使用「，」「、」等分隔符
-- **回答排版**：超宽公式、代码行与表格使用无箭头的细滚动条；中文表头不再从词中间断开
-- **画布性能（#158）**：拖动画布与书写不再整板重绘，长笔迹每帧只重建一次；移动过的笔迹不再跑位，拖动画布不再反复写入存储；拖动停回起点时画面不再停在中间帧
-- **模型与思考等级同步（#158）**：回退、切换模型与首字很慢的轮次之后，输入框显示的模型和思考等级保持准确
-- **启动与性能（#158）**：语言包按需加载、KaTeX 去重、精简图标字重；主进程移除无用的 SQLite 索引、限制异步 git 快照，并支持 WSL 下的 GitHub 状态；按窗口预加载对应界面
-- **侧栏**：项目名称保持宽度，分支标签过长时省略或隐藏；点击项目行空白处可重新打开项目
-- **`@` 文件补全**：本机没有 `fd` 时改用 `git ls-files`，再退回到有上限的目录遍历，`@` 搜索文件照常可用
-- **扩展设置页**：已安装扩展改为与其他设置页一致的分组卡片，去掉每张卡片重复的说明和状态标签，删除按钮改为确认时才变红；页面标题与导航统一为「扩展」；pi 包列表同样收敛
+- **长会话与历史跳转**：切换时先显示最近的内容，不再反复加载多余的历史消息。右侧刻度覆盖当前分支的全部提问，拖到未加载的旧提问时，松手再加载并定位。修复拖动后跳回上一条，以及工具执行完毕后新回复排到工具前面的问题
+- **运行进度与排队消息（#161、#163）**：思考和工具卡片显示已用时间与最新输出，并行调用时不再丢失运行状态。转向消息会提示正在等待哪条命令完成；按 `Alt+↑` 可拉回编辑。输入框与运行面板的输出速度显示保持一致
+- **公式、图片与排版（#163）**：修复安装版中积分、分式和矩阵显示为红字或源码的问题，尚未输出完整的公式不再闪红。修复本地临时图片因目录别名无法预览、远程图片误报过大的问题；宽表格、公式和代码支持横向滚动
+- **侧栏与工作区（#159、#163）**：长分支名不再挤掉项目名，快速折叠或展开会话列表更平稳。修复搜索框按 `Tab` 丢失焦点、收起的侧栏仍能获得焦点、窄文件面板遮挡正文，以及 WSL 下工作树路径转换错误
+- **书写与远程连接**：拖动画板或写长笔迹时减少重绘，笔迹随卡片移动，橡皮划过即擦除。Android 支持笔写、手指平移和双指缩放，兼容设备可自定义手写笔侧键。弱网下按连接质量调节传输频率，文件上传中断后可续传，回到同一局域网时优先尝试直连
+- **插件与适配器**：单个损坏的适配器不再阻止其他条目加载，修复修改声明后仍使用旧配置的问题。关闭媒体预览后保留文件操作，不再改写插件共享配置
+- **启动与输入（#158、#163）**：按窗口加载所需界面和语言资源，减少重复加载。未安装 `fd` 时也可用 `@` 搜索文件；回退会话、切换模型或等待首字时，输入框保持正确的模型和思考等级
 
 ---
 
@@ -31,22 +33,24 @@
 
 #### New
 
-- **File paths in answers become file links**: Paths in backticks (`D:\homework\report.docx`, `src/main.ts`) and absolute Windows paths in the prose render as a file-type icon plus the file name. Right-click to open the file, show it in Explorer, or copy its path; text files also offer "Open with default app". Office files, PDFs, media and archives open with the default app in one click. Hovering no longer pops up a preview card
-- **Canvas v3: pressure ink, `.canvas.json` files and a pop-out window (#158)**: Unified spatial-board containment and hit testing, added pressure-sensitive ink, lasso select and move for strokes, saving a board as a visible `.canvas.json` file, and a pop-out canvas window that can stay on top or move to a second screen; the canvas UI is translated into all four languages
-- **Context-aware prompt polish (#158)**: The composer can polish a prompt using the current session's context, with a two-stage deep mode, diff and one-click apply, `Ctrl+Z` undo, preserved `@file` chips, and an optional dedicated fast model
-- **Redesigned Model routing (#158)**: Settings → Model routing now uses plain-language copy, presets and uniform cards
+- **One board across desktop and Android**: Take a photo or import an image or multi-page PDF in pi Remote, write out your solution, then ask AI about a selection or a whole page. Keep editing the same board on desktop. Android queues edits during brief outages and syncs them on reconnect. For shared boards, update both apps to 0.8.3
+- **Canvas v3: pressure-sensitive ink and pop-out windows (#158, #163)**: Choose from six pen styles, a highlighter, a fading laser pointer, hold-to-snap shapes, and stroke or partial erasing. Lasso ink and cards to move or resize them together, save a `.canvas.json` file, or keep a board on top on a second display. Desktop Canvas is available in Chinese, English, Japanese and Russian
+- **Quote sources in chat**: Send page text, selections or annotated screenshots from the browser, or quote project files, board selections and text from a conversation. Reopen a chat to preview what you sent, then choose **Go to source** to see the original. Quoting a page does not turn on AI browser control
+- **Prompt polish (#158)**: Refine a draft using recent conversation context, compare changes, try a two-stage deep polish or pick a dedicated fast model. Press `Tab` to accept or `Esc` to discard. Applying a suggestion keeps `@file` references, supports undo and never sends the message automatically
+- **File links in answers (#163)**: Click a path like `src/main.ts` to open it, or right-click to copy the path or reveal the file. Office documents, PDFs, media and archives open in the default app. Click an image attachment in a sent message to enlarge it
+- **Plugin directory**: Browse installed extensions, available integrations and standalone panels together. Inspect capabilities and settings, and toggle project and global installs independently. Open **npm** to search online or **GitHub** to check local accounts. Local search terms stay out of npm queries
+- **Model settings (#158, #162, #164)**: Manage provider sign-ins and keys under **Settings → Models**, with a new Atlas Cloud preset. Model routing presets can match task difficulty, switch to a lighter model after the first edit or fall back to another model on errors
+- **Window zoom (#160)**: Use `Ctrl/⌘` with `=`, `-` or `0` to zoom in, out or reset, or use `Ctrl` + scroll and the floating controls. Zoom levels from 70% to 150% persist across restarts
 
 #### Improvements & Fixes
 
-- **Formulas broken in the packaged app**: Fixed `\int`, `\frac`, `\sum` and other commands rendering as red fragments, and matrices or equation systems showing as raw source, in installed builds (the bundler mangled lone-surrogate escapes in KaTeX's lexer); a build-output check now guards it. A formula still being streamed shows muted instead of flashing red
-- **Clearer live progress**: Live thinking reads "Thinking · Ns" with the latest line beside it; a running tool shows a spinner, "Running <command>", elapsed seconds and its latest output line; streaming speed is estimated in tokens (CJK-aware), matches between the composer and the run panel, and is hidden while tools run; the collapsed tool summary uses the UI language's separators
-- **Answer layout**: Wide formulas, code lines and tables use the slim arrow-less scrollbar; short CJK table headers no longer split mid-word
-- **Canvas performance (#158)**: Panning and inking no longer re-render the whole board and a long wet stroke is rebuilt at most once per frame; moved strokes stay put, panning no longer rewrites storage, and a pan that ends where it began no longer leaves an intermediate frame
-- **Model and thinking sync (#158)**: The composer keeps showing the right model and thinking level after rewinds, model switches and slow first-token turns
-- **Startup and performance (#158)**: Lazy-loaded locales, deduplicated KaTeX and trimmed icon weights; the main process drops the unused SQLite index, bounds async git snapshots and supports GitHub status under WSL; each window preloads only its own renderer
-- **Sidebar**: Project names keep their width while the branch chip ellipsizes or hides; clicking the empty part of a project row opens it again
-- **`@` file completion**: Without `fd` it falls back to `git ls-files`, then to a bounded directory walk, so `@` search keeps working
-- **Extensions settings**: Installed extensions sit in one titled card like the other settings pages, without the repeated notes and status badges; delete turns red only to confirm; the page title matches its nav entry; the pi packages list is tidied the same way
+- **Long chats and navigation**: Switching sessions shows recent content first without repeatedly loading older pages. The timeline covers every prompt on the current branch, loading older history when you release the scrubber. Fixed jumps back to the previous prompt and replies appearing before the tools they followed
+- **Live progress and queued messages (#161, #163)**: Thinking and tool cards show elapsed time and the latest output. Parallel tool calls keep their running status. Steering messages show which command they are waiting for; press `Alt+↑` to bring a message back for editing. The composer and Run panel now agree on output speed
+- **Math, images and layout (#163)**: Fixed integrals, fractions and matrices showing as red text or raw source in installed builds. Incomplete formulas no longer flash red. Fixed image previews for aliased temporary directories and misleading size errors for remote images. Wide tables, formulas and code scroll horizontally
+- **Sidebar and workspace (#159, #163)**: Long branch names leave room for project names, and session lists handle rapid toggles more smoothly. Fixed lost focus on `Tab` in search, hidden sidebars taking focus, narrow Files panels covering documents and incorrect WSL worktree paths
+- **Ink and remote connections**: Panning and long strokes redraw less of the board. Ink stays with moved cards and erasing takes effect as you swipe. On Android, write with a pen, pan with one finger and pinch to zoom. Compatible pens have configurable side buttons. Transfers adapt to link quality, interrupted uploads can resume, and pi Remote tries a direct connection when back on the same LAN
+- **Plugins and adapters**: A malformed adapter no longer blocks the rest of the catalog. Fixed stale settings after editing a definition. Turning off media previews keeps file actions available without changing shared plugin configuration
+- **Startup and input (#158, #163)**: Each window loads only the UI and language resources it needs. `@` file search works without `fd`. The composer keeps the correct model and thinking level after rewinds, model changes and slow first responses
 
 ## [0.8.2] — 2026-12-01
 
