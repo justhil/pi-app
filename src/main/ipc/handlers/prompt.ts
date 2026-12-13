@@ -1,4 +1,5 @@
 import { workerManager } from '../../worker-manager'
+import { workbenchReferences } from '../../workbench-reference-index'
 import { ensureWorkerSessionBound } from '../../session-bind-state'
 import { normalizeSessionKey } from '../../worker-session-key'
 import { registerHandler, registerHandlerWithSchema } from '../registry'
@@ -65,17 +66,8 @@ export function registerPromptHandlers(): void {
     }
     const activePurge = getActivePurgeForSession(req.sessionFile)
     if (req.capabilities === undefined && !activePurge) return
-    let caps = req.capabilities ?? []
-    if (
-      !caps.includes('browser') &&
-      !caps.includes('chrome') &&
-      capabilityCatalog().some((c) => c.id === 'browser' && c.available)
-    ) {
-      const { peekBrowserHost } = await import('../../browser/browser-host')
-      if (peekBrowserHost()?.hasSessionTabs(req.sessionFile)) {
-        caps = [...caps, 'browser']
-      }
-    }
+    // Tabs are browsing state, not consent. Keep an explicit [] authoritative on every dispatch.
+    const caps = req.capabilities ?? []
     noteBrowserTarget(req.sessionFile, caps)
     await workerManager.setCapabilities(
       capabilitySectionMap(caps),
@@ -122,7 +114,7 @@ export function registerPromptHandlers(): void {
         modelFallbackMessage: bind?.modelFallbackMessage,
       }
     }
-    await workerManager.sendPrompt(req.text, req.sessionFile)
+    await workbenchReferences.dispatch(req, () => workerManager.sendPrompt(req.text, req.sessionFile))
     const activePurge = getActivePurgeForSession(req.sessionFile)
     if (!purgeExisted && activePurge && req.sessionFile) {
       remoteTap.settingsChanged('purge', req.sessionFile)
@@ -171,6 +163,12 @@ export function registerPromptHandlers(): void {
     return { ok: true as const, dataUrl: `data:${file.mime};base64,${file.bytes.toString('base64')}` }
   })
 
+  registerHandlerWithSchema('ipc:clipboard.readTempText', clipboardReadTempImageSchema, async (req) => {
+    const file = readRemoteAttachment(req.path)
+    if (!file || !file.mime.startsWith('text/')) return { ok: false as const }
+    return { ok: true as const, text: file.bytes.toString('utf8') }
+  })
+
   registerHandlerWithSchema('ipc:prompt.steer', promptTextSchema, async (req) => {
     const abortEpochAtEntry = getPromptAbortEpoch(req.sessionFile)
     const bind = await bindBeforePrompt(req.sessionFile)
@@ -184,7 +182,7 @@ export function registerPromptHandlers(): void {
       }
     }
     await applyCapabilities(req)
-    await workerManager.steer(req.text, req.sessionFile)
+    await workbenchReferences.dispatch(req, () => workerManager.steer(req.text, req.sessionFile))
     return {
       steered: true,
       model: bind?.model,
@@ -206,7 +204,7 @@ export function registerPromptHandlers(): void {
       }
     }
     await applyCapabilities(req)
-    await workerManager.followUp(req.text, req.sessionFile)
+    await workbenchReferences.dispatch(req, () => workerManager.followUp(req.text, req.sessionFile))
     return {
       messageId: `msg-${Date.now()}`,
       model: bind?.model,
@@ -231,6 +229,7 @@ export function registerPromptHandlers(): void {
       return { aborted: false, ignored: true, reason: 'session_mismatch' }
     }
     bumpPromptAbortEpoch(sessionFile)
+    workbenchReferences.clearPending(sessionFile)
     try {
       await workerManager.abort(sessionFile)
     } catch (e) {
@@ -250,6 +249,7 @@ export function registerPromptHandlers(): void {
       return { restoredCount: 0, combinedText: currentText, ignored: true }
     }
     const cleared = await workerManager.clearPromptQueue(sessionFile)
+    if (sessionFile) workbenchReferences.clearPending(sessionFile)
     const all = [...(cleared.steering || []), ...(cleared.followUp || [])]
     const queuedText = all.join('\n')
     const combined = [queuedText, currentText.trim()].filter(Boolean).join('\n')

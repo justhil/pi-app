@@ -117,7 +117,7 @@ export function MainChatHeader({
   return (
     <header
       data-pi-slot="main-chat-header"
-      className="flex h-12 shrink-0 items-center justify-between gap-3 bg-[var(--chat-bg)] px-6 select-none"
+      className="flex h-[42px] shrink-0 items-center justify-between gap-3 bg-[var(--chat-bg)] px-6 select-none"
     >
       {/* Left: active session title + subtle branch context (quiet on empty home view) */}
       <div className="flex min-w-0 flex-1 items-center gap-2.5">

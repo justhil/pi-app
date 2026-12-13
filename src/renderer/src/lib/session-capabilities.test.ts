@@ -48,7 +48,7 @@ describe('session capabilities', () => {
     useUIStore.setState({ historySessionFile: null })
   })
 
-  it('auto-attaches built-in browser capability when the session already has browser tabs unless explicitly turned off', () => {
+  it('does not infer browser control from tabs and sends only explicit choices', () => {
     useSessionCapabilitiesStore.setState({ byKey: {} })
     useUIStore.setState({ historySessionFile: '/with-tab.jsonl' })
     useBrowserStore.setState({
@@ -68,6 +68,8 @@ describe('session capabilities', () => {
       order: ['t1'],
       activeTabId: 't1',
     })
+    expect(currentSessionCapabilities()).toEqual([])
+    setSessionCapability('/with-tab.jsonl', 'browser', true)
     expect(currentSessionCapabilities()).toEqual(['browser'])
 
     // Unrelated session without tabs stays off

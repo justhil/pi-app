@@ -97,6 +97,7 @@ test.describe('browser downloads', () => {
       expect(ranges.length).toBeGreaterThan(1)
       expect(cookies.every((c) => c.includes('session=ok'))).toBe(true)
       // The panel lists it as an aria2 download that completed.
+      await win.locator('[data-browser-panel]').getByRole('button', { name: 'More', exact: true }).click()
       await win.getByRole('button', { name: 'Downloads' }).click()
       await expect(win.getByRole('menu', { name: 'Downloads' })).toContainText('file.bin')
       await expect(win.getByRole('menu', { name: 'Downloads' })).toContainText('Completed')

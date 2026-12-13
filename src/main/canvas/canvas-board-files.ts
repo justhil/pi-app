@@ -49,6 +49,10 @@ function ensureCanvasExtension(filePath: string): string {
   return `${filePath}.canvas.json`
 }
 
+export function canvasSessionBoardsDir(sessionFile?: string | null, sessionsRoot?: string): string {
+  return join(getCanvasSessionsRoot(sessionsRoot), sessionScopeSlug(sessionFile), 'boards')
+}
+
 export function defaultCanvasBoardFilePath(input: {
   id: string
   title: string
@@ -57,8 +61,7 @@ export function defaultCanvasBoardFilePath(input: {
   sessionsRoot?: string
 }): string {
   const fileName = `${sanitizeSlug(input.title)}-${shortStableId(input.id)}.canvas.json`
-  const scope = sessionScopeSlug(input.sessionFile)
-  return join(getCanvasSessionsRoot(input.sessionsRoot), scope, 'boards', fileName)
+  return join(canvasSessionBoardsDir(input.sessionFile, input.sessionsRoot), fileName)
 }
 
 /** Delete a board file ONLY if it resides inside the managed `~/.pi/desktop/canvas-sessions/` storage root. */

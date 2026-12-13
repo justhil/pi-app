@@ -1,7 +1,7 @@
 import { Component, memo, useMemo, useState, type CSSProperties, type ErrorInfo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PanelRight } from '@renderer/components/icons'
-import { useCanvasStore } from '@renderer/features/canvas/canvas-store'
+import { selectCanvasSession, useCanvasStore } from '@renderer/features/canvas/canvas-store'
 import { useRightDockStore } from '@renderer/stores/right-dock-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { parseBlockSource, type BlockSource } from './engine'
@@ -55,7 +55,7 @@ function ResolvedBlock({
       typeof block.root.props.title === 'string' && block.root.props.title.trim()
         ? block.root.props.title.trim()
         : block.id || block.component
-    const sessionFile = useUIStore.getState().historySessionFile ?? null
+    const sessionFile = selectCanvasSession(useUIStore.getState())
     useCanvasStore.getState().presentSurface({
       id: `uib-${block.id || contentHash(raw)}`,
       title,

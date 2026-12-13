@@ -1,5 +1,5 @@
 import { act, fireEvent, render } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MainLayoutShell } from './main-layout-shell'
 import { applyUiZoom } from '@renderer/lib/ui-zoom'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -35,19 +35,29 @@ function gridColumns(): string {
 }
 
 describe('MainLayoutShell window-resize adaptation', () => {
-  it('keeps the Files toolbar within a 375px viewport with the sidebar open', () => {
+  it('temporarily reclaims the whole work area for a directory without changing dock preferences', () => {
+    const shell = render(<MainLayoutShell left={<div />} center={<div />} right={null} />)
+    resizeWindow(1440)
+    expect(gridColumns()).toBe('260px minmax(0, 1fr) 0px')
+    expect(useUIStore.getState().rightPanelCollapsed).toBe(false)
+    shell.rerender(<MainLayoutShell left={<div />} center={<div />} right={<div />} />)
+    expect(gridColumns()).toBe('260px minmax(0, 1fr) 288px')
+  })
+
+  it('offers a single working surface instead of an unusable 175px preview', () => {
     render(<MainLayoutShell left={<div />} center={<div />} right={<div />} />)
     resizeWindow(375)
-    expect(gridColumns()).toBe('200px minmax(0, 1fr) 175px')
+    expect(gridColumns()).toBe('0px 0px minmax(0, 1fr)')
     expect(useUIStore.getState().rightPanelWidth).toBe(DEFAULTS.rightPanelWidth)
   })
 
   it('recalculates available layout width when UI zoom changes without window resizing', () => {
     render(<MainLayoutShell left={<div />} center={<div />} right={<div />} />)
-    resizeWindow(375)
+    resizeWindow(980)
     act(() => applyUiZoom(1.1))
-    const right = Number(gridColumns().match(/ ([\d.]+)px$/)?.[1])
-    expect((200 + right) * 1.1).toBeCloseTo(375)
+    expect(gridColumns()).toBe('0px minmax(0, 1fr) 288px')
+    act(() => applyUiZoom(1.4))
+    expect(gridColumns()).toBe('0px 0px minmax(0, 1fr)')
     expect(useUIStore.getState().sidebarWidth).toBe(DEFAULTS.sidebarWidth)
   })
 
@@ -61,8 +71,7 @@ describe('MainLayoutShell window-resize adaptation', () => {
     const s = useUIStore.getState()
     expect(s.sidebarWidth).toBe(360)
     expect(s.rightPanelWidth).toBe(500)
-    // 展示值按当前窗口 clamp：侧栏 ≤40%（280），右栏 ≤ 700-280-120=300
-    expect(gridColumns()).toBe('280px minmax(0, 1fr) 300px')
+    expect(gridColumns()).toBe('0px 0px minmax(0, 1fr)')
   })
 
   it('keeps panel widths when the window grows', () => {
@@ -86,8 +95,7 @@ describe('MainLayoutShell window-resize adaptation', () => {
     const s = useUIStore.getState()
     expect(s.sidebarWidth).toBe(360)
     expect(s.rightPanelWidth).toBe(500)
-    // 收起侧栏走 40px rail：右栏 500 放得下 → 展示不变
-    expect(gridColumns()).toBe('0px minmax(0, 1fr) 500px')
+    expect(gridColumns()).toBe('0px 0px minmax(0, 1fr)')
   })
 
   it('should_collapse_right_panel_to_rail_on_narrow_window_until_expanded', () => {
@@ -117,12 +125,63 @@ describe('MainLayoutShell window-resize adaptation', () => {
     // 持久化值未被改写
     expect(s.sidebarWidth).toBe(360)
     expect(s.rightPanelWidth).toBe(500)
-    // 展示 clamp：侧栏 40% of 640 = 256；右栏 640-256-120=264 → 最小值 280
-    expect(gridColumns()).toBe('256px minmax(0, 1fr) 280px')
+    expect(gridColumns()).toBe('0px 0px minmax(0, 1fr)')
   })
 })
 
 describe('MainLayoutShell left sidebar drag-to-collapse', () => {
+  it('excludes hidden sidebar controls from tab order and restores them after resize', () => {
+    const { container } = render(<MainLayoutShell left={<button>Find</button>} center={<div />} right={null} />)
+    const track = container.querySelector('.shell-track-left')!
+    resizeWindow(679)
+    expect(track).toHaveAttribute('inert')
+    expect(useUIStore.getState().sidebarCollapsed).toBe(false)
+    resizeWindow(680)
+    expect(track).not.toHaveAttribute('inert')
+    act(() => useUIStore.setState({ sidebarCollapsed: true }))
+    expect(track).toHaveAttribute('inert')
+  })
+
+  it.each(['left', 'right'])('ignores non-primary presses on the %s resize edge', (side) => {
+    const { container } = render(<MainLayoutShell left={<div />} center={<div />} right={<div />} />)
+    const edge = container.querySelector(`.panel-resize-edge--${side}`)!
+    for (const button of [1, 2]) {
+      fireEvent.mouseDown(edge, { button })
+      fireEvent.mouseMove(window, { clientX: 40 })
+      fireEvent.mouseUp(window, { button })
+      expect(useUIStore.getState()).toMatchObject(DEFAULTS)
+      expect(document.body.style.cursor).not.toBe('col-resize')
+    }
+  })
+
+  it('keeps a primary drag across secondary release and ends it on blur', () => {
+    const { container } = render(<MainLayoutShell left={<div />} center={<div />} right={null} />)
+    fireEvent.mouseDown(container.querySelector('.panel-resize-edge--left')!)
+    fireEvent.mouseUp(window, { button: 2 })
+    for (const [clientX, collapsed] of [[64, false], [63, true], [99, true], [100, false], [60, true]] as const) {
+      fireEvent.mouseMove(window, { clientX })
+      expect(useUIStore.getState().sidebarCollapsed).toBe(collapsed)
+    }
+    fireEvent.blur(window)
+    fireEvent.mouseMove(window, { clientX: 300 })
+    expect(useUIStore.getState()).toMatchObject({ sidebarWidth: 260, sidebarCollapsed: true })
+    expect(document.body.style.userSelect).toBe('')
+  })
+
+  it('reads the shell bounds only while resizing', () => {
+    const { container } = render(<MainLayoutShell left={<div />} center={<div />} right={<div />} />)
+    const shell = container.querySelector('.shell-three-col')!
+    const bounds = vi.spyOn(shell, 'getBoundingClientRect')
+    fireEvent.mouseMove(window, { clientX: 400 })
+    expect(bounds).not.toHaveBeenCalled()
+    fireEvent.mouseDown(container.querySelector('.panel-resize-edge--left')!, { clientX: 260 })
+    fireEvent.mouseMove(window, { clientX: 245 })
+    fireEvent.mouseUp(window)
+    fireEvent.mouseMove(window, { clientX: 410 })
+    expect(bounds).toHaveBeenCalledTimes(1)
+    expect(useUIStore.getState().sidebarWidth).toBe(245)
+  })
+
   it('should_collapse_left_sidebar_when_dragged_past_collapse_threshold_and_preserve_prior_width', () => {
     useUIStore.setState({ sidebarWidth: 280, sidebarCollapsed: false })
     const { container } = render(<MainLayoutShell left={<div />} center={<div />} right={<div />} />)

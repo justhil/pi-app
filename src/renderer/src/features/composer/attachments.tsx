@@ -28,6 +28,7 @@ export type AttachmentKind =
   | 'line-ref'
 
 export interface AttachmentMeta {
+  reference?: import('./workbench-reference').WorkbenchReference
   path: string
   name: string
   kind: AttachmentKind
@@ -177,6 +178,13 @@ export function createAttachmentChip(meta: AttachmentMeta): HTMLSpanElement {
   span.dataset.attachmentPath = meta.path
   span.dataset.attachmentName = meta.name
   span.dataset.attachmentKind = meta.kind
+  if (meta.reference) {
+    // Chromium clones insertHTML and can discard empty spans. Keep a zero-width anchor in the
+    // native undo stack; the composer portals the interactive reference into the live clone.
+    span.dataset.attachmentReference = JSON.stringify(meta.reference)
+    span.textContent = '\u200B'
+    return span
+  }
   if (meta.line != null) span.dataset.attachmentLine = String(meta.line)
   if (meta.endLine != null) span.dataset.attachmentEndLine = String(meta.endLine)
   if (meta.snippet) span.dataset.attachmentSnippet = meta.snippet
@@ -246,7 +254,7 @@ export function insertAttachmentAtCursor(el: HTMLElement, meta: AttachmentMeta) 
   if (chipId) {
     liveChip = el.querySelector(`[data-attachment-chip-id="${CSS.escape(chipId)}"]`)
   }
-  if (liveChip) wireDelayedTooltip(liveChip, attachmentTooltipText(meta))
+  if (liveChip && !meta.reference) wireDelayedTooltip(liveChip, attachmentTooltipText(meta))
   if (sel) {
     const caretRange = document.createRange()
     const chipNext = liveChip?.nextSibling ?? null
@@ -305,6 +313,7 @@ export function serializeRichInput(el: HTMLElement): {
             name: e.dataset.attachmentName || '',
             kind,
             chipId: e.dataset.attachmentChipId,
+            ...(e.dataset.attachmentReference ? { reference: JSON.parse(e.dataset.attachmentReference) } : {}),
             ...(lineRaw ? { line: Number(lineRaw) } : {}),
             ...(endLineRaw ? { endLine: Number(endLineRaw) } : {}),
             ...(e.dataset.attachmentSnippet ? { snippet: e.dataset.attachmentSnippet } : {}),

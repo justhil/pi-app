@@ -5,6 +5,7 @@ import { refreshGitWorkspaceWatch } from './git-workspace-watch'
 import { registerAllHandlers } from './ipc'
 import { applyE2eBackgroundSwitches } from './e2e-background'
 import { workerManager } from './worker-manager'
+import { workbenchReferences } from './workbench-reference-index'
 import { sessionPreviewProcess } from './session-preview-process'
 import { guardAppQuit, setRunningTerminalsProbe } from './window-close-guard'
 import { runningTerminalCount, shutdownTerminals } from './terminal/terminal-service'
@@ -103,7 +104,7 @@ app.whenReady().then(() => {
         responseHeaders: {
           ...details.responseHeaders,
           'Content-Security-Policy': [
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: pi-canvas-media:; media-src 'self' blob: pi-canvas-media:; connect-src 'self' pi-canvas-media: https://api.github.com; font-src 'self' data:"
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: pi-canvas-media: https://pbs.twimg.com; media-src 'self' blob: pi-canvas-media:; connect-src 'self' pi-canvas-media: https://api.github.com; font-src 'self' data:"
           ]
         }
       })
@@ -141,7 +142,7 @@ app.whenReady().then(() => {
   })
   void import('./clipboard-temp-images').then(({ pruneStaleClipboardImages }) => {
     try {
-      pruneStaleClipboardImages()
+      pruneStaleClipboardImages(undefined, workbenchReferences.retainedFiles())
     } catch (e) {
       console.warn('[clipboard-images] prune failed:', e)
     }
@@ -207,6 +208,7 @@ async function performGracefulShutdown(): Promise<void> {
     sessionPreviewProcess.stop()
     disposeCompletionNotifications()
     shutdownTerminals()
+    workbenchReferences.close()
   }
 }
 

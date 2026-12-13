@@ -133,6 +133,7 @@ export async function launchAgentApp(modelPort: number, opts: { language?: 'en' 
   const env = {
     ...process.env,
     HOME: home,
+    USERPROFILE: home,
     XDG_CONFIG_HOME: path.join(home, '.config'),
     PI_CODING_AGENT_DIR: agentDir,
     PI_E2E: '1',
@@ -147,6 +148,10 @@ export async function launchAgentApp(modelPort: number, opts: { language?: 'en' 
     env,
     timeout: 60_000,
   })
+  // Electron uses the Windows Known Folder even when HOME and USERPROFILE are isolated.
+  const downloads = path.join(home, 'Downloads')
+  fs.mkdirSync(downloads, { recursive: true })
+  await app.evaluate(({ app }, dir) => app.setPath('downloads', dir), downloads)
   const win = await app.firstWindow({ timeout: 45_000 })
   await win.waitForFunction(() => !!(window as unknown as { __piE2E?: unknown }).__piE2E, null, { timeout: 45_000 })
   await win.waitForTimeout(2500)

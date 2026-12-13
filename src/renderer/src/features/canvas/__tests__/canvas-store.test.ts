@@ -4,6 +4,8 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { useRightDockStore } from '@renderer/stores/right-dock-store'
 import {
   handleCanvasToolCallEvent,
+  promoteCanvasDraft,
+  selectCanvasSession,
   selectHiddenSessionCount,
   selectVisibleSurfaces,
   useCanvasStore,
@@ -39,6 +41,31 @@ describe('AI Canvas store & tool call protocol', () => {
     const state = useCanvasStore.getState()
     expect(state.surfaces).toEqual([])
     expect(state.activeSurfaceId).toBeNull()
+  })
+
+  it('isolates workspace drafts and promotes only the board of a newly created session', () => {
+    const store = useCanvasStore.getState()
+    const draft = (workspace: string) => {
+      useUIStore.setState({ currentWorkspace: workspace, historySessionFile: null, pendingNewSessionPlaceholder: true })
+      const sessionFile = selectCanvasSession(useUIStore.getState())
+      store.presentSurface({ id: workspace, title: workspace, kind: 'board', payload: { nodes: [] }, sessionFile })
+      return sessionFile
+    }
+    const a = draft('/work/a')
+    const b = draft('/work/b')
+    expect(a).toMatch(/^draft:/)
+    expect(b).not.toBe(a)
+    const visible = (file: string | null) => selectVisibleSurfaces(useCanvasStore.getState().surfaces, file).map(s => s.id)
+    store.restoreSessionActiveSurface('/old.jsonl')
+    expect(visible('/old.jsonl')).toEqual([])
+    expect(visible(a)).toEqual(['/work/a'])
+    promoteCanvasDraft(b, '/new.jsonl', '/work/b')
+    expect(visible('/new.jsonl')).toEqual(['/work/b'])
+    expect(visible(b)).toEqual([])
+    expect(visible(a)).toEqual(['/work/a'])
+    expect(invokeMock).toHaveBeenCalledWith('canvas.hub.rebindSession', {
+      fromSessionFile: b, toSessionFile: '/new.jsonl', workspaceRoot: '/work/b',
+    })
   })
 
   it('projects a new surface via canvas_present, focuses it, reveals Canvas stage, and replies via IPC', () => {

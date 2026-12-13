@@ -164,7 +164,7 @@ export function createShellSlice(set: StoreSet, get: StoreGet): ShellSlice {
       set((s) => ({
         uiCustomization: normalizeUiCustomization({ ...s.uiCustomization, ...next }),
       })),
-    sidebarWidth: 260,
+    sidebarWidth: 232,
     setSidebarWidth: (width) => set({ sidebarWidth: Math.min(Math.max(width, 200), 360) }),
     sidebarCollapsed: false,
     setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
@@ -176,7 +176,7 @@ export function createShellSlice(set: StoreSet, get: StoreGet): ShellSlice {
     rightPanelWidth: DEFAULT_RIGHT_PANEL_WIDTH,
     setRightPanelWidth: (width) =>
       set({ rightPanelWidth: Math.min(Math.max(width, 280), 9999) }),
-    rightPanelBrowserWidth: 580,
+    rightPanelBrowserWidth: 600,
     setRightPanelBrowserWidth: (width) =>
       set({ rightPanelBrowserWidth: Math.min(Math.max(width, 320), 9999) }),
     pinnedSessions: [],

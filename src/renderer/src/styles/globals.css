@@ -457,6 +457,8 @@
     transition: grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1);
     contain: layout style;
   }
+  .shell-three-col[data-auto-collapsed],
+  .shell-three-col[data-focus-only],
   .shell-left-dragging.shell-three-col,
   .shell-right-dragging.shell-three-col {
     transition: none;
@@ -2586,11 +2588,7 @@ input[type='search']::-webkit-search-cancel-button { display: none; -webkit-appe
 .workbench-scope:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
 .settings-row-control button[aria-pressed='true'] { border-color: hsl(var(--ring) / 0.7); background: var(--bg-active); color: hsl(var(--foreground)); }
 .workspace-files-panel { container: files-panel / inline-size; }
-.files-split-grid:not([data-has-file]) .files-preview-scroll { display: none; }
-@container files-panel (max-width: 480px) {
-  .files-split-grid:not(.files-split-grid--collapsed) { grid-template-columns: 0px minmax(0, 1fr) !important; }
-  .files-split-grid:not(.files-split-grid--collapsed) .files-preview-scroll { display: none; }
-}
+.files-split-grid[data-tree-only] .files-preview-scroll { display: none; }
 .files-explorer-rail { grid-column: 2; container-type: inline-size; }
 @container (max-width: 220px) {
   .files-explorer-toolbar .files-search { flex-basis: 100%; }

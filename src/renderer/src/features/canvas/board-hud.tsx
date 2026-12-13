@@ -35,6 +35,7 @@ import {
 } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { useWorkbenchDraft } from '@renderer/lib/workbench-drafts'
 import {
   ERASER_SIZE_PRESETS,
   HIGHLIGHTER_COLOR_PRESETS,
@@ -42,7 +43,7 @@ import {
   INK_COLOR_PRESETS,
   INK_SIZE_PRESETS,
 } from './ink-engine'
-import { useCanvasStore } from './canvas-store'
+import { selectCanvasSession, useCanvasStore } from './canvas-store'
 import { abortActiveAiRunFromCanvas, isCanvasPopoutWindowMode } from './canvas-bridge'
 
 export type BoardToolId =
@@ -312,6 +313,7 @@ export interface BoardHudProps {
   saveState: 'idle' | 'saving' | 'saved' | 'error'
   onPickMedia: () => void
   onAddNote: () => void
+  onAddTable: () => void
   onAutoLayout: () => void
   onZoomOut: () => void
   onZoomIn: () => void
@@ -326,8 +328,10 @@ export interface BoardHudProps {
 
 export function BoardFloatingHud(props: BoardHudProps) {
   const { t } = useTranslation()
-  const [openDrawer, setOpenDrawer] = useState<'brush' | 'shape' | 'eraser' | 'background' | 'ai' | null>(null)
-  const [aiDraft, setAiDraft] = useState('')
+  const [openDrawer, setOpenDrawer] = useState<'brush' | 'shape' | 'eraser' | 'background' | 'ai' | 'insert' | null>(null)
+  const workspace = useUIStore(s => s.currentWorkspace)
+  const session = useUIStore(selectCanvasSession)
+  const [aiDraft = '', setAiDraft] = useWorkbenchDraft<string>(JSON.stringify(['board', workspace, session, props.surfaceId]))
   const [sendingAi, setSendingAi] = useState(false)
   const [collapsed, setCollapsed] = useState<boolean>(loadSavedHudCollapsed)
   const [anchor, setAnchor] = useState<HudNormalizedAnchor | null>(loadSavedHudAnchor)
@@ -388,7 +392,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
   useEffect(() => {
     if (!openDrawer) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenDrawer(null)
+      if (!e.defaultPrevented && e.key === 'Escape') setOpenDrawer(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -466,7 +470,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
     setSendingAi(true)
     try {
       await props.onSendCurrentPageToAi(instruction, sendImmediately)
-      setAiDraft('')
+      setAiDraft(undefined)
       setOpenDrawer(null)
     } finally {
       setSendingAi(false)
@@ -508,10 +512,172 @@ export function BoardFloatingHud(props: BoardHudProps) {
   })()
 
   const shellSurfaceCls =
-    'border-[color:var(--border-base)] bg-[var(--bg-base)]/95 text-[var(--text-primary)] shadow-xl backdrop-blur-md'
+    'border-[color:var(--border-base)] bg-[var(--bg-base)]/95 text-[var(--text-primary)] shadow-md backdrop-blur-md'
 
   const secondaryDrawers = openDrawer !== null ? (
     <>
+      {openDrawer === 'insert' && (
+        <div className={cn('pointer-events-auto flex w-[310px] max-w-full flex-wrap items-center gap-1.5 rounded-xl border p-2 text-[11px]', shellSurfaceCls)}>
+            <button
+              type="button"
+              onClick={() => { setOpenDrawer(null); props.onPickMedia() }}
+              title="挂载本地媒体文件"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <Plus className="h-3 w-3" />
+              <span>媒体</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => { setOpenDrawer(null); props.onAddNote() }}
+              title="新建文字便签"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <FileText className="h-3 w-3" />
+              <span>便签</span>
+            </button>
+            <button type="button" onClick={() => { setOpenDrawer(null); props.onAddTable() }} className="h-6 rounded-md px-2 hover:bg-[var(--bg-hover)]">表格</button>
+            <button
+              type="button"
+              aria-label="图形"
+              aria-pressed={isShapeActive}
+              title="图形 (R/O/A)"
+              onClick={() => {
+                if (!isShapeActive) props.onToolModeChange('rect')
+                setOpenDrawer((d) => (d === 'shape' ? null : 'shape'))
+              }}
+              className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                isShapeActive
+                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+              )}
+            >
+              {props.toolMode === 'ellipse' ? (
+                <Circle className="h-3.5 w-3.5" />
+              ) : props.toolMode === 'arrow' ? (
+                <ArrowRight className="h-3.5 w-3.5" />
+              ) : props.toolMode === 'line' ? (
+                <LineGlyph className="h-3.5 w-3.5" />
+              ) : (
+                <Square className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label="激光笔 (K)"
+              aria-pressed={props.toolMode === 'laser'}
+              title="激光笔 (K · 松手自动渐隐)"
+              onClick={() => {
+                props.onToolModeChange('laser')
+                setOpenDrawer(null)
+              }}
+              className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
+                props.toolMode === 'laser'
+                  ? 'bg-rose-500/15 text-rose-500'
+                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
+              )}
+            >
+              <LaserPointerGlyph className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="背景与导出"
+              title="底纹、纸面与导出"
+              onClick={() => setOpenDrawer('background')}
+              className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              {currentTone !== 'default' ? <Palette className="h-3.5 w-3.5" /> : <PaperPatternGlyph className="h-3.5 w-3.5" />}
+            </button>
+
+            {props.aiStrokeCount > 0 ? (
+              <button
+                type="button"
+                onClick={props.onToggleAiLayer}
+                title={props.showAiLayer ? '隐藏批注层' : '显示批注层'}
+                className={cn(
+                  'inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[10.5px]',
+                  props.showAiLayer
+                    ? 'bg-rose-500/15 text-rose-500'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]',
+                )}
+              >
+                {props.showAiLayer ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                <span>批注</span>
+              </button>
+            ) : null}
+
+            {props.overlapCount > 0 ? (
+              <button
+                type="button"
+                onClick={props.onAutoLayout}
+                title="整理重叠卡片"
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 text-[10.5px] font-medium text-amber-600 dark:text-amber-300"
+              >
+                <AlertTriangle className="h-3 w-3" />
+                <span>整理 ({props.overlapCount})</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={props.onAutoLayout}
+                title="自动排版"
+                aria-label="自动排版"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <Columns2 className="h-3 w-3" />
+              </button>
+            )}
+
+            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-base)]" />
+
+            <button
+              type="button"
+              onClick={props.onZoomOut}
+              title="缩小"
+              aria-label="缩小"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={props.onFitView}
+              title="适应视图 (0)"
+              className="h-6 shrink-0 rounded-md px-1.5 font-mono text-[10.5px] tabular-nums hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              {Math.round(props.zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={props.onZoomIn}
+              title="放大"
+              aria-label="放大"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={props.onReset100}
+              title="100%"
+              aria-label="重置 100%"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <RotateCcw className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              aria-label="提问"
+              onClick={() => setOpenDrawer('ai')}
+              title="基于当前画布视图提问"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-[color:var(--border-base)] px-2 text-[11px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            >
+              <span>提问</span>
+            </button>
+        </div>
+      )}
       {openDrawer === 'brush' ? (
         <div
           className={cn(
@@ -1089,13 +1255,13 @@ export function BoardFloatingHud(props: BoardHudProps) {
         !positionedStyle && 'inset-x-3 bottom-3',
       )}
     >
-      {secondaryDrawers}
+      {openDrawer && <div style={{ maxHeight: Math.max(110, parentSize.h - 84) }} className="max-w-full overflow-y-auto overscroll-contain rounded-xl [&>div]:max-w-full">{secondaryDrawers}</div>}
 
-      {/* Primary draggable & collapsible floating capsule dock (wraps cleanly if narrow, never clips buttons on drag) */}
+      {/* A tool change must not move any of the high frequency targets. */}
       <div
         ref={primaryBarRef}
         className={cn(
-          'pointer-events-auto flex w-max max-w-full flex-wrap items-center justify-center gap-0.5 rounded-xl border px-1.5 py-1 text-[11px] text-[var(--text-secondary)]',
+          'pointer-events-auto flex w-max max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] items-center  gap-0.5 rounded-xl border px-1.5 py-1 text-[11px] text-[var(--text-secondary)]',
           shellSurfaceCls,
         )}
       >
@@ -1112,178 +1278,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
           <DragGripGlyph className="h-3.5 w-2.5" />
         </div>
 
-        {collapsed ? (
-          <>
-            <button
-              type="button"
-              aria-label="选择工具 (V)"
-              aria-pressed={props.toolMode === 'select' && !props.spacePressed}
-              title="选择 / 移动 (V)"
-              onClick={() => {
-                props.onToolModeChange('select')
-                setOpenDrawer(null)
-              }}
-              className={cn(
-                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
-                props.toolMode === 'select' && !props.spacePressed
-                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
-              )}
-            >
-              <SelectPointerGlyph className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label={t('canvas:hud.tool.pen', '画笔 (P)')}
-              aria-pressed={props.toolMode === 'pen'}
-              title="画笔 (P · 再次点击调节笔刷与防抖)"
-              onClick={() => {
-                if (props.toolMode === 'pen') {
-                  setOpenDrawer((d) => (d === 'brush' ? null : 'brush'))
-                } else {
-                  props.onToolModeChange('pen')
-                  setOpenDrawer(null)
-                }
-              }}
-              className={cn(
-                'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
-                props.toolMode === 'pen'
-                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
-              )}
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              <span
-                className="absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full border border-[var(--bg-base)]"
-                style={{
-                  background: props.inkColor === 'ink' ? 'var(--text-primary)' : props.inkColor,
-                }}
-              />
-            </button>
-            <button
-              type="button"
-              aria-label="荧光笔 (M)"
-              aria-pressed={props.toolMode === 'highlighter'}
-              title="荧光笔 (M · 再次点击调节粗细)"
-              onClick={() => {
-                if (props.toolMode === 'highlighter') {
-                  setOpenDrawer((d) => (d === 'brush' ? null : 'brush'))
-                } else {
-                  props.onToolModeChange('highlighter')
-                  setOpenDrawer(null)
-                }
-              }}
-              className={cn(
-                'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
-                props.toolMode === 'highlighter'
-                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
-              )}
-            >
-              <HighlighterGlyph className="h-3.5 w-3.5" />
-              <span
-                className="absolute bottom-0.5 right-0.5 h-1.5 w-1.5 rounded-full border border-[var(--bg-base)]"
-                style={{ background: props.highlighterColor }}
-              />
-            </button>
-            <button
-              type="button"
-              aria-label="橡皮 (E)"
-              aria-pressed={props.toolMode === 'eraser'}
-              title="橡皮 (E · 选中后再次点击展开擦除方式与清屏)"
-              onClick={() => {
-                if (props.toolMode === 'eraser') {
-                  setOpenDrawer((d) => (d === 'eraser' ? null : 'eraser'))
-                } else {
-                  props.onToolModeChange('eraser')
-                  setOpenDrawer(null)
-                }
-              }}
-              className={cn(
-                'relative flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
-                props.toolMode === 'eraser'
-                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
-              )}
-            >
-              <EraserGlyph className="h-3.5 w-3.5" />
-              {props.toolMode === 'eraser' ? (
-                <span className="absolute bottom-0.5 right-0.5 h-1 w-1 rounded-full bg-[var(--text-primary)] opacity-70" />
-              ) : null}
-            </button>
-
-            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-base)]" />
-
-            {/* 3 quick-swap color dots (pen ink or highlighter depending on active tool) */}
-            <div className="flex items-center gap-1 px-0.5">
-              {(props.toolMode === 'highlighter'
-                ? HIGHLIGHTER_COLOR_PRESETS.slice(0, 3)
-                : INK_COLOR_PRESETS.slice(0, 3)
-              ).map((c) => {
-                const isHl = props.toolMode === 'highlighter'
-                const selected = isHl ? props.highlighterColor === c.value : props.inkColor === c.value
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    title={c.label}
-                    aria-label={c.label}
-                    onClick={() => {
-                      if (isHl) {
-                        props.onHighlighterColorChange(c.value)
-                      } else {
-                        props.onInkColorChange(c.value)
-                        if (props.toolMode !== 'pen') props.onToolModeChange('pen')
-                      }
-                    }}
-                    className={cn(
-                      'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-transform',
-                      selected
-                        ? 'scale-110 border-[var(--text-primary)] ring-1 ring-[var(--text-primary)]/30'
-                        : 'border-[color:var(--border-base)] hover:scale-105',
-                    )}
-                  >
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: c.swatch }} />
-                  </button>
-                )
-              })}
-            </div>
-
-            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-base)]" />
-
-            <button
-              type="button"
-              aria-label="撤销 (Ctrl+Z)"
-              title="撤销 (Ctrl+Z)"
-              disabled={!props.canUndo}
-              onClick={props.onUndo}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-35"
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="重做 (Ctrl+Shift+Z)"
-              title="重做 (Ctrl+Shift+Z)"
-              disabled={!props.canRedo}
-              onClick={props.onRedo}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-35"
-            >
-              <RedoGlyph className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => toggleCollapsed(false)}
-              title="展开完整工具栏"
-              aria-label="展开工具栏"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </>
-        ) : (
-          <>
+          <div className={cn('flex shrink-0 items-center gap-0.5', !collapsed && '[&>button]:size-7')}>
             <button
               type="button"
               aria-label="选择工具 (V)"
@@ -1397,50 +1392,6 @@ export function BoardFloatingHud(props: BoardHudProps) {
             </button>
             <button
               type="button"
-              aria-label="激光笔 (K)"
-              aria-pressed={props.toolMode === 'laser'}
-              title="激光笔 (K · 松手自动渐隐)"
-              onClick={() => {
-                props.onToolModeChange('laser')
-                setOpenDrawer(null)
-              }}
-              className={cn(
-                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
-                props.toolMode === 'laser'
-                  ? 'bg-rose-500/15 text-rose-500'
-                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
-              )}
-            >
-              <LaserPointerGlyph className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="图形"
-              aria-pressed={isShapeActive}
-              title="图形 (R/O/A)"
-              onClick={() => {
-                if (!isShapeActive) props.onToolModeChange('rect')
-                setOpenDrawer((d) => (d === 'shape' ? null : 'shape'))
-              }}
-              className={cn(
-                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
-                isShapeActive
-                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
-              )}
-            >
-              {props.toolMode === 'ellipse' ? (
-                <Circle className="h-3.5 w-3.5" />
-              ) : props.toolMode === 'arrow' ? (
-                <ArrowRight className="h-3.5 w-3.5" />
-              ) : props.toolMode === 'line' ? (
-                <LineGlyph className="h-3.5 w-3.5" />
-              ) : (
-                <Square className="h-3.5 w-3.5" />
-              )}
-            </button>
-            <button
-              type="button"
               aria-label="橡皮 (E)"
               aria-pressed={props.toolMode === 'eraser'}
               title="橡皮 (E · 选中后再次点击展开擦除方式与清屏)"
@@ -1464,7 +1415,12 @@ export function BoardFloatingHud(props: BoardHudProps) {
                 <span className="absolute bottom-0.5 right-0.5 h-1 w-1 rounded-full bg-[var(--text-primary)] opacity-70" />
               ) : null}
             </button>
-
+            <button type="button" aria-label={t('common:workbench.more')} title={t('common:workbench.more')}
+              aria-expanded={openDrawer === 'insert'} onClick={() => setOpenDrawer(d => d === 'insert' ? null : 'insert')}
+              className={cn('grid size-6 place-items-center rounded-md hover:bg-[var(--bg-hover)]', (openDrawer === 'insert' || isShapeActive || props.toolMode === 'laser') && 'bg-[var(--bg-active)]')}>
+              <Plus className="size-4" />
+            </button>
+            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-base)]" />
             <button
               type="button"
               aria-label="撤销 (Ctrl+Z)"
@@ -1485,147 +1441,28 @@ export function BoardFloatingHud(props: BoardHudProps) {
             >
               <RedoGlyph className="h-3.5 w-3.5" />
             </button>
-
-            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-base)]" />
-
+            {!collapsed && (
             <button
               type="button"
-              onClick={props.onPickMedia}
-              title="挂载本地媒体文件"
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <Plus className="h-3 w-3" />
-              <span>媒体</span>
-            </button>
-            <button
-              type="button"
-              onClick={props.onAddNote}
-              title="新建文字便签"
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <FileText className="h-3 w-3" />
-              <span>便签</span>
-            </button>
-            <button
-              type="button"
-              aria-label="背景与导出"
-              aria-pressed={openDrawer === 'background'}
-              title="底纹、纸面与导出"
-              onClick={() => setOpenDrawer((d) => (d === 'background' ? null : 'background'))}
-              className={cn(
-                'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
-                openDrawer === 'background'
-                  ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                  : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
-              )}
-            >
-              {currentTone !== 'default' ? <Palette className="h-3.5 w-3.5" /> : <PaperPatternGlyph className="h-3.5 w-3.5" />}
-            </button>
-
-            {props.aiStrokeCount > 0 ? (
-              <button
-                type="button"
-                onClick={props.onToggleAiLayer}
-                title={props.showAiLayer ? '隐藏批注层' : '显示批注层'}
-                className={cn(
-                  'inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[10.5px]',
-                  props.showAiLayer
-                    ? 'bg-rose-500/15 text-rose-500'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]',
-                )}
-              >
-                {props.showAiLayer ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                <span>批注</span>
-              </button>
-            ) : null}
-
-            {props.overlapCount > 0 ? (
-              <button
-                type="button"
-                onClick={props.onAutoLayout}
-                title="整理重叠卡片"
-                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 text-[10.5px] font-medium text-amber-600 dark:text-amber-300"
-              >
-                <AlertTriangle className="h-3 w-3" />
-                <span>整理 ({props.overlapCount})</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={props.onAutoLayout}
-                title="自动排版"
-                aria-label="自动排版"
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              >
-                <Columns2 className="h-3 w-3" />
-              </button>
-            )}
-
-            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-base)]" />
-
-            <button
-              type="button"
-              onClick={props.onZoomOut}
-              title="缩小"
-              aria-label="缩小"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <Minus className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={props.onFitView}
-              title="适应视图 (0)"
-              className="h-6 shrink-0 rounded-md px-1.5 font-mono text-[10.5px] tabular-nums hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              {Math.round(props.zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={props.onZoomIn}
-              title="放大"
-              aria-label="放大"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <Plus className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={props.onReset100}
-              title="100%"
-              aria-label="重置 100%"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            >
-              <RotateCcw className="h-3 w-3" />
-            </button>
-
-            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-[var(--border-base)]" />
-
-            <button
-              type="button"
-              aria-label="提问"
-              aria-expanded={openDrawer === 'ai'}
-              onClick={() => setOpenDrawer((d) => (d === 'ai' ? null : 'ai'))}
-              title="基于当前画布视图提问"
-              className={cn(
-                'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors',
-                openDrawer === 'ai'
-                  ? 'border-[var(--text-primary)] bg-[var(--text-primary)] text-[var(--bg-base)]'
-                  : 'border-[color:var(--border-base)] bg-[var(--bg-1)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]',
-              )}
-            >
-              <span>提问</span>
-            </button>
-            <button
-              type="button"
-              onClick={props.onQuoteBoard}
+              aria-label="引用画板" onClick={props.onQuoteBoard}
               title="引用选中项或画板到输入框"
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-[color:var(--border-base)] bg-[var(--bg-base)] px-1.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-[var(--bg-hover)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
               <MessageSquarePlus className="h-3 w-3" />
-              <span>{props.selectedCount > 0 ? `引用 (${props.selectedCount})` : '引用画板'}</span>
             </button>
-
+            )}
+          </div>
+          {collapsed ? (
+            <button
+              type="button"
+              onClick={() => toggleCollapsed(false)}
+              title="展开完整工具栏"
+              aria-label="展开工具栏"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          ) : (
             <button
               type="button"
               aria-label="收起工具栏"
@@ -1635,8 +1472,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-          </>
-        )}
+          )}
       </div>
     </div>
   )

@@ -82,7 +82,7 @@ test.describe('Composer model sync after rewind & redesigned Canvas navigation E
       expect((runtimeState as { state?: { model?: string } })?.state?.model).toBe('mock/fast-polish')
 
       // 5) Canvas redesign & real Chromium capture-phase pan over elements (Ctrl+Left & Middle-click)
-      const canvasTab = win.getByRole('button', { name: /AI 画布|Canvas/i }).first()
+      const canvasTab = win.locator('[data-pi-slot="left-activity-rail"]').getByRole('button', { name: 'AI 画布', exact: true })
       await expect(canvasTab).toBeVisible({ timeout: 10_000 })
       await canvasTab.click()
 
@@ -90,14 +90,15 @@ test.describe('Composer model sync after rewind & redesigned Canvas navigation E
       await expect(canvasPanel).toBeVisible({ timeout: 10_000 })
 
       // Streamlined empty state: only 2 primary buttons (no clutter buttons like ADB/Protocol directly in main empty CTA row)
-      await expect(canvasPanel.getByRole('button', { name: '新建空间画板' })).toBeVisible()
+      await expect(canvasPanel.getByRole('button', { name: '新建画板' })).toBeVisible()
       await expect(canvasPanel.getByRole('button', { name: '挂载本地媒体' })).toBeVisible()
       await expect(canvasPanel.getByRole('button', { name: '连接 ADB 手机' })).toHaveCount(0)
 
       // Create board and add a note card via floating bottom HUD
-      await canvasPanel.getByRole('button', { name: '新建空间画板' }).click()
+      await canvasPanel.getByRole('button', { name: '新建画板' }).click()
       const hud = canvasPanel.locator('[data-canvas-hud="true"]')
       await expect(hud).toBeVisible({ timeout: 5_000 })
+      await hud.getByRole('button', { name: '插入与工具' }).click()
       await hud.getByRole('button', { name: '便签' }).click()
 
       const noteCard = canvasPanel.locator('[data-board-node-id]').first()

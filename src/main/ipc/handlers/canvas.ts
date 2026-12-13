@@ -17,6 +17,7 @@ import {
   watchCanvasFile,
 } from '../../canvas/canvas-file-service'
 import {
+  canvasSessionBoardsDir,
   openCanvasBoardDocument,
   pickOpenCanvasBoardFile,
   pickSaveCanvasBoardFile,
@@ -123,6 +124,13 @@ const popoutAlwaysOnTopSchema = z.object({
 })
 
 const popoutSubmitPromptSchema = z.object({
+  workspaceRoot: z.string().nullable().optional(),
+  sessionFile: z.string().nullable().optional(),
+  location: z.object({
+    surfaceId: z.string(), title: z.string(), updatedAt: z.number().finite(),
+    nodeIds: z.array(z.string()).optional(), strokeIds: z.array(z.string()).optional(), expandedNodeId: z.string().optional(),
+    region: z.object({ minX: z.number().finite(), minY: z.number().finite(), maxX: z.number().finite(), maxY: z.number().finite() }).optional(),
+  }).optional(),
   text: z.string().max(64_000),
   imageBase64: z.string().max(16_000_000).optional(),
   imageMimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
@@ -323,6 +331,7 @@ export function registerCanvasHandlers(): void {
       subtitle: req.subtitle,
       payload: req.payload as unknown as CanvasBoardPayload,
       filePath: req.filePath,
+      sessionFile: canvasHub.getSurface(req.id)?.sessionFile ?? null,
       workspaceRoot: req.workspaceRoot,
     })
   })
@@ -398,8 +407,8 @@ export function registerCanvasHandlers(): void {
     return forwardPopoutAbortToMain()
   })
 
-  registerHandlerWithSchema('ipc:canvas.popout.getState', adbEmptySchema, async () => {
-    return getCanvasPopoutState()
+  registerHandlerWithSchema('ipc:canvas.popout.getState', adbEmptySchema, async (_req, event) => {
+    return getCanvasPopoutState(event?.sender)
   })
 
   registerHandlerWithSchema('ipc:canvas.media.register', mediaRegisterSchema, async (req) => {
@@ -457,7 +466,7 @@ export function registerCanvasHandlers(): void {
           sessionFile: req.sessionFile ?? null,
           workspaceRoot: req.workspaceRoot ?? null,
         })
-        return { ok: true, ...saved }
+        return { ok: true, ...saved, managedBoardDir: canvasSessionBoardsDir(req.sessionFile) }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }

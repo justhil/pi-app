@@ -125,6 +125,7 @@ export function registerWorkspaceFsHandlers(): void {
   })
 
   registerHandlerWithSchema('ipc:workspace.fs.readText', workspaceFsReadTextSchema, async (req) => {
+    // An explicit quote must never silently become an attachment to the mutable original.
     if (isSshWindowsPath(req.workspaceRoot)) {
       return sessionPreviewProcess.remoteFs('fs.readText', {
         workspaceRoot: req.workspaceRoot,
@@ -132,11 +133,10 @@ export function registerWorkspaceFsHandlers(): void {
         maxBytes: req.maxBytes,
       })
     }
-    return workspaceFsReadText({
-      workspaceRoot: req.workspaceRoot,
-      path: req.path,
-      maxBytes: req.maxBytes,
-    })
+    const result = await workspaceFsReadText(req)
+    if (!req.snapshot || !result.ok || result.truncated) return result
+    const { writeClipboardTempText } = await import('../../clipboard-temp-images')
+    return { ok: true, snapshotPath: writeClipboardTempText(result.content, 'txt') }
   })
 
   registerHandlerWithSchema('ipc:workspace.fs.rename', workspaceFsRenameSchema, async (req) => {

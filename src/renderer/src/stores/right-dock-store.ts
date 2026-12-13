@@ -11,6 +11,10 @@ export interface RightDockState {
   bottomActive: string | null
   launchpadOpen: boolean
   splitRatio: number
+  pinnedPanelIds: string[]
+  togglePanelPin: (id: string) => void
+  compactSplit: boolean
+  focusOnly: boolean
   workspaceMemory: Record<string, { topActive: string; bottomActive: string | null }>
 
   setLaunchpadOpen: (open: boolean) => void
@@ -77,9 +81,9 @@ export function resolveOpenTabIds(
 export function resolveVisibleDockPanels(
   openIds: readonly string[],
   activePanel: string,
-  dock: Pick<RightDockState, 'bottomTabIds' | 'topActive' | 'bottomActive'>,
+  dock: Pick<RightDockState, 'bottomTabIds' | 'topActive' | 'bottomActive'> & { compactSplit?: boolean },
 ): { topIds: string[]; bottomIds: string[]; topActive: string; bottomActive: string | null } {
-  const { topIds, bottomIds } = computeDockSlots(openIds, dock.bottomTabIds)
+  const { topIds, bottomIds } = computeDockSlots(openIds, dock.compactSplit ? [] : dock.bottomTabIds)
   const topActive = topIds.includes(activePanel)
     ? activePanel
     : topIds.includes(dock.topActive)
@@ -162,6 +166,12 @@ export const useRightDockStore = create<RightDockState>()(
       bottomActive: null,
       launchpadOpen: false,
       splitRatio: 0.5,
+      compactSplit: false,
+      focusOnly: false,
+      pinnedPanelIds: [],
+      togglePanelPin: (id) => set(({ pinnedPanelIds }) => ({
+        pinnedPanelIds: pinnedPanelIds.includes(id) ? pinnedPanelIds.filter(x => x !== id) : [...pinnedPanelIds, id],
+      })),
       workspaceMemory: {},
 
       setLaunchpadOpen: (open) => set({ launchpadOpen: open }),
@@ -172,7 +182,7 @@ export const useRightDockStore = create<RightDockState>()(
 
       activateInSlot: (slot, panelId, openIds) => {
         const { topIds, bottomIds } = computeDockSlots(openIds, get().bottomTabIds)
-        if (slot === 'top' && topIds.includes(panelId)) {
+        if (slot === 'top' && (topIds.includes(panelId) || (get().compactSplit && openIds.includes(panelId)))) {
           set({ topActive: panelId, launchpadOpen: false })
           useUIStore.getState().setActivePanel(panelId)
         } else if (slot === 'bottom' && bottomIds.includes(panelId)) {
@@ -187,7 +197,7 @@ export const useRightDockStore = create<RightDockState>()(
         const nextOpen = alreadyOpen ? cur.openTabIds : [...cur.openTabIds, panelId]
 
         const requestedBottom =
-          opts?.slot === 'bottom' && nextOpen.length > 1
+          !cur.compactSplit && opts?.slot === 'bottom' && nextOpen.length > 1
             ? cur.bottomTabIds.includes(panelId)
               ? cur.bottomTabIds
               : [...cur.bottomTabIds, panelId]
@@ -209,7 +219,7 @@ export const useRightDockStore = create<RightDockState>()(
         }
 
         const { bottomIds } = computeDockSlots(nextOpen, cur.bottomTabIds)
-        if (bottomIds.includes(panelId)) {
+        if (!cur.compactSplit && bottomIds.includes(panelId)) {
           set({ openTabIds: nextOpen, bottomActive: panelId, launchpadOpen: false })
           return 'bottom'
         }
@@ -474,6 +484,7 @@ export const useRightDockStore = create<RightDockState>()(
         topActive: s.topActive,
         bottomActive: s.bottomActive,
         splitRatio: s.splitRatio,
+        pinnedPanelIds: s.pinnedPanelIds,
         workspaceMemory: s.workspaceMemory,
       }),
     },

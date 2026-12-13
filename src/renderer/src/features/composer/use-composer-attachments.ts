@@ -110,8 +110,10 @@ export function useComposerAttachments(opts: {
       // inline chip and also load image thumbnails when inside the workspace.
       const metas: AttachmentMeta[] = files.map((f) => {
         const kind = (f.kind as AttachmentMeta['kind']) || getAttachmentKind(f.name)
-        if (kind === 'image') stageImagePath(f.path, f.name)
-        return { path: f.path, name: f.name, kind }
+        // Reference previews load only on demand. Never stage the same image twice or let
+        // an asynchronous thumbnail completion repopulate another session after a switch.
+        if (kind === 'image' && !('reference' in f)) stageImagePath(f.path, f.name)
+        return { ...f, kind }
       })
       insertMetas(metas)
     }

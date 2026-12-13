@@ -20,7 +20,7 @@ import {
   Globe,
   History,
   KeyRound,
-  Maximize2,
+
   MessageSquarePlus,
   Moon,
   MoreHorizontal,
@@ -51,8 +51,13 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { isPanelVisibleInRightDock, useRightDockStore } from '@renderer/stores/right-dock-store'
 import { SessionRunningPixelGrid } from '@renderer/features/workspace/session-running-pixel-grid'
 import { AnnotationLayer } from './annotation-layer'
+import { attachReference, quoteOrigin } from '@renderer/features/composer/workbench-reference'
 import { buildSuggestions, type Suggestion } from './address-suggestions'
 import { saveImageAttachment, sendToComposer } from './browser-composer'
+import type { CapabilityInfo } from '@shared/capabilities'
+import { BrowserModeRow } from '@renderer/features/composer/composer-tools-menu'
+import { capabilityKey, useSessionCapabilitiesStore } from '@renderer/lib/session-capabilities'
+import { useWorkbenchDraft } from '@renderer/lib/workbench-drafts'
 import { loadHistory, recordVisit, saveHistory, type HistoryEntry } from './browser-history'
 import { BrowserNewTabPage } from './browser-new-tab'
 import {
@@ -155,6 +160,20 @@ export function BrowserPanel() {
   const activePanel = useUIStore((s) => s.activePanel)
   const rightPanelCollapsed = useRightPanelHidden()
   const browserChatExpand = useUIStore((s) => s.browserChatExpand)
+  const capabilities = useSessionCapabilitiesStore(s => s.byKey[capabilityKey(historySessionFile)]) ?? []
+  const mode = capabilities.includes('chrome') ? 'chrome' : capabilities.includes('browser') ? 'builtin' : 'off'
+  const [controlOpen, setControlOpen] = useState(false)
+  const [catalog, setCatalog] = useState<CapabilityInfo[]>([])
+  const builtin = catalog.find(item => item.id === 'browser')
+  useEscapeClose(controlOpen, () => setControlOpen(false))
+  useEffect(() => {
+    if (!controlOpen) return
+    let active = true
+    void ipcClient.invoke('capabilities.catalog').then(res => {
+      if (active) setCatalog(res?.capabilities ?? [])
+    }).catch(() => { if (active) setControlOpen(false) })
+    return () => { active = false }
+  }, [controlOpen])
   const dockOpenTabs = useRightDockStore((s) => s.openTabIds)
   const dockBottomTabs = useRightDockStore((s) => s.bottomTabIds)
   const dockTopActive = useRightDockStore((s) => s.topActive)
@@ -198,7 +217,9 @@ export function BrowserPanel() {
   const [devServers, setDevServers] = useState<Array<{ url: string; label: string }>>([])
   const [searchUrl, setSearchUrl] = useState(browserSearchUrl(undefined))
   const [cachedSnapshot, setCachedSnapshot] = useState<string | null>(null)
-  const [annotating, setAnnotating] = useState<{ tabId: string; snapshot: string } | null>(null)
+  const workspace = useUIStore(s => s.currentWorkspace)
+  const draftKey = JSON.stringify(['annotation', workspace, historySessionFile, activeTabId, activeTab?.url])
+  const [annotating, setAnnotating] = useWorkbenchDraft<{ snapshot: string }>(draftKey)
   const [sendMenuOpen, setSendMenuOpen] = useState(false)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [syncDialogOpen, setSyncDialogOpen] = useState(false)
@@ -285,7 +306,7 @@ export function BrowserPanel() {
   }, [])
 
   const covered = useOverlayCovering(viewportRef)
-  const viewMustHide = covered || !!annotating || !!tabMenu || !!bookmarkMenu || syncDialogOpen || sendMenuOpen || moreMenuOpen
+  const viewMustHide = controlOpen || covered || !!annotating || !!tabMenu || !!bookmarkMenu || syncDialogOpen || sendMenuOpen || moreMenuOpen
 
   useEffect(() => {
     if (!viewMustHide || !activeTabId || !pageShown || cachedSnapshot) return
@@ -297,10 +318,7 @@ export function BrowserPanel() {
       .catch(() => {})
   }, [viewMustHide, activeTabId, pageShown, cachedSnapshot])
 
-  useEffect(() => {
-    setCachedSnapshot(null)
-    if (annotating && annotating.tabId !== activeTabId) setAnnotating(null)
-  }, [activeTabId, annotating])
+  useEffect(() => { setCachedSnapshot(null) }, [draftKey])
 
   const fitted = fitViewport(viewportMode, area)
   const viewVisible = isStageActive && pageShown && !viewMustHide
@@ -385,15 +403,15 @@ export function BrowserPanel() {
   }, [t])
 
   const toggleAnnotate = useCallback(async () => {
-    if (annotating) return setAnnotating(null)
+    if (annotating) return setAnnotating(undefined)
     if (!activeTabId || !pageShown) return
     const res = (await ipcClient.invoke('browser.capture', { tabId: activeTabId }).catch(() => null)) as {
       dataUrl?: string | null
     } | null
     if (!res?.dataUrl) return toast.error(t('annotate.captureFailed'))
     setCachedSnapshot(res.dataUrl)
-    setAnnotating({ tabId: activeTabId, snapshot: res.dataUrl })
-  }, [annotating, activeTabId, pageShown, t])
+    setAnnotating({ snapshot: res.dataUrl })
+  }, [annotating, activeTabId, pageShown, t, setAnnotating])
 
   const openFind = useCallback(() => {
     if (!pageShown) return
@@ -471,6 +489,16 @@ export function BrowserPanel() {
   const sendAction = async (kind: 'screenshot' | 'page' | 'selection' | 'logs') => {
     setSendMenuOpen(false)
     if (!activeTabId || !activeTab) return
+    const current = quoteOrigin()
+    const quote = (text: string, path?: string) => {
+      if (!current()) return toast.message(t('common:workbench.moved'))
+      if (useBrowserStore.getState().tabs[activeTabId]?.url !== activeTab.url) return toast.message(t('send.failed'))
+      attachReference({ path: path || activeTab.url, name: activeTab.title || activeTab.url,
+        kind: kind === 'screenshot' ? 'image' : 'file',
+        reference: { text, format: kind === 'screenshot' ? 'image' : kind === 'page' ? 'document' : 'text',
+          source: { type: 'browser', tabId: activeTabId, url: activeTab.url, capture: kind } },
+      })
+    }
     const labels: ComposerLabels = {
       annotations: t('composer.annotations'),
       logs: t('composer.logs'),
@@ -484,22 +512,17 @@ export function BrowserPanel() {
         const res = (await ipcClient.invoke('browser.capture', { tabId: activeTabId })) as { dataUrl?: string | null }
         if (!res?.dataUrl) return toast.error(t('annotate.captureFailed'))
         const file = await saveImageAttachment(res.dataUrl, `browser-${Date.now()}.jpg`)
-        sendToComposer({ text: `${t('composer.page')}: ${activeTab.title || activeTab.url} (${activeTab.url})`, files: [file] })
+        quote(t('composer.page') + ': ' + (activeTab.title || activeTab.url) + ' (' + activeTab.url + ')', file.path)
       } else if (kind === 'logs') {
         const res = (await ipcClient.invoke('browser.logs', { tabId: activeTabId, max: 30 })) as { entries?: BrowserLogEntry[] }
-        sendToComposer({ text: formatLogsForComposer(activeTab.url, res?.entries ?? [], labels) })
+        quote(formatLogsForComposer(activeTab.url, res?.entries ?? [], labels))
       } else {
         const ctx = (await ipcClient.invoke('browser.pageContext', { tabId: activeTabId, saveText: kind === 'page' })) as PageContextResult & { path?: string | null }
         if (kind === 'selection') {
           if (!ctx.selection) return toast.error(t('send.noSelection'))
-          sendToComposer({
-            text: `${t('composer.page')}: ${ctx.title || ctx.url} (${ctx.url})\n\n> ${ctx.selection.replace(/\n/g, '\n> ')}`,
-          })
+          quote(t('composer.page') + ': ' + (ctx.title || ctx.url) + ' (' + ctx.url + ')\n\n> ' + ctx.selection.replace(/\n/g, '\n> '))
         } else if (ctx.path) {
-          sendToComposer({
-            text: `${t('composer.page')}: ${ctx.title || ctx.url} (${ctx.url})`,
-            files: [{ path: ctx.path, name: `${(ctx.title || 'page').slice(0, 40)}.md` }],
-          })
+          quote(t('composer.page') + ': ' + (ctx.title || ctx.url) + ' (' + ctx.url + ')', ctx.path)
         }
       }
     } catch (e) {
@@ -558,6 +581,7 @@ export function BrowserPanel() {
   const isHttps = Boolean(activeTab?.url?.startsWith('https://'))
   const isLocal = Boolean(activeTab?.url && /^http:\/\/(localhost|127\.0\.0\.1)/i.test(activeTab.url))
   const modKeyLabel = window.piDesktop?.platform === 'darwin' ? '⌘' : 'Ctrl+'
+  const moreItem = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40'
   const navButton =
     'chrome-icon-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground-secondary transition-colors hover:text-foreground disabled:opacity-35'
 
@@ -706,16 +730,7 @@ export function BrowserPanel() {
         >
           <ArrowLeft className="h-3.5 w-3.5" />
         </button>
-        <button
-          type="button"
-          className={navButton}
-          title={t('nav.forward')}
-          aria-label={t('nav.forward')}
-          disabled={!activeTab?.canGoForward}
-          onClick={() => activeTabId && void browserActions.history(activeTabId, 'forward')}
-        >
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+
         <button
           type="button"
           className={navButton}
@@ -776,47 +791,10 @@ export function BrowserPanel() {
                 e.currentTarget.blur()
               }
             }}
-            className="h-[26px] w-full rounded-lg border border-transparent bg-[var(--bg-2)]/75 pl-6 pr-16 text-[12px] text-foreground outline-none transition-colors placeholder:text-foreground-tertiary hover:bg-[var(--bg-hover)] focus:border-ring/70 focus:bg-background"
+            className="h-[26px] w-full rounded-lg border border-transparent bg-[var(--bg-2)]/75 pl-6 pr-2 text-[12px] text-foreground outline-none transition-colors placeholder:text-foreground-tertiary hover:bg-[var(--bg-hover)] focus:border-ring/70 focus:bg-background"
           />
 
-          {pageShown && !editing ? (
-            <div className="absolute right-1 flex items-center gap-0.5">
-              <button
-                type="button"
-                title={isBookmarked ? t('bookmarks.remove') : t('bookmarks.add')}
-                aria-label={isBookmarked ? t('bookmarks.remove') : t('bookmarks.add')}
-                onClick={() => void toggleBookmark()}
-                className={cn(
-                  'flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-[var(--bg-active)] hover:text-foreground',
-                  isBookmarked && 'text-amber-500 hover:text-amber-500',
-                )}
-              >
-                <StarIcon filled={isBookmarked} className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                title={t('address.copyUrl')}
-                aria-label={t('address.copyUrl')}
-                onClick={() => {
-                  if (!activeTab?.url) return
-                  void navigator.clipboard.writeText(activeTab.url)
-                  toast.success(t('address.copiedUrl'))
-                }}
-                className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-[var(--bg-active)] hover:text-foreground"
-              >
-                <Copy className="h-3 w-3" />
-              </button>
-              <button
-                type="button"
-                title={t('address.openExternal')}
-                aria-label={t('address.openExternal')}
-                onClick={() => activeTab?.url && openExternal(activeTab.url)}
-                className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-[var(--bg-active)] hover:text-foreground"
-              >
-                <ExternalLink className="h-3 w-3" />
-              </button>
-            </div>
-          ) : null}
+
 
           {showSuggestions ? (
             <div
@@ -884,17 +862,21 @@ export function BrowserPanel() {
           ) : null}
         </div>
 
-        {order.length <= 1 ? (
-          <button
-            type="button"
-            className={navButton}
-            title={`${t('nav.newTab')} (${modKeyLabel}T)`}
-            aria-label={t('nav.newTab')}
-            onClick={() => void openTab()}
-          >
-            <Plus className="h-3.5 w-3.5" />
+        <div className="relative shrink-0">
+          <button type="button" data-pi-slot="browser-control" aria-expanded={controlOpen}
+            title={t('composer:tools.browserMode.desc.' + mode)} onClick={() => setControlOpen(v => !v)}
+            className={cn('h-7 rounded-md px-1.5 text-[11px] hover:bg-[var(--bg-hover)]', mode !== 'off' && 'text-[var(--brand)] bg-[var(--bg-active)]')}>
+            {t('common:workbench.control')} · {t('composer:tools.browserMode.' + mode)}
           </button>
-        ) : null}
+          {controlOpen && <>
+            <div className="fixed inset-0 z-40" onClick={() => setControlOpen(false)} aria-hidden />
+            <div role="dialog" aria-label={t('common:workbench.control')} data-browser-overlay=""
+              className="absolute -right-16 top-8 z-50 w-[264px] rounded-lg border border-border bg-popover py-1 text-popover-foreground shadow-lg">
+              {builtin ? <BrowserModeRow builtin={builtin} chrome={catalog.find(item => item.id === 'chrome')}
+                enabled={capabilities} sessionFile={historySessionFile} /> : <p className="p-2 text-xs">{t('common:loading')}</p>}
+            </div>
+          </>}
+        </div>
 
         <button
           type="button"
@@ -947,41 +929,7 @@ export function BrowserPanel() {
           ) : null}
         </div>
 
-        {area.width >= 430 ? (
-          <>
-            <DownloadsMenu buttonClass={navButton} />
-            <button
-              type="button"
-              className={navButton}
-              title={t('sync.button')}
-              aria-label={t('sync.button')}
-              onClick={() => setSyncDialogOpen(true)}
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-            </button>
-          </>
-        ) : null}
-        <button
-          type="button"
-          className={cn(navButton, browserChatExpand && 'bg-[var(--bg-active)] text-foreground')}
-          title={browserChatExpand ? t('nav.collapseFromChat') : t('nav.expandOverChat')}
-          aria-label={browserChatExpand ? t('nav.collapseFromChat') : t('nav.expandOverChat')}
-          aria-pressed={browserChatExpand}
-          onClick={() =>
-            useUIStore.setState((s) => ({
-              browserChatExpand: !s.browserChatExpand,
-              filesPreviewChatExpand: false,
-            }))
-          }
-        >
-          {browserChatExpand ? (
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden>
-              <path d="M2.5 9.5h4v4M13.5 6.5h-4v-4M6.5 9.5l-4.5 4.5M9.5 6.5l4.5-4.5" />
-            </svg>
-          ) : (
-            <Maximize2 className="h-3.5 w-3.5" />
-          )}
-        </button>
+
 
         <div className="relative shrink-0">
           <button
@@ -1002,9 +950,29 @@ export function BrowserPanel() {
                 role="menu"
                 data-browser-overlay=""
                 aria-label={t('nav.more')}
-                className="absolute right-0 top-8 z-50 w-[236px] rounded-lg border border-border/60 bg-popover p-1 text-[12px] text-popover-foreground shadow-lg"
+                style={{ maxHeight: Math.max(112, area.height - 6) }}
+                className="absolute right-0 top-8 z-50 w-[288px] overflow-y-auto rounded-lg border border-border/60 bg-popover p-1 text-[12px] text-popover-foreground shadow-lg"
               >
-                {area.width < 430 ? (
+                <button type="button" role="menuitem" className={moreItem} onClick={() => { setMoreMenuOpen(false); void openTab() }}>
+                  <Plus className="size-3.5" />{t('nav.newTab')}
+                </button>
+                <button type="button" role="menuitem" className={moreItem} disabled={!activeTab?.canGoForward}
+                  onClick={() => { setMoreMenuOpen(false); if (activeTabId) void browserActions.history(activeTabId, 'forward') }}>
+                  <ArrowRight className="size-3.5" />{t('nav.forward')}
+                </button>
+                {pageShown && <>
+                  <button type="button" role="menuitem" className={moreItem} onClick={() => { setMoreMenuOpen(false); void toggleBookmark() }}>
+                    <StarIcon filled={isBookmarked} className="size-3.5" />{isBookmarked ? t('bookmarks.remove') : t('bookmarks.add')}
+                  </button>
+                  <button type="button" role="menuitem" className={moreItem} onClick={() => {
+                    setMoreMenuOpen(false)
+                    if (activeTab?.url) void navigator.clipboard.writeText(activeTab.url).then(() => toast.success(t('address.copiedUrl')))
+                  }}><Copy className="size-3.5" />{t('address.copyUrl')}</button>
+                  <button type="button" role="menuitem" className={moreItem} onClick={() => {
+                    setMoreMenuOpen(false); if (activeTab?.url) openExternal(activeTab.url)
+                  }}><ExternalLink className="size-3.5" />{t('address.openExternal')}</button>
+                </>}
+                <DownloadsMenu buttonClass={moreItem} inline />
                   <button
                     type="button"
                     role="menuitem"
@@ -1017,7 +985,6 @@ export function BrowserPanel() {
                     <KeyRound className="h-3.5 w-3.5 text-muted-foreground" />
                     <span className="flex-1">{t('sync.button')}</span>
                   </button>
-                ) : null}
                 <button
                   type="button"
                   role="menuitem"
@@ -1044,6 +1011,11 @@ export function BrowserPanel() {
                   <Plus className="h-3.5 w-3.5 text-muted-foreground" />
                   <span className="flex-1">{t('bookmarks.importHtml')}</span>
                 </button>
+                {!agentAction && recentTabSteps.length > 0 && (
+                  <button type="button" role="menuitem" className={moreItem} onClick={() => { setMoreMenuOpen(false); setStepsExpanded(true) }}>
+                    <CheckCircle2 className="size-3.5" />{t('agent.recentSteps', { count: recentTabSteps.length })}
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -1183,7 +1155,7 @@ export function BrowserPanel() {
         {activeTab?.loading ? <div className="h-full w-full animate-pulse bg-[var(--brand)]" /> : null}
       </div>
 
-      {agentAction || recentTabSteps.length > 0 ? (
+      {agentAction || (stepsExpanded && recentTabSteps.length > 0) ? (
         <div
           data-pi-slot="browser-agent-hud"
           className="shrink-0 border-b border-border/50 bg-[var(--brand)]/[0.05] px-3 py-1.5 text-[11.5px]"
@@ -1356,11 +1328,12 @@ export function BrowserPanel() {
         >
           {annotating && activeTab ? (
             <AnnotationLayer
-              key={annotating.tabId}
-              tabId={annotating.tabId}
+              key={draftKey}
+              draftKey={draftKey}
+              tabId={activeTab.tabId}
               page={{ title: activeTab.title, url: activeTab.url }}
               initialSnapshot={annotating.snapshot}
-              onExit={() => setAnnotating(null)}
+              onExit={() => setAnnotating(undefined)}
             />
           ) : null}
           {pageShown && viewMustHide && !annotating && cachedSnapshot ? (

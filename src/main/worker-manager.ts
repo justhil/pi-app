@@ -51,6 +51,7 @@ import {
   setSessionLeafOverride,
 } from './session-leaf-override'
 import { observeAppEventForCompletion, observeWorkerExitForCompletion } from './completion-notification-events'
+import { workbenchReferences } from './workbench-reference-index'
 import { remoteTap } from './remote/tap'
 
 interface InitResult extends WorkerInitResult {}
@@ -360,6 +361,7 @@ export class WorkerManager {
     }
     applySessionEventToSessionLeafOverride(enriched)
     observeAppEventForCompletion(enriched)
+    workbenchReferences.observe(enriched)
     remoteTap.appEvent(enriched)
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return
     this.mainWindow.webContents.send('ipc:events', enriched)
@@ -368,6 +370,7 @@ export class WorkerManager {
 
   private handleSlotExit(slot: WorkerSlot, code: number): void {
     const key = slot.poolKey
+    if (slot.sessionFile && this.pool.get(key) === slot) workbenchReferences.clearPending(slot.sessionFile)
     if (this.pool.get(key) === slot) this.pool.delete(key)
     if (this.foregroundPoolKey === key) this.foregroundPoolKey = null
     slot.initPromise = null

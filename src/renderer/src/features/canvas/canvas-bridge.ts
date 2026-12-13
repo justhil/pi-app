@@ -2,8 +2,9 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import { sendComposerPrompt } from '@renderer/lib/send-composer-prompt'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useRightDockStore } from '@renderer/stores/right-dock-store'
-import type { CanvasBoardDocumentV1 } from '@shared/canvas-types'
-import { quoteCanvasToComposer, useCanvasStore } from './canvas-store'
+import type { CanvasBoardDocumentV1, CanvasQuoteLocation } from '@shared/canvas-types'
+import { attachReference, quoteOrigin } from '@renderer/features/composer/workbench-reference'
+import { quoteCanvasToComposer, selectCanvasSession, useCanvasStore } from './canvas-store'
 
 export function isCanvasPopoutWindowMode(): boolean {
   if (typeof window === 'undefined') return false
@@ -25,10 +26,11 @@ export function getActiveCanvasSessionFile(): string | null {
   if (isCanvasPopoutWindowMode()) {
     return useCanvasStore.getState().mirroredSessionFile
   }
-  return useUIStore.getState().historySessionFile || null
+  return selectCanvasSession(useUIStore.getState())
 }
 
 export interface SubmitCanvasToAiInput {
+  location?: CanvasQuoteLocation
   text: string
   imageBase64?: string
   imageMimeType?: 'image/png' | 'image/jpeg' | 'image/webp'
@@ -42,6 +44,7 @@ export interface SubmitCanvasToAiInput {
  * - In main window: writes captured PNG/JPEG via `clipboard.writeTempImage`, stages attachment or sends directly through `sendComposerPrompt`.
  */
 export async function submitCanvasPromptToAi(input: SubmitCanvasToAiInput): Promise<{ ok: boolean; error?: string }> {
+  const current = quoteOrigin()
   if (isCanvasPopoutWindowMode()) {
     try {
       const res = await ipcClient.invoke('canvas.popout.submitPrompt', {
@@ -50,6 +53,8 @@ export async function submitCanvasPromptToAi(input: SubmitCanvasToAiInput): Prom
         imageMimeType: input.imageMimeType,
         imageName: input.imageName,
         sendImmediately: input.sendImmediately,
+        location: input.location,
+        sessionFile: getActiveCanvasSessionFile(), workspaceRoot: getActiveCanvasWorkspaceRoot(),
       })
       return res?.ok ? { ok: true } : { ok: false, error: 'main_window_unavailable' }
     } catch (err) {
@@ -73,6 +78,14 @@ export async function submitCanvasPromptToAi(input: SubmitCanvasToAiInput): Prom
     }
   }
 
+  if (!current()) return { ok: false, error: 'session_changed' }
+  if (input.imageBase64 && !imagePath) return { ok: false, error: 'image_unavailable' }
+  if (input.location && !input.sendImmediately) {
+    attachReference({ path: imagePath || input.location.surfaceId, name: input.location.title,
+      kind: imagePath ? 'image' : 'file', reference: { source: { type: 'canvas', ...input.location },
+        format: imagePath ? 'image' : 'text', text: input.text } })
+    return { ok: true }
+  }
   const finalText = imagePath ? `${imagePath}\n${input.text}` : input.text
 
   if (!input.sendImmediately) {

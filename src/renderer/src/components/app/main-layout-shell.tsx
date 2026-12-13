@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cn } from '@renderer/lib/utils'
 import { isStageRightPanelId } from '@shared/right-panels'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -8,7 +8,8 @@ import { RightPanelCollapsedRail } from '@renderer/components/app/right-panel-co
 import { isRightPanelHidden } from '@renderer/lib/right-panel-visibility'
 
 const RIGHT_COLLAPSED_RAIL_PX = 40
-const MIN_CENTER_GAP = 120
+const MIN_CENTER_GAP = 480
+const MIN_STAGE = 440
 const MIN_SIDEBAR_PX = 200
 const SIDEBAR_DRAG_COLLAPSE_PX = 64
 const SIDEBAR_DRAG_REOPEN_PX = 100
@@ -35,7 +36,7 @@ export function MainLayoutShell({
   const rightExpandedOnNarrow = useUIStore((s) => s.rightPanelExpandedOnNarrow)
   const rightWidth = useUIStore((s) => s.rightPanelWidth)
   const rightBrowserWidth = useUIStore((s) => s.rightPanelBrowserWidth)
-  const railIcons = useUIStore((s) => s.rightPanelRailIcons)
+  const railIcons = useUIStore((s) => s.rightPanelRailIcons) && right != null
   const activePanel = useUIStore((s) => s.activePanel)
   const rightPanelCatalog = useUIStore((s) => s.rightPanelCatalog)
   const rightPanelOrder = useUIStore((s) => s.rightPanelOrder)
@@ -48,6 +49,7 @@ export function MainLayoutShell({
   const dockTopActive = useRightDockStore((s) => s.topActive)
   const dockBottomActive = useRightDockStore((s) => s.bottomActive)
 
+  const compactSplit = useRightDockStore(s => s.compactSplit)
   const { browserShowingInDock, stageShowingInDock } = useMemo(() => {
     const baseOrder = rightPanelOrder.length ? rightPanelOrder : rightPanelCatalog.map((c) => c.id)
     const catalogIds = rightPanelCatalog.map((c) => c.id)
@@ -55,6 +57,7 @@ export function MainLayoutShell({
     const openIds = resolveOpenTabIds(availableIds, openTabIds)
     const { topActive, bottomActive } = resolveVisibleDockPanels(openIds, activePanel, {
       bottomTabIds,
+      compactSplit,
       topActive: dockTopActive,
       bottomActive: dockBottomActive,
     })
@@ -62,11 +65,48 @@ export function MainLayoutShell({
       browserShowingInDock: topActive === 'browser' || bottomActive === 'browser',
       stageShowingInDock: isStageRightPanelId(topActive) || isStageRightPanelId(bottomActive),
     }
-  }, [rightPanelOrder, rightPanelCatalog, openTabIds, activePanel, rightCollapsedPref, bottomTabIds, dockTopActive, dockBottomActive])
+  }, [compactSplit, rightPanelOrder, rightPanelCatalog, openTabIds, activePanel, rightCollapsedPref, bottomTabIds, dockTopActive, dockBottomActive])
 
+  const [{ width: windowWidth, zoom }, setWindowMetrics] = useState(() => ({
+    width: window.innerWidth, zoom: Number(document.documentElement.style.zoom) || 1,
+  }))
+  const [shellWidth, setShellWidth] = useState(0)
+  // Use the grid content box: the activity rail and CSS zoom have already been accounted for.
+  const layoutWidth = shellWidth || windowWidth / zoom
+  const rightCollapsed = right == null || isRightPanelHidden({ collapsed: rightCollapsedPref, expandedOnNarrow: rightExpandedOnNarrow, windowWidth })
+  const minRight = stageShowingInDock ? MIN_STAGE : MIN_RIGHT_PANEL_PX
+  const focusOnly = !rightCollapsed && layoutWidth < minRight + MIN_CENTER_GAP
+  const filesChatPreview = !rightCollapsed && (focusOnly || filesPreviewChatExpand || browserChatExpand || canvasChatExpand)
+  const railPx = rightCollapsed && railIcons ? RIGHT_COLLAPSED_RAIL_PX : 0
+  const spaceForLeft = layoutWidth - MIN_CENTER_GAP - (rightCollapsed ? railPx : minRight)
+  const leftHidden = leftCollapsed || spaceForLeft < MIN_SIDEBAR_PX
+  const effectiveLeft = leftHidden ? 0 : Math.min(leftWidth, spaceForLeft, Math.round(layoutWidth * 0.4))
+  const space = layoutWidth - effectiveLeft
+  const preferred = stageShowingInDock ? rightBrowserWidth : rightWidth
+  const defaultStage = stageShowingInDock && rightBrowserWidth === 600 && leftHidden
+  const rightCol = rightCollapsed ? railPx : Math.max(minRight, Math.min(preferred, space - (defaultStage ? 500 : MIN_CENTER_GAP)))
+  const gridCols = filesChatPreview
+    ? `${effectiveLeft}px 0px minmax(0, 1fr)`
+    : `${effectiveLeft}px minmax(0, 1fr) ${rightCol}px`
+
+  useLayoutEffect(() => {
+    useRightDockStore.setState({ focusOnly })
+  }, [focusOnly])
   const [leftDragging, setLeftDragging] = useState(false)
   const [rightDragging, setRightDragging] = useState(false)
   const shellRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = shellRef.current!
+    const measure = () => {
+      setWindowMetrics({ width: window.innerWidth, zoom: Number(document.documentElement.style.zoom) || 1 })
+      setShellWidth(el.clientWidth)
+    }
+    measure()
+    const observer = new ResizeObserver(([entry]) => { if (entry) setShellWidth(Math.floor(entry.contentRect.width)) })
+    observer.observe(el)
+    window.addEventListener('resize', measure)
+    return () => { observer.disconnect(); window.removeEventListener('resize', measure) }
+  }, [])
   const leftDragRef = useRef(false)
   const leftDragStartWidthRef = useRef(leftWidth)
   const leftDragCollapsedRef = useRef(false)
@@ -78,6 +118,7 @@ export function MainLayoutShell({
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
+      if (!leftDragRef.current && !rightDragRef.current) return
       const zoom = Number(document.documentElement.style.zoom) || 1
       const shellRect = shellRef.current?.getBoundingClientRect()
       const leftOrigin = shellRect ? shellRect.left : 0
@@ -97,16 +138,14 @@ export function MainLayoutShell({
         }
       }
       if (rightDragRef.current) {
-        const maxRight = Math.max(
-          MIN_RIGHT_PANEL_PX,
-          availableW - (leftCollapsed ? RIGHT_COLLAPSED_RAIL_PX : leftWidth) - MIN_CENTER_GAP,
-        )
-        const nextW = Math.min((rightEdge - e.clientX) / zoom, maxRight)
+        const maxRight = availableW - effectiveLeft - MIN_CENTER_GAP
+        const nextW = Math.max(minRight, Math.min((rightEdge - e.clientX) / zoom, maxRight))
         if (stageShowingInDock) setRightBrowserWidth(nextW)
         else setRightWidth(nextW)
       }
     }
-    const onUp = () => {
+    const onUp = (event: MouseEvent | FocusEvent) => {
+      if (event instanceof MouseEvent && event.button !== 0) return
       if (leftDragRef.current || rightDragRef.current) {
         if (leftDragRef.current && leftDragCollapsedRef.current) {
           setLeftWidth(leftDragStartWidthRef.current)
@@ -128,46 +167,10 @@ export function MainLayoutShell({
       window.removeEventListener('mouseup', onUp)
       window.removeEventListener('blur', onUp)
     }
-  }, [setLeftWidth, setLeftCollapsed, setRightWidth, setRightBrowserWidth, leftCollapsed, leftWidth, stageShowingInDock])
+  }, [setLeftWidth, setLeftCollapsed, setRightWidth, setRightBrowserWidth, effectiveLeft, minRight, stageShowingInDock])
 
-  const [{ width: windowWidth, zoom }, setWindowMetrics] = useState(() => ({
-    width: window.innerWidth,
-    zoom: Number(document.documentElement.style.zoom) || 1,
-  }))
-  useEffect(() => {
-    const onWindowResize = () =>
-      setWindowMetrics({
-        width: window.innerWidth,
-        zoom: Number(document.documentElement.style.zoom) || 1,
-      })
-    window.addEventListener('resize', onWindowResize)
-    return () => window.removeEventListener('resize', onWindowResize)
-  }, [])
-  const layoutWidth = windowWidth / zoom
 
-  const maxLeftFor = (w: number): number => Math.max(MIN_SIDEBAR_PX, Math.round(w * 0.4))
-  const effectiveLeft = leftCollapsed ? 0 : Math.min(leftWidth, maxLeftFor(layoutWidth))
-  const leftColW = leftCollapsed ? RIGHT_COLLAPSED_RAIL_PX : effectiveLeft
-  const maxRight = Math.max(MIN_RIGHT_PANEL_PX, layoutWidth - leftColW - MIN_CENTER_GAP)
-  const rightCollapsed = isRightPanelHidden({
-    collapsed: rightCollapsedPref,
-    expandedOnNarrow: rightExpandedOnNarrow,
-    windowWidth,
-  })
-  const filesChatPreview =
-    !rightCollapsed &&
-    ((activePanel === 'files' && filesPreviewChatExpand) || browserChatExpand || canvasChatExpand)
-  const railPx = railIcons ? RIGHT_COLLAPSED_RAIL_PX : 0
-  const preferredRightW = stageShowingInDock ? rightBrowserWidth : rightWidth
-  const effectiveRight = rightCollapsed
-    ? railPx
-    : Math.min(preferredRightW, maxRight, Math.max(0, layoutWidth - effectiveLeft))
 
-  const leftCol = leftCollapsed ? '0px' : `${effectiveLeft}px`
-  const rightCol = rightCollapsed ? `${railPx}px` : `${effectiveRight}px`
-  const gridCols = filesChatPreview
-    ? `${leftCol} 0px minmax(0, 1fr)`
-    : `${leftCol} minmax(0, 1fr) ${rightCol}`
 
   const startLeftDrag = (e: React.MouseEvent) => {
     e.preventDefault()
@@ -190,6 +193,8 @@ export function MainLayoutShell({
   return (
     <div
       ref={shellRef}
+      data-auto-collapsed={leftHidden && !leftCollapsed || undefined}
+      data-focus-only={focusOnly || undefined}
       data-browser-resizing={browserShowingInDock && (rightDragging || leftDragging) ? 'true' : undefined}
       className={cn(
         'shell-three-col min-h-0 flex-1',
@@ -206,20 +211,21 @@ export function MainLayoutShell({
       <div
         className={cn(
           'shell-track-left relative flex min-w-0 flex-row items-stretch overflow-hidden',
-          leftCollapsed && 'shell-track-collapsed',
+          leftHidden && 'shell-track-collapsed',
         )}
         style={{ background: 'var(--surface-sidebar)', ...(bottom ? { gridRow: '1 / span 2' } : {}) }}
-        aria-hidden={leftCollapsed}
+        aria-hidden={leftHidden}
+        {...(leftHidden ? { inert: '' } : {})}
       >
         <div
           className={cn(
             'shell-track-inner h-full min-h-0 min-w-0 flex-1',
-            leftCollapsed && 'pointer-events-none',
+            leftHidden && 'pointer-events-none',
           )}
         >
           {left}
         </div>
-        {!leftCollapsed && (
+        {!leftHidden && (
           <PanelResizeEdge side="left" dragging={leftDragging} onMouseDown={startLeftDrag} />
         )}
       </div>

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
 import { AttachmentChip } from '@renderer/features/composer/attachment-chip'
+import { ReferenceChip } from '@renderer/features/composer/reference-chip'
 import { basenameOf, getAttachmentKind, type Segment } from '@renderer/features/composer/attachments'
 import { MarkdownLink } from './markdown-link'
 import { ClipboardImageChip } from './clipboard-image-chip'
@@ -137,6 +138,7 @@ export function UserMessageBubble({
             return <ClipboardImageChip key={i} path={s.path} name={s.name} className="mx-0.5" />
           }
           const attachment = s.attachment
+          if (attachment.reference) return <ReferenceChip key={i} item={{ ...attachment, reference: attachment.reference }} />
           if (attachment.kind === 'image') {
             return (
               <ClipboardImageChip

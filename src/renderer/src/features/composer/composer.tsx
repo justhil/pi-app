@@ -15,6 +15,7 @@ import {
   type Segment,
 } from './attachments'
 import { AttachmentChip } from './attachment-chip'
+import { InlineReferenceChip } from './reference-chip'
 import { ImageLightbox } from '@renderer/components/ui/image-lightbox'
 import { rememberImagePreviewDataUrl } from '@renderer/features/timeline/clipboard-image-chip'
 import type { StagedImage } from './attachments'
@@ -553,9 +554,14 @@ export function Composer() {
             promptPolish.undoApplied()
           }}
         />
-        {hasAttachments && (
+        {attachments.map((a, index) => a.reference && (
+          <InlineReferenceChip key={attachmentChipKey(a, index)} item={{ ...a, reference: a.reference }}
+            editor={editorRef} remove={() => attachmentHandlers.removeAttachment(a)} onChange={updateFromEditor} />
+        ))}
+        {attachments.some(a => !a.reference) && (
           <div data-pi-slot="composer-attachments" className="composer-attachments-strip flex flex-wrap gap-1.5 border-b border-border/25 px-3.5 pb-2.5 pt-2.5">
             {attachments.map((a, index) => {
+              if (a.reference) return null
               const staged = a.kind === 'image' ? stagedImages.find((img) => img.path === a.path) : undefined
               return (
                 <AttachmentChip

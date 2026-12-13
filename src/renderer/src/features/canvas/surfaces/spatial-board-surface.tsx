@@ -36,6 +36,8 @@ import {
   type StabilizeLevel,
 } from '@shared/canvas-stroke-engine'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { useWorkbenchDraft } from '@renderer/lib/workbench-drafts'
+import { quoteOrigin, useCanvasQuoteTarget } from '@renderer/features/composer/workbench-reference'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -723,7 +725,9 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const eraserCursorRef = useRef<HTMLDivElement>(null)
   const eraserCursorPosRef = useRef({ x: 0, y: 0 })
   const [lassoAskOpen, setLassoAskOpen] = useState(false)
-  const [lassoAskDraft, setLassoAskDraft] = useState('')
+  const sessionFile = useUIStore(s => s.historySessionFile)
+  const workspace = useUIStore(s => s.currentWorkspace)
+  const [lassoAskDraft = '', setLassoAskDraft] = useWorkbenchDraft<string>(JSON.stringify(['lasso', workspace, sessionFile, surface.id]))
   const [interactiveUnlockedNodeId, setInteractiveUnlockedNodeId] = useState<string | null>(null)
   const expandedBodyRef = useRef<HTMLDivElement>(null)
   const spacePressed = useSpacePanKey(true)
@@ -1476,6 +1480,33 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     }
   }, [fitBounds, nodes, payload.focusNodeId, payload.focusNonce])
 
+  // Revisit a snapshot without changing the stored snapshot or publishing a synthetic board edit.
+  const quoteTarget = useCanvasQuoteTarget(s => s.target)
+  useEffect(() => {
+    const el = stageRef.current
+    if (!quoteTarget || quoteTarget.surfaceId !== surface.id || !el?.clientWidth || !el.clientHeight) return
+    useCanvasQuoteTarget.setState({ target: null })
+    const expanded = quoteTarget.expandedNodeId && nodes.some(n => n.id === quoteTarget.expandedNodeId)
+      ? quoteTarget.expandedNodeId : null
+    if ((expandedNode?.id ?? null) !== expanded) setExpandedNodeId(expanded)
+    const box = quoteTarget.region
+    if (!box) return
+    if (!expanded) {
+      const scale = clampZoom(Math.min(1.6, (el.clientWidth - 60) / Math.max(1, box.maxX - box.minX),
+        (el.clientHeight - 148) / Math.max(1, box.maxY - box.minY)))
+      userAdjustedViewportRef.current = true
+      setZoom(scale)
+      setPan({ x: (el.clientWidth - (box.minX + box.maxX) * scale) / 2,
+        y: (el.clientHeight - (box.minY + box.maxY) * scale) / 2 })
+    }
+    const ids = nodes.filter(n => quoteTarget.nodeIds?.includes(n.id)).map(n => n.id)
+    const ink = (expanded ? nodes.find(n => n.id === expanded)?.strokes ?? [] : boardStrokes)
+      .filter(stroke => quoteTarget.strokeIds?.includes(stroke.id)).map(stroke => stroke.id)
+    setSelectedIds(ids)
+    setSelectedStrokeIds(ink)
+    setLassoSelectionBounds(ids.length || ink.length ? box : null)
+  }, [quoteTarget, surface.id, stageSize, nodes, boardStrokes, expandedNode, setExpandedNodeId])
+
   const liveSpatial = useMemo(
     () =>
       computeBoardSpatialReport(
@@ -1700,7 +1731,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     }
   }
 
-  const addNoteCard = () => {
+  const addNoteCard = (table = false) => {
     const center = {
       x: Math.round((stageSize.w / 2 - pan.x) / zoom - 150),
       y: Math.round((stageSize.h / 2 - pan.y) / zoom - 90),
@@ -1716,9 +1747,9 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           y: center.y,
           w: 280,
           h: 160,
-          title: '便签',
-          markdown: DEFAULT_NOTE_PLACEHOLDER,
-          tone: 'amber',
+          title: table ? '表格' : '便签',
+          markdown: table ? '|   |   |   |\n|---|---|---|\n|   |   |   |\n|   |   |   |' : DEFAULT_NOTE_PLACEHOLDER,
+          tone: table ? 'neutral' : 'amber',
           noteStyle: 'sticky',
         },
       ],
@@ -1889,7 +1920,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
   const buildAiBoardContextSummary = useCallback(
     (opts?: { region?: InkBBox | null; focusNodeIds?: string[]; focusStrokeIds?: string[] }) => {
       const chosenNodes =
-        opts?.focusNodeIds && opts.focusNodeIds.length > 0
+        opts?.focusNodeIds
           ? liveSpatial.nodes.filter((n) => opts.focusNodeIds!.includes(n.id))
           : liveSpatial.nodes
       const lines = chosenNodes.slice(0, 20).map((n) => {
@@ -1901,7 +1932,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         ? `圈选世界坐标范围: x=[${Math.round(opts.region.minX)}, ${Math.round(opts.region.maxX)}], y=[${Math.round(opts.region.minY)}, ${Math.round(opts.region.maxY)}], 含 ${opts.focusStrokeIds?.length ?? 0} 条笔迹与 ${opts.focusNodeIds?.length ?? 0} 个卡片`
         : `画布笔迹统计: 用户笔迹 ${liveSpatial.userStrokeCount ?? 0} 条, AI 批改 ${liveSpatial.aiStrokeCount ?? 0} 条`
       const inkRegionSummary =
-        (liveSpatial.inkRegions?.length ?? 0) > 0
+        !opts?.region && (liveSpatial.inkRegions?.length ?? 0) > 0
           ? `用户手写占用区 (inkRegions): ${liveSpatial.inkRegions!
               .slice(0, 8)
               .map(
@@ -1926,8 +1957,10 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
     async (instruction: string, sendImmediately: boolean) => {
       const el = stageRef.current
       if (!el) return
+      const current = quoteOrigin()
       const rect = el.getBoundingClientRect()
       const shot = await captureCanvasRectPng(rect, { maxWidth: 1600, format: 'png' })
+      if (!current() || !el.isConnected) { toast.message(t('common:workbench.moved')); return }
       const contextBlock = buildAiBoardContextSummary()
       const promptText = `${contextBlock}\n\n${instruction}`
       const res = await submitCanvasPromptToAi({
@@ -1935,6 +1968,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         imageBase64: shot?.data,
         imageMimeType: shot?.mimeType ?? 'image/png',
         imageName: `${surface.id}-page.png`,
+        location: { surfaceId: surface.id, title: surface.title, updatedAt: surface.updatedAt },
         sendImmediately,
       })
       if (res.ok) {
@@ -1946,14 +1980,17 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         toast.error(`发送失败：${res.error || '未知错误'}`)
       }
     },
-    [buildAiBoardContextSummary, surface.id],
+    [buildAiBoardContextSummary, surface.id, surface.title, surface.updatedAt, t],
   )
 
   const handleSendLassoRegionToAi = useCallback(
     async (instruction: string, sendImmediately: boolean) => {
       if (!lassoSelectionBounds) return
-      const clipRect = worldBoxToViewportRect(lassoSelectionBounds) ?? stageRef.current?.getBoundingClientRect()
+      const current = quoteOrigin()
+      const clipRect = worldBoxToViewportRect(lassoSelectionBounds)
       const shot = clipRect ? await captureCanvasRectPng(clipRect, { maxWidth: 1600, format: 'png' }) : null
+      if (!current() || !stageRef.current) return toast.message(t('common:workbench.moved'))
+      if (!shot) return toast.error(t('common:workbench.unavailable'))
       const contextBlock = buildAiBoardContextSummary({
         region: lassoSelectionBounds,
         focusNodeIds: selectedIds,
@@ -1965,6 +2002,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         imageBase64: shot?.data,
         imageMimeType: shot?.mimeType ?? 'image/png',
         imageName: `${surface.id}-selection.png`,
+        location: { surfaceId: surface.id, title: surface.title, updatedAt: surface.updatedAt, region: lassoSelectionBounds,
+          expandedNodeId: expandedNode?.id, nodeIds: selectedIds, strokeIds: selectedStrokeIds },
         sendImmediately,
       })
       if (res.ok) {
@@ -1978,7 +2017,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         toast.error(`发送失败：${res.error || '未知错误'}`)
       }
     },
-    [buildAiBoardContextSummary, lassoSelectionBounds, selectedIds, selectedStrokeIds, surface.id, worldBoxToViewportRect],
+    [buildAiBoardContextSummary, lassoSelectionBounds, selectedIds, selectedStrokeIds, surface.id, surface.title, surface.updatedAt, t, expandedNode?.id, worldBoxToViewportRect],
   )
 
   const handleSendPageFrameToAi = useCallback(
@@ -3221,7 +3260,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
       })
       setSelectedIds(expandedNode ? [expandedNode.id] : hit.nodeIds)
       setSelectedStrokeIds(hit.strokeIds)
-      if (hit.bounds && (hit.nodeIds.length > 0 || hit.strokeIds.length > 0 || (hit.bounds.maxX - hit.bounds.minX > 18 && hit.bounds.maxY - hit.bounds.minY > 18))) {
+      if (hit.bounds && (expandedNode || hit.nodeIds.length || hit.strokeIds.length)) {
         setLassoSelectionBounds(hit.bounds)
       } else {
         setLassoSelectionBounds(null)
@@ -3244,7 +3283,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         })
         setSelectedIds(hit.nodeIds)
         setSelectedStrokeIds(hit.strokeIds)
-        if (hit.strokeIds.length > 0 && hit.bounds) {
+        if ((hit.nodeIds.length || hit.strokeIds.length) && hit.bounds) {
           setLassoSelectionBounds(hit.bounds)
         }
       }
@@ -4319,22 +4358,17 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                 </span>
                 <button
                   type="button"
-                  onClick={() =>
-                    void handleSendLassoRegionToAi(
-                      '查看圈选的画板区域（含底图与手写笔迹），检查推导或给出解答建议，并按需用 canvas_update 将批注写回空白处。',
-                      true,
-                    )
-                  }
+                  onClick={() => void handleSendLassoRegionToAi('', false)}
                   className="inline-flex h-6 items-center gap-1 rounded-md bg-[var(--text-primary)] px-2 text-[10.5px] font-medium text-[var(--bg-base)] hover:opacity-90"
                 >
-                  <span>提问</span>
+                  <span>引用到对话</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLassoAskOpen((v) => !v)}
                   className="h-6 rounded-md border border-[color:var(--border-base)] px-1.5 text-[10.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 >
-                  输入…
+                  {t('common:workbench.ask')}
                 </button>
                 <button
                   type="button"
@@ -4360,8 +4394,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                   onPointerDown={(e) => e.stopPropagation()}
                   onSubmit={(e) => {
                     e.preventDefault()
-                    const q = lassoAskDraft.trim() || '请查看我圈选的这部分画布并给出建议。'
-                    void handleSendLassoRegionToAi(q, true)
+                    const q = lassoAskDraft.trim()
+                    void handleSendLassoRegionToAi(q, false)
                   }}
                   style={{ transform: `scale(${1 / zoom})`, transformOrigin: 'top left' }}
                   className="absolute left-0 top-full mt-2 flex w-[300px] items-center gap-1 rounded-lg border border-border/75 bg-background/96 p-1.5 shadow-xl backdrop-blur-md"
@@ -4371,14 +4405,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                     autoFocus
                     value={lassoAskDraft}
                     onChange={(e) => setLassoAskDraft(e.target.value)}
-                    placeholder="输入问题或说明，回车发送…"
+                    placeholder="将问题和选区填入对话…"
                     className="h-6 min-w-0 flex-1 rounded border border-[color:var(--border-base)] bg-[var(--bg-1)] px-2 text-[11px] text-[var(--text-primary)] outline-none"
                   />
                   <button
                     type="submit"
                     className="h-6 rounded bg-foreground px-2 text-[10.5px] font-medium text-background"
                   >
-                    发送
+                    引用
                   </button>
                 </form>
               ) : null}
@@ -4554,16 +4588,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                   >
                     <button
                       type="button"
-                      onClick={() =>
-                        void handleSendLassoRegionToAi(
-                          '请查看我在展开卡片上圈选的这部分内容与手写批注，给出解答或修改建议。',
-                          true,
-                        )
-                      }
+                  onClick={() => void handleSendLassoRegionToAi('', false)}
                       className="inline-flex h-6 items-center gap-1 rounded-md bg-foreground px-2 text-[10.5px] font-medium text-background"
                     >
                       <Sparkles className="h-3 w-3" />
-                      <span>发给 AI</span>
+                  <span>引用到对话</span>
                     </button>
                     <button
                       type="button"
@@ -4687,7 +4716,8 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           filePath={payload.filePath}
           saveState={saveState}
           onPickMedia={() => void pickMediaFiles()}
-          onAddNote={addNoteCard}
+          onAddNote={() => addNoteCard()}
+          onAddTable={() => addNoteCard(true)}
           onAutoLayout={() => {
             pushHistory()
             updateSurface(surface.id, { autoLayout: groupNodes.length > 0 ? 'storyboard' : 'grid' })
@@ -4709,7 +4739,12 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
             setZoom(1)
             setPan({ x: 32, y: 32 })
           }}
-          onQuoteBoard={() => quoteBoardContext()}
+          onQuoteBoard={() => {
+            if (lassoSelectionBounds) void handleSendLassoRegionToAi('', false)
+            else if (nodes.some(node => node.type === 'audio' || node.type === 'video')) quoteBoardContext()
+            else if (strokes.length || nodes.length) void handleSendCurrentPageToAi('', false)
+            else quoteBoardContext()
+          }}
           onSendCurrentPageToAi={handleSendCurrentPageToAi}
           onExportPng={() => void handleExportPng()}
           onExportSvg={handleExportSvg}

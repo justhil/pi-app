@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { referenceSpansSchema } from '../../../packages/shared/workbench-reference.ts'
 import {
   ACCENT_PRESENCES,
   BACKDROP_PRESETS,
@@ -43,6 +44,7 @@ export const workspaceFsSearchSchema = z.object({
 })
 
 export const workspaceFsReadTextSchema = z.object({
+  snapshot: z.boolean().optional(),
   workspaceRoot: z.string(),
   path: z.string(),
   maxBytes: z.number().optional(),
@@ -153,6 +155,7 @@ export const purgeStrategyPatchSchema = z
 
 export const promptTextSchema = z.object({
   text: z.string(),
+  references: referenceSpansSchema.optional(),
   sessionFile: z.string().optional(),
   /** Session capabilities switched on in the composer; omitted = leave the worker's set unchanged. */
   capabilities: z.array(z.enum(CAPABILITY_IDS)).max(8).optional(),

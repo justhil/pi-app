@@ -2,6 +2,7 @@ import { configStore } from '../../config-store'
 import { mainLabel } from '@shared/main-labels'
 import { getMainUiLanguage } from '@shared/main-language'
 import { workerManager } from '../../worker-manager'
+import { workbenchReferences } from '../../workbench-reference-index'
 import { listRewindCheckpoints } from '../../pi-rewind-read'
 import { listMessageAnchorsFromSessionFile } from '../../session-branch-anchors'
 import { readSessionIdFromFile } from '../../session-file-meta'
@@ -329,7 +330,7 @@ export function registerSessionHandlers(): void {
         leafId,
       })
       return {
-        items: disk.items,
+        items: workbenchReferences.restore(authorized.sessionFile, disk.items),
         sourceCount: disk.items.length,
         totalCount: disk.totalCount,
         sessionMeta: disk.sessionMeta,
@@ -623,6 +624,7 @@ export function registerSessionHandlers(): void {
     const r = await workerManager.deleteSessionFile(authorized.sessionFile)
     if (r.ok) {
       clearSessionDisplayName(authorized.sessionFile)
+      workbenchReferences.forget(authorized.sessionFile)
       removePurgedSession(authorized.sessionFile)
       await sessionPreviewProcess.invalidateListSessions(authorized.cwd)
       remoteTap.sessionsChanged(authorized.cwd, authorized.sessionFile)
@@ -641,6 +643,7 @@ export function registerSessionHandlers(): void {
       text: req.text,
     })
     if (r.ok) {
+      workbenchReferences.forget(authorized.sessionFile, req.entryId)
       await sessionPreviewProcess.invalidateListSessions(authorized.cwd)
       remoteTap.sessionsChanged(authorized.cwd, authorized.sessionFile)
     }

@@ -532,7 +532,20 @@ export interface CanvasPopoutSyncEvent {
   }
 }
 
+export interface CanvasQuoteLocation {
+  surfaceId: string
+  title: string
+  region?: { minX: number; minY: number; maxX: number; maxY: number }
+  nodeIds?: string[]
+  strokeIds?: string[]
+  expandedNodeId?: string
+  updatedAt: number
+}
+
 export interface CanvasPopoutSubmitPromptEvent {
+  location?: CanvasQuoteLocation
+  workspaceRoot?: string | null
+  sessionFile?: string | null
   type: 'canvas-popout-submit-prompt'
   text: string
   imageBase64?: string

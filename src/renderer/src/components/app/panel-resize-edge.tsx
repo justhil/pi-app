@@ -19,6 +19,7 @@ export function PanelResizeEdge({
       aria-orientation="vertical"
       title={t('common:window.dragResizeWidth')}
       onMouseDown={(e) => {
+        if (e.button !== 0) return
         e.preventDefault()
         onMouseDown(e)
       }}

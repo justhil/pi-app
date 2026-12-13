@@ -22,6 +22,7 @@ export const usePanelIntentStore = create<PanelIntentState>((set) => ({
   },
   toggleRightPanelTab: (panelId, isRightPanelOpen) => {
     const ui = useUIStore.getState()
+    if (ui.rightPanelPrefs[panelId] === false) return
     const dock = useRightDockStore.getState()
     const alreadyShowing = isRightPanelOpen && isPanelVisibleInRightDock(panelId)
     if (alreadyShowing && dock.bottomTabIds.length === 0) {

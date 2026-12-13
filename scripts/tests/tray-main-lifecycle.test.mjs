@@ -34,6 +34,7 @@ describe('Main tray lifecycle contract', () => {
     const handlers = new Map()
     const exits = []
     let stopCalls = 0
+    let referenceCloseCalls = 0
     let finishStop
     const stopping = new Promise((resolve) => { finishStop = resolve })
     const app = {
@@ -53,6 +54,7 @@ describe('Main tray lifecycle contract', () => {
       destroyAppTray() {},
       workerManager: { stop: () => { stopCalls += 1; return stopping } },
       sessionPreviewProcess: { stop() {} },
+      workbenchReferences: { close() { referenceCloseCalls += 1 } },
       disposeCompletionNotifications() {},
       shutdownTerminals() {},
       setRunningTerminalsProbe() {},
@@ -65,10 +67,12 @@ describe('Main tray lifecycle contract', () => {
     await new Promise((resolve) => setImmediate(resolve))
     assert.equal(prevented, true, 'repeated quit must not bypass an unfinished flush')
     assert.equal(stopCalls, 1)
+    assert.equal(referenceCloseCalls, 0, 'the reference index stays writable until worker flush')
     assert.deepEqual(exits, [])
 
     finishStop()
     await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(referenceCloseCalls, 1)
     assert.ok(exits.length > 0, 'app exits after the shared shutdown completes')
     assert.ok(exits.every((code) => code === 0))
   })

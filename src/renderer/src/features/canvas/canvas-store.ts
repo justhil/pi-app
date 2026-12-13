@@ -36,6 +36,8 @@ import type {
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { sessionFilesEqual } from '@renderer/lib/session-file-key'
 import { useUIStore } from '@renderer/stores/ui-store'
+import type { UIState } from '@renderer/stores/ui-store-types'
+import { isDraftSessionKey } from '@renderer/stores/session-state'
 import { useRightDockStore } from '@renderer/stores/right-dock-store'
 import {
   applyBoardPatch,
@@ -257,6 +259,24 @@ function sanitizePayloadForPersist(kind: CanvasSurfaceKind, payload: CanvasSurfa
     }
   }
   return copy as unknown as CanvasSurfacePayload
+}
+
+/** Canvas vaults accept draft keys. A missing file alone is not an identity: drafts in
+ * two different workspaces must not share boards or pasted assets. */
+export function selectCanvasSession(ui: Pick<UIState, 'historySessionFile' | 'viewSessionKey' | 'currentWorkspace' | 'ephemeralSandboxDraft'>): string | null {
+  if (ui.historySessionFile) return ui.historySessionFile
+  return (ui.currentWorkspace || ui.ephemeralSandboxDraft) && isDraftSessionKey(ui.viewSessionKey) ? ui.viewSessionKey : null
+}
+
+/** Only a newly created session may adopt its draft. Navigating to an existing file never does. */
+export function promoteCanvasDraft(from: string | null, sessionFile: string, workspaceRoot: string): void {
+  if (!from || !isDraftSessionKey(from)) return
+  const store = useCanvasStore.getState()
+  if (!store.surfaces.some(s => !s.pinned && sessionFilesEqual(s.sessionFile, from))) return
+  store.rebindSessionSurfaces(from, sessionFile)
+  void ipcClient.invoke('canvas.hub.rebindSession', {
+    fromSessionFile: from, toSessionFile: sessionFile, workspaceRoot,
+  }).catch(() => console.warn('[canvas] Could not migrate draft board assets'))
 }
 
 /** Strict session visibility: pinned boards stay visible across sessions; otherwise exact sessionFile match. */
@@ -901,8 +921,7 @@ export const useCanvasStore = create<CanvasState>()(
         const kept = cur.filter((s) => {
           if (s.pinned) return true
           if (scopeSessionFile === undefined) return false
-          // Only clear non-pinned surfaces belonging to the requested session (or unscoped).
-          return Boolean(s.sessionFile && (!scopeSessionFile || !sessionFilesEqual(s.sessionFile, scopeSessionFile)))
+          return !isSurfaceVisibleInSession(s, scopeSessionFile)
         })
         const removed = cur.length - kept.length
         set((s) => ({
@@ -927,7 +946,7 @@ export const useCanvasStore = create<CanvasState>()(
           const target = s.surfaces.find((item) => item.id === id)
           if (!target) return s
           const sessionBucket =
-            useUIStore.getState().historySessionFile || target.sessionFile || '__draft__'
+            get().mirroredSessionFile || selectCanvasSession(useUIStore.getState()) || target.sessionFile || '__draft__'
           return {
             activeSurfaceId: id,
             activeSurfaceIdBySession: { ...s.activeSurfaceIdBySession, [sessionBucket]: id },
@@ -1267,7 +1286,7 @@ function revealCanvasStage(): void {
 
 function isForegroundEvent(eventSessionFile: string | null | undefined): boolean {
   if (!eventSessionFile) return true
-  const current = useUIStore.getState().historySessionFile
+  const current = useCanvasStore.getState().mirroredSessionFile || selectCanvasSession(useUIStore.getState())
   if (!current) return true
   return sessionFilesEqual(eventSessionFile, current)
 }
@@ -1365,7 +1384,7 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
         payload,
         source: 'ai',
         pinned: Boolean(args.pin),
-        sessionFile: event.sessionFile ?? useUIStore.getState().historySessionFile ?? null,
+        sessionFile: event.sessionFile ?? selectCanvasSession(useUIStore.getState()),
         focus: shouldFocusForeground,
       })
       if (shouldFocusForeground) revealCanvasStage()
@@ -1482,7 +1501,7 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
     if (event.tool === 'canvas_read') {
       const id = typeof args.id === 'string' ? args.id.trim() : ''
       const allSessions = args.allSessions === true
-      const scopeSession = event.sessionFile ?? useUIStore.getState().historySessionFile ?? null
+      const scopeSession = event.sessionFile ?? selectCanvasSession(useUIStore.getState())
       const scoped = allSessions
         ? store.surfaces
         : selectVisibleSurfaces(store.surfaces, scopeSession, false)
@@ -1559,7 +1578,7 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
 
     if (event.tool === 'canvas_close') {
       if (args.all === true) {
-        const scopeSession = event.sessionFile ?? useUIStore.getState().historySessionFile ?? null
+        const scopeSession = event.sessionFile ?? selectCanvasSession(useUIStore.getState())
         const removed = store.clearNonPinned(scopeSession)
         replyText(JSON.stringify({ ok: true, removed }))
         return

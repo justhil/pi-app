@@ -1,9 +1,12 @@
+import type { ReferenceSpan, WorkbenchReference } from '@shared/workbench-reference'
+
 type TextSegment = { type: 'text'; text: string }
 type FileSegment = {
   type: 'file'
   attachment: {
     path: string
     kind?: string
+    reference?: WorkbenchReference
     line?: number
     endLine?: number
     name?: string
@@ -25,7 +28,7 @@ function fileReference(path: string): string {
   return `@"${normalized.replace(/(["\\])/g, '\\$1')}"`
 }
 
-export function segmentsToPromptPayload(segments: Segment[]): string {
+export function segmentsToPromptPayload(segments: Segment[], references?: ReferenceSpan[]): string {
   let out = ''
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i]
@@ -36,7 +39,14 @@ export function segmentsToPromptPayload(segments: Segment[]): string {
     if (out && !/\s$/.test(out)) out += ' '
     if (seg.type === 'file') {
       const att = seg.attachment
-      if (att.kind === 'line-ref' && att.line != null) {
+      if (att.reference) {
+        const { text, format, source } = att.reference
+        const start = out.length
+        out += text
+        if (format !== 'text') out += (text ? '\n' : '') + att.path
+        references?.push({ start, end: out.length, name: att.name || '', format, source })
+        out += '\n'
+      } else if (att.kind === 'line-ref' && att.line != null) {
         const linePart =
           att.endLine != null && att.endLine !== att.line
             ? `${att.line}-${att.endLine}`
@@ -49,7 +59,15 @@ export function segmentsToPromptPayload(segments: Segment[]): string {
       out += seg.path
     }
     const next = segments[i + 1]
-    if (next?.type === 'text' && next.text && !/^\s/.test(next.text)) out += ' '
+    if (next?.type === 'text' && next.text && !out.endsWith('\n') && !/^\s/.test(next.text)) out += ' '
   }
-  return out.trim()
+  const payload = out.trim()
+  if (references?.length) {
+    const leading = out.length - out.trimStart().length
+    for (const span of references) {
+      span.start = Math.max(0, span.start - leading)
+      span.end = Math.min(payload.length, span.end - leading)
+    }
+  }
+  return payload
 }

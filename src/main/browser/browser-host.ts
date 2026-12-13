@@ -7,7 +7,7 @@ import {
   isDevOrigin,
   isExternalProtocolUrl,
   normalizeBrowserSessionKey,
-  sessionHasBrowserTabs,
+
   type BrowserAgentStep,
   type BrowserDownloadInfo,
   type BrowserEvent,
@@ -111,9 +111,7 @@ export class BrowserHost implements AgentBrowserHost {
     return { tabs: [...this.tabs.values()].map((t) => t.info), activeTabId: this.activeTabId }
   }
 
-  hasSessionTabs(sessionKey: string | null | undefined): boolean {
-    return sessionHasBrowserTabs([...this.tabs.values()].map((t) => t.info), sessionKey)
-  }
+
 
   private createViewForTab(profileId: string, tabLogs: () => BrowserLogEntry[]): {
     view: WebContentsView

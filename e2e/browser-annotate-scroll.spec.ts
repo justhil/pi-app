@@ -5,9 +5,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { launchCleanApp } from './helpers/clean-launch'
-import { root } from './helpers/scripted-agent'
-
-
 
 /**
  * Annotation mode scrolling: same long page, same wheel gesture (15 × 100px at 16 ms), measured
@@ -30,27 +27,18 @@ test('annotation mode scrolls without stalling', async () => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const configHome = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-e2e-annot-'))
-  const app = await launchCleanApp({ env: { XDG_CONFIG_HOME: configHome } })
+  const project = path.join(configHome, 'scroll-project')
+  fs.mkdirSync(project)
+  const app = await launchCleanApp({
+    env: { XDG_CONFIG_HOME: configHome, HOME: configHome, USERPROFILE: configHome, PI_CODING_AGENT_DIR: path.join(configHome, '.pi', 'agent') },
+    config: { currentProject: project, recentProjects: [project], rightPanelPrefs: { browser: true } },
+  })
   try {
     const win = await app.firstWindow({ timeout: 45_000 })
     await win.waitForFunction(() => !!(window as unknown as { __piE2E?: unknown }).__piE2E, null, { timeout: 45_000 })
     const address = win.getByRole('combobox', { name: /Address bar|地址栏/ })
-    const launchpadBrowser = win
-      .locator('[data-pi-slot="right-dock-launchpad"]')
-      .getByRole('button', { name: /^(Browser|浏览器)$/ })
-    await expect
-      .poll(async () => {
-        await win.evaluate(() => {
-          const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { getState: () => Record<string, unknown>; setState: (s: object) => void } } }).__piE2E
-          useUIStore.setState({ rightPanelPrefs: { ...(useUIStore.getState().rightPanelPrefs as object), browser: true }, rightPanelCollapsed: false, rightPanelExpandedOnNarrow: true, rightPanelWidth: 560 })
-        })
-        if ((await launchpadBrowser.count()) > 0) {
-          await launchpadBrowser.first().click().catch(() => {})
-        }
-        await win.waitForTimeout(300)
-        return address.count()
-      }, { timeout: 30_000 })
-      .toBe(1)
+    await win.getByRole('button', { name: 'scroll-project', exact: true }).first().click()
+    await win.locator('[data-pi-slot="left-activity-rail"]').getByRole('button', { name: 'Browser', exact: true }).click()
     await address.fill(`${base}/`)
     await address.press('Enter')
     await win.waitForTimeout(1500)
@@ -102,11 +90,11 @@ test('annotation mode scrolls without stalling', async () => {
     // Leave annotation mode; open a second tab, then close tabs with the middle button.
     await win.keyboard.press('Escape')
     await win.getByRole('button', { name: /Exit|退出/ }).first().click({ timeout: 1_000 }).catch(() => {})
-    // A single tab has no strip; "New tab" is a toolbar button until a second tab exists.
+    // The single-tab new page action lives in More; the strip appears with the second tab.
     const tabs = win.locator('[data-browser-tab]')
     await expect(tabs).toHaveCount(0)
-    const toolbar = win.getByRole('combobox', { name: /Address bar|地址栏/ }).locator('xpath=ancestor::*[.//button[@aria-label="New tab" or @aria-label="新标签页"]][1]')
-    await toolbar.getByRole('button', { name: /^(New tab|新标签页)$/ }).click()
+    await win.locator('[data-browser-panel]').getByRole('button', { name: 'More', exact: true }).click()
+    await win.getByRole('menuitem', { name: 'New tab', exact: true }).click()
     await expect(tabs).toHaveCount(2)
     await tabs.nth(1).click({ button: 'middle' })
     await expect(tabs).toHaveCount(0)

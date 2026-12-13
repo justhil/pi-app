@@ -1,6 +1,5 @@
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { getAttachmentKind } from '@renderer/features/composer/attachments'
-import { capabilityKey, setSessionCapability, useSessionCapabilitiesStore } from '@renderer/lib/session-capabilities'
 import { useUIStore } from '@renderer/stores/ui-store'
 
 export interface ComposerFile {
@@ -18,11 +17,7 @@ export function sendToComposer(payload: { text?: string; files?: ComposerFile[] 
   if (ui.browserChatExpand) {
     useUIStore.setState({ browserChatExpand: false })
   }
-  const key = capabilityKey(ui.historySessionFile)
-  const currentCaps = useSessionCapabilitiesStore.getState().byKey[key] ?? []
-  if (!currentCaps.includes('browser') && !currentCaps.includes('chrome')) {
-    setSessionCapability(ui.historySessionFile, 'browser', true)
-  }
+
   window.dispatchEvent(
     new CustomEvent('pi-desktop:composer-attach-files', {
       detail: {

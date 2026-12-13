@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { attachReference } from '@renderer/features/composer/workbench-reference'
 import { useTranslation } from 'react-i18next'
 import { Check, Copy, CornerDownLeft } from '@renderer/components/icons'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -21,6 +22,7 @@ type ToolbarPosition = {
   top: number
   placement: 'above' | 'below'
   text: string
+  entryId?: string
 }
 
 export function TimelineSelectionToolbar({
@@ -108,6 +110,7 @@ export function TimelineSelectionToolbar({
       top: clampedTop,
       placement,
       text,
+      entryId: fallbackEl?.closest<HTMLElement>('[data-session-entry-id]')?.dataset.sessionEntryId ?? fallbackEl?.closest<HTMLElement>('[data-item-id]')?.dataset.itemId,
     })
   }, [canQuote, containerRef, contentRef])
 
@@ -174,7 +177,10 @@ export function TimelineSelectionToolbar({
   const handleQuote = () => {
     const quoted = formatQuotedSelection(pos.text)
     if (!quoted) return
-    useUIStore.getState().appendComposerPrefill(quoted, { preserveTrailingNewlines: true })
+    if (pos.entryId && document.querySelector('[data-composer-root]')) {
+      attachReference({ path: pos.entryId, kind: 'file', name: pos.text.slice(0, 56),
+        reference: { source: { type: 'timeline', entryId: pos.entryId }, format: 'text', text: quoted } })
+    } else useUIStore.getState().appendComposerPrefill(quoted, { preserveTrailingNewlines: true })
     window.getSelection()?.removeAllRanges()
     setPos(null)
   }

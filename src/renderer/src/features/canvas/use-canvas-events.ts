@@ -8,6 +8,7 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import {
   captureSurfaceScreenshot,
   handleCanvasToolCallEvent,
+  selectCanvasSession,
   useCanvasStore,
 } from './canvas-store'
 import {
@@ -54,16 +55,6 @@ export function useCanvasEvents(): void {
     const peerId = isPopout ? 'desktop-popout' : 'desktop-main'
     let watchedBoardId: string | null = null
 
-    // Hydrate popout window state + migrate/hydrate authoritative CanvasHub state on mount
-    void ipcClient
-      .invoke('canvas.popout.getState')
-      .then((res) => {
-        if (res && typeof res.open === 'boolean') {
-          useCanvasStore.getState().setPopoutState(res.open, Boolean(res.alwaysOnTop))
-        }
-      })
-      .catch(() => {})
-
     const hydrateHub = (workspaceRoot?: string | null, sessionFile?: string | null) => {
       const cs = useCanvasStore.getState()
       const ui = useUIStore.getState()
@@ -72,7 +63,7 @@ export function useCanvasEvents(): void {
           surfaces: cs.surfaces,
           activeSurfaceId: cs.activeSurfaceId,
           workspaceRoot: workspaceRoot ?? (ui.currentWorkspace || null),
-          sessionFile: sessionFile ?? (ui.historySessionFile || null),
+          sessionFile: sessionFile ?? selectCanvasSession(ui),
         })
         .then((res) => {
           if (res?.ok && Array.isArray(res.surfaces)) {
@@ -86,7 +77,7 @@ export function useCanvasEvents(): void {
         .catch(() => {})
     }
 
-    hydrateHub()
+    if (!isPopout) hydrateHub()
 
     const syncWatchedBoard = () => {
       const cs = useCanvasStore.getState()
@@ -156,7 +147,14 @@ export function useCanvasEvents(): void {
           useCanvasStore.getState().applyPopoutSync(event)
         }
       } else if (event.type === 'canvas-popout-submit-prompt' && !isPopout) {
+        const ui = useUIStore.getState()
+        if ((event.workspaceRoot !== undefined && event.workspaceRoot !== (ui.currentWorkspace || null)) ||
+            (event.sessionFile !== undefined && event.sessionFile !== selectCanvasSession(ui))) {
+          toast.message(i18n.t('common:workbench.moved'))
+          return
+        }
         void submitCanvasPromptToAi({
+          location: event.location,
           text: event.text,
           imageBase64: event.imageBase64,
           imageMimeType: event.imageMimeType,
@@ -171,6 +169,13 @@ export function useCanvasEvents(): void {
         void abortActiveAiRunFromCanvas()
       }
     })
+
+    // Register onCanvasEvent before asking Main to replay the current pop-out snapshot.
+    void ipcClient.invoke('canvas.popout.getState').then((res) => {
+      if (res && typeof res.open === 'boolean') {
+        useCanvasStore.getState().setPopoutState(res.open, Boolean(res.alwaysOnTop))
+      }
+    }).catch(() => {})
 
     // Sync workspace / AI run metadata to Pop-out when open
     let pushTimer: ReturnType<typeof setTimeout> | null = null
@@ -188,7 +193,7 @@ export function useCanvasEvents(): void {
             activeSurfaceId: latest.activeSurfaceId,
             showAllSessions: latest.showAllSessions,
             workspaceRoot: ui.currentWorkspace || null,
-            sessionFile: ui.historySessionFile || null,
+            sessionFile: selectCanvasSession(ui),
             aiRunState: extractLatestAssistantPreview(),
           })
           .catch(() => {})
@@ -210,35 +215,21 @@ export function useCanvasEvents(): void {
           if (state.rightPanelCollapsed !== prev.rightPanelCollapsed) {
             syncWatchedBoard()
           }
-          if (state.historySessionFile !== prev.historySessionFile) {
-            // When a new draft chat materializes into a real `.jsonl` session, seamlessly rebind any draft boards & assets!
-            if (!prev.historySessionFile && state.historySessionFile) {
-              const hasDraftBoards = useCanvasStore
-                .getState()
-                .surfaces.some((s) => !s.pinned && !s.sessionFile)
-              if (hasDraftBoards) {
-                useCanvasStore.getState().rebindSessionSurfaces(null, state.historySessionFile)
-                void ipcClient
-                  .invoke('canvas.hub.rebindSession', {
-                    fromSessionFile: null,
-                    toSessionFile: state.historySessionFile,
-                    workspaceRoot: state.currentWorkspace || null,
-                  })
-                  .catch(() => {})
-              }
-            }
-            useCanvasStore.getState().restoreSessionActiveSurface(state.historySessionFile)
+          const scope = selectCanvasSession(state)
+          const scopeChanged = scope !== selectCanvasSession(prev)
+          if (scopeChanged) {
+            useCanvasStore.getState().restoreSessionActiveSurface(scope)
             syncWatchedBoard()
           }
           if (state.currentWorkspace !== prev.currentWorkspace && state.currentWorkspace) {
-            hydrateHub(state.currentWorkspace, state.historySessionFile)
+            hydrateHub(state.currentWorkspace, scope)
           }
           if (!useCanvasStore.getState().popoutOpen) return
           if (
             state.streamingAssistantId !== prev.streamingAssistantId ||
             state.runState.status !== prev.runState.status ||
             state.currentWorkspace !== prev.currentWorkspace ||
-            state.historySessionFile !== prev.historySessionFile ||
+            scopeChanged ||
             state.timelineItems !== prev.timelineItems
           ) {
             pushPopoutMeta()

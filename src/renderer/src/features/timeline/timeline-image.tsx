@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { ImageLightbox } from '@renderer/components/ui/image-lightbox'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { localFilePathFromHref } from '@renderer/lib/open-workspace-path'
+import { MarkdownLink } from './markdown-link'
 import { useImagePreview } from './use-image-preview'
 
 export function TimelineImage({ src, alt, baseDirectory, insideLink }: {
@@ -17,6 +18,10 @@ export function TimelineImage({ src, alt, baseDirectory, insideLink }: {
   const [failed, setFailed] = useState<string>()
   const [expanded, setExpanded] = useState<string>()
   const label = alt || local?.split(/[/\\]/).pop() || t('composer:previewImage')
+  if (url && failed === url && /^https?:\/\//i.test(url)) {
+    const note = <span className="text-xs text-muted-foreground">{label} · {t('common:workbench.remote')}</span>
+    return insideLink ? note : <MarkdownLink href={url}>{note}</MarkdownLink>
+  }
   if (!url || failed === url) {
     return <span className="text-xs text-muted-foreground" aria-busy={url === undefined}>
       {label} · {url === undefined ? t('common:loading') : t('timeline:toolPreviewUnavailable')}

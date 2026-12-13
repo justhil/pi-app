@@ -7,7 +7,7 @@ import { useRightDockStore } from '@renderer/stores/right-dock-store'
 import { buildAllRightPanelTabs } from '@renderer/lib/right-panel-catalog'
 import { useRightPanelHidden } from '@renderer/lib/use-right-panel-hidden'
 import { useBrowserStore } from '@renderer/features/browser/browser-store'
-import { selectVisibleSurfaces, useCanvasStore } from '@renderer/features/canvas/canvas-store'
+import { selectCanvasSession, selectVisibleSurfaces, useCanvasStore } from '@renderer/features/canvas/canvas-store'
 import { useTranslation } from 'react-i18next'
 
 export function RightPanelCollapsedRail() {
@@ -23,9 +23,9 @@ export function RightPanelCollapsedRail() {
   const closeTab = useRightDockStore((s) => s.closeTab)
   const browserTabCount = useBrowserStore((s) => s.order.length)
   const browserAgentBusy = useBrowserStore((s) => Boolean(s.agentAction))
-  const historySessionFile = useUIStore((s) => s.historySessionFile)
+  const canvasScope = useUIStore(selectCanvasSession)
   const canvasSurfaces = useCanvasStore((s) => s.surfaces)
-  const canvasSurfaceCount = selectVisibleSurfaces(canvasSurfaces, historySessionFile, false).length
+  const canvasSurfaceCount = selectVisibleSurfaces(canvasSurfaces, canvasScope, false).length
 
   const attentionAlert = Object.values(attention).some(
     (value) => value === 'needs-you' || value === 'done',
@@ -35,7 +35,7 @@ export function RightPanelCollapsedRail() {
 
   const railPanels = useMemo(() => {
     const all = buildAllRightPanelTabs(rightPanelCatalog, t, rightPanelOrder)
-    return all.filter((item) => rightPanelPrefs[item.key] || openIdSet.has(item.key))
+    return all.filter((item) => rightPanelPrefs[item.key])
   }, [rightPanelCatalog, rightPanelPrefs, rightPanelOrder, openIdSet, t])
 
   const stagePanels = useMemo(() => railPanels.filter((p) => isStageRightPanelId(p.key)), [railPanels])

@@ -578,6 +578,7 @@ export default function App() {
         />
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <LeftActivityRail
+            directoryOpen={mainPage === 'plugins'}
             onOpenSettings={() => setView('settings')}
             onReloadAll={() => void handleReloadAll()}
             reloading={sidebarReloading}
@@ -645,7 +646,7 @@ export default function App() {
                 </SplitView>
               )
             }
-            right={
+            right={mainPage === 'plugins' ? null : (
               <RightPanel>
                 <RightDock
                   panels={PANELS}
@@ -654,7 +655,7 @@ export default function App() {
                   navSuppressed={navSuppressed}
                 />
               </RightPanel>
-            }
+            )}
             bottom={<TerminalDrawer />}
             bottomOpen={terminalOpen}
             bottomHeight={terminalHeight}

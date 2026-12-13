@@ -589,7 +589,8 @@ describe('AI Canvas spatial board & zero-copy media playback', () => {
       expect(screen.getByRole('button', { name: '撤销 (Ctrl+Z)' })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: '背景与导出' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: '展开工具栏' }))
-      expect(screen.getByRole('button', { name: '背景与导出' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /Insert and tools|插入与工具|workbench.more/ }))
+    expect(screen.getByRole('button', { name: '背景与导出' })).toBeInTheDocument()
 
       unmount()
     } finally {

@@ -168,7 +168,7 @@ export const DEFAULT_UI_CUSTOMIZATION: UiCustomization = {
   shellChatHeaderShowDiff: true,
   shellSidebarShowBrand: true,
   shellSidebarShowNewChat: true,
-  shellRightTabStyle: 'codex',
+  shellRightTabStyle: 'underline',
   shellLaunchpadShowSearch: true,
   shellLaunchpadCompact: false,
   shellCanvasHeaderMode: 'always',

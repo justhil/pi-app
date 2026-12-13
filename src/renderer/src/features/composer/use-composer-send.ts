@@ -8,6 +8,7 @@ import { canRunShellCommand, parseShellInput, runShellCommand } from './shell-ex
 import { warnIfUnknownSlashCommand } from './slash-unknown'
 import { renderRichFromSegments, serializeRichInput, type AttachmentMeta, type Segment, type StagedImage } from './attachments'
 import { segmentsToPromptPayload } from './attachment-text'
+import type { ReferenceSpan } from '@shared/workbench-reference'
 import { routeDesktopSlashBeforeSend } from '@renderer/lib/slash-desktop-router'
 import { abortAgentTurn, isComposerAbortCooldown } from '@renderer/lib/composer-abort'
 import { clearAbortQueueIgnore, clearAbortUiHold } from '@renderer/lib/abort-ui-hold'
@@ -124,7 +125,9 @@ export function useComposerSend(opts: {
         const allAtts: AttachmentMeta[] = stagedSegments.length
           ? [...atts, ...stagedSegments.map((s) => (s as { attachment: AttachmentMeta }).attachment)]
           : atts
-        const promptText = stagedSegments.length ? segmentsToPromptPayload(allSegments) : payload
+        const references: ReferenceSpan[] = []
+        const promptText = stagedSegments.length || atts.some(a => a.reference)
+          ? segmentsToPromptPayload(allSegments, references) : payload
         const stagedSnapshot = stagedImages
         const trimmed = displayText.trim()
         if (!trimmed && allAtts.length === 0) return
@@ -200,6 +203,7 @@ export function useComposerSend(opts: {
           sessionId: '',
           sessionFile,
           text: promptText,
+          ...(references.length ? { references } : {}),
           capabilities,
           ...(agentPurge ? { agentPurge } : {}),
         })

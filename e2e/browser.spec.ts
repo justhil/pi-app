@@ -67,27 +67,18 @@ async function placeholderRect(window: Page) {
 }
 
 
+async function launchBrowser(configHome: string) {
+  const project = path.join(configHome, 'browser-project')
+  fs.mkdirSync(project)
+  return launchCleanApp({
+    env: { XDG_CONFIG_HOME: configHome, HOME: configHome, USERPROFILE: configHome, PI_CODING_AGENT_DIR: path.join(configHome, '.pi', 'agent') },
+    config: { recentProjects: [project], currentProject: project, rightPanelPrefs: { browser: true } },
+  })
+}
+
 async function enablePanel(window: Page) {
-  const address = window.getByRole('combobox', { name: /Address bar|地址栏/ })
-  const launchpadBrowser = window
-    .locator('[data-pi-slot="right-dock-launchpad"]')
-    .getByRole('button', { name: /^(Browser|浏览器)$/ })
-  const apply = () =>
-    window.evaluate(() => {
-      const { useUIStore } = (window as unknown as { __piE2E: { useUIStore: { getState: () => Record<string, unknown>; setState: (s: object) => void } } }).__piE2E
-      const prefs = { ...(useUIStore.getState().rightPanelPrefs as object), browser: true }
-      useUIStore.setState({ rightPanelPrefs: prefs, rightPanelCollapsed: false, rightPanelExpandedOnNarrow: true, rightPanelWidth: 560 })
-    })
-  await expect
-    .poll(async () => {
-      await apply()
-      if ((await launchpadBrowser.count()) > 0) {
-        await launchpadBrowser.first().click().catch(() => {})
-      }
-      await window.waitForTimeout(300)
-      return address.count()
-    }, { timeout: 30_000 })
-    .toBe(1)
+  await window.getByRole('button', { name: 'browser-project', exact: true }).first().click()
+  await window.locator('[data-pi-slot="left-activity-rail"]').getByRole('button', { name: 'Browser', exact: true }).click()
 }
 
 /** Evaluate in the browser tab's main world (test-only inspection of the page). */
@@ -99,14 +90,16 @@ async function inPage<T>(app: ElectronApplication, code: string): Promise<T> {
   }, code) as Promise<T>
 }
 
-async function composerState(window: Page) {
-  return window.evaluate(() => {
-    const ed = document.querySelector('[contenteditable="true"]') as HTMLElement | null
-    return {
-      text: ed?.innerText ?? '',
-      chips: [...(ed?.querySelectorAll('[data-attachment-path]') ?? [])].map((c) => (c as HTMLElement).dataset.attachmentName ?? ''),
-    }
-  })
+async function previewReference(window: Page, count: number, title: string) {
+  const chips = window.locator('[data-pi-slot="reference-chip"]')
+  await expect(chips).toHaveCount(count)
+  await expect(window.locator('[data-pi-slot="composer-attachments"]')).toHaveCount(0)
+  await expect(window.locator('[data-pi-slot="browser-control"]')).toHaveText('Control · Off')
+  const button = chips.filter({ hasText: title }).getByRole('button').first()
+  await button.click()
+  const dialog = window.locator('dialog[open]')
+  await expect(dialog).toBeVisible()
+  return dialog
 }
 
 test.describe('built-in browser panel', () => {
@@ -116,7 +109,7 @@ test.describe('built-in browser panel', () => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const configHome = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-e2e-browser-'))
     fs.mkdirSync(shotDir, { recursive: true })
-    const app = await launchCleanApp({ env: { XDG_CONFIG_HOME: configHome } })
+    const app = await launchBrowser(configHome)
     try {
       const window = await app.firstWindow({ timeout: 45_000 })
       await app.evaluate(({ BrowserWindow }) => {
@@ -210,7 +203,7 @@ test.describe('built-in browser panel', () => {
 
       // Expand into the chat column: the view grows with its placeholder.
       const before = (await viewState(app))[0].bounds.width
-      await window.getByRole('button', { name: /^(Expand over chat|铺满对话区)$/ }).click()
+      await window.getByRole('button', { name: /^Expand full width$/ }).click()
       await expect.poll(async () => (await viewState(app))[0].bounds.width).toBeGreaterThan(before + 100)
       await window.keyboard.press('Escape')
       await expect.poll(async () => (await viewState(app))[0].bounds.width).toBeLessThan(before + 5)
@@ -252,7 +245,7 @@ test.describe('built-in browser panel', () => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const configHome = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-e2e-browser-'))
     fs.mkdirSync(shotDir, { recursive: true })
-    const app = await launchCleanApp({ env: { XDG_CONFIG_HOME: configHome } })
+    const app = await launchBrowser(configHome)
     try {
       const window = await app.firstWindow({ timeout: 45_000 })
       await window.waitForFunction(() => !!(window as unknown as { __piE2E?: unknown }).__piE2E, null, { timeout: 45_000 })
@@ -297,17 +290,24 @@ test.describe('built-in browser panel', () => {
       await expect(layer.getByText(/2 annotations|2 条批注/)).toBeVisible()
       await window.screenshot({ path: path.join(shotDir, 'annotate.png') })
 
-      await layer.getByRole('button', { name: /Insert into composer|插入输入框/ }).click()
+      // Opening the chooser must not unmount the annotated page or discard its draft.
+      await window.getByTestId('right-dock-open-tab-btn').click()
+      await expect(window.locator('[data-pi-slot="right-dock-launchpad"]')).toBeVisible()
+      await window.keyboard.press('Escape')
+      await expect(layer.getByText(/2 annotations|2 条批注/)).toBeVisible()
+      await layer.getByRole('button', { name: 'Quote in chat' }).click()
       await expect(layer).toHaveCount(0)
       await expect.poll(async () => (await viewState(app))[0].visible).toBe(true)
 
-      const afterAnnotate = await composerState(window)
-      expect(afterAnnotate.text).toContain(`${base}/form`)
-      expect(afterAnnotate.text).toMatch(/1\. <button\.btn\.btn-primary> "Save" \(LoginForm · src\/components\/LoginForm\.tsx:46\)/)
-      expect(afterAnnotate.text).toContain('Save button is too light')
-      expect(afterAnnotate.text).toContain('2. ')
-      expect(afterAnnotate.text).toContain('Too much space here')
-      expect(afterAnnotate.chips.some((n) => /^browser-annotations-\d+\.png$/.test(n))).toBe(true)
+      const preview = await previewReference(window, 1, 'Browser annotations')
+      await expect(preview).toContainText(`${base}/form`)
+      await expect(preview).toContainText('1. <button.btn.btn-primary> "Save" (LoginForm · src/components/LoginForm.tsx:46)')
+      await expect(preview).toContainText('Save button is too light')
+      await expect(preview).toContainText('2. ')
+      await expect(preview).toContainText('Too much space here')
+      await expect.poll(() => preview.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+      await window.keyboard.press('Escape')
+      await expect(preview).not.toBeVisible()
 
       // The page DOM never changed.
       expect(await inPage<string>(app, domFingerprint)).toBe(before)
@@ -316,18 +316,57 @@ test.describe('built-in browser panel', () => {
       const sendMenu = window.getByRole('button', { name: /Send to chat|发送到对话/ })
       await sendMenu.click()
       await window.getByRole('menuitem', { name: /Console|控制台/ }).click()
-      await expect.poll(async () => (await composerState(window)).text).toContain('boom from page')
-      expect((await composerState(window)).text).toMatch(/network: GET 404 .*\/missing/)
+      const logs = await previewReference(window, 2, 'Console')
+      await expect(logs).toContainText('boom from page')
+      await expect(logs).toContainText(/network: GET 404 .*\/missing/)
+      await window.keyboard.press('Escape')
 
       await inPage(app, `(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('intro')); getSelection().removeAllRanges(); getSelection().addRange(r) })()`)
       await sendMenu.click()
       await window.getByRole('menuitem', { name: /Selected text|选中文本/ }).click()
-      await expect.poll(async () => (await composerState(window)).text).toContain('> Pick a plan below.')
+      const selected = await previewReference(window, 3, 'Selected text')
+      await expect(selected).toContainText('> Pick a plan below.')
+      await window.keyboard.press('Escape')
 
       await sendMenu.click()
       await window.getByRole('menuitem', { name: /Page content|页面内容/ }).click()
-      await expect.poll(async () => (await composerState(window)).chips).toContain('Form.md')
+      const page = await previewReference(window, 4, 'Page content')
+      await expect(page.locator('pre')).toContainText('Pick a plan below.')
+      await page.getByRole('button', { name: 'Go to source' }).click()
+      await expect.poll(async () => (await viewState(app))[0]?.visible).toBe(true)
+      await expect(window.locator('[data-pi-slot="browser-control"]')).toHaveText('Control · Off')
       await window.screenshot({ path: path.join(shotDir, 'composer.png') })
+
+      // Compare two captures on one board even after the first has been autosaved.
+      const images = window.locator('[data-node-type="image"] img')
+      const vault = path.join(configHome, '.pi', 'desktop', 'canvas-sessions')
+      const savedNodes = () => fs.readdirSync(vault, { recursive: true, encoding: 'utf8' })
+        .filter(file => file.endsWith('.canvas.json'))
+        .map(file => JSON.parse(fs.readFileSync(path.join(vault, file), 'utf8')).payload.nodes.length)
+      for (let i = 1; i <= 2; i++) {
+        await window.getByRole('button', { name: /^Annotate/ }).click()
+        await layer.getByRole('button', { name: 'Arrow' }).click()
+        const rect = (await layer.boundingBox())!
+        await window.mouse.move(rect.x + 20, rect.y + 24)
+        await window.mouse.down()
+        await window.mouse.move(rect.x + 180, rect.y + 60 * i, { steps: 5 })
+        await window.mouse.up()
+        await layer.getByRole('button', { name: 'Add to canvas' }).click()
+        await expect(images.first()).toBeVisible({ timeout: 6000 })
+        await expect.poll(savedNodes, { timeout: 6000 }).toEqual([i])
+        await expect(images).toHaveCount(i, { timeout: 6000 })
+        await expect.poll(() => images.evaluateAll(nodes => nodes.every(n => n instanceof HTMLImageElement && n.naturalWidth > 0))).toBe(true)
+        if (i === 1) {
+          await expect.poll(() => window.evaluate(() => {
+            const state = JSON.parse(localStorage.getItem('pi-desktop:canvas-state-v1') || '{}').state
+            return state?.surfaces[0]?.payload?.filePath
+          })).toMatch(/.canvas.json$/)
+          await window.locator('[data-panel-tab="browser"] [role="tab"]').click()
+          await expect.poll(async () => (await viewState(app))[0].visible).toBe(true)
+        }
+      }
+      await expect(window.locator('[data-pi-slot="canvas-document"]')).toBeVisible()
+      await expect(window.locator('[data-pi-slot="composer-input"] [data-pi-slot="reference-chip"]')).toHaveCount(4)
     } finally {
       await app.close()
       server.close()

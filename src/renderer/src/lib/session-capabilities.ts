@@ -91,32 +91,22 @@ export function adoptDraftCapabilities(byKey: Record<string, CapabilityId[]>, se
   return out
 }
 
-/** Sessions where the user explicitly clicked "Off" for browser control (do not auto-enable). */
-const browserExplicitlyOff = new Set<string>()
-
+/** Change the mutually exclusive control modes with one store update and one settings write. */
+export function setBrowserControl(sessionFile: string | null, mode: 'off' | 'builtin' | 'chrome') {
+  const key = capabilityKey(sessionFile)
+  const current = useSessionCapabilitiesStore.getState().byKey
+  const byKey = toggleCapabilityIn(toggleCapabilityIn(current, key, 'browser', mode === 'builtin'), key, 'chrome', mode === 'chrome')
+  useSessionCapabilitiesStore.setState({ byKey })
+  persist(byKey)
+}
 export function setSessionCapability(sessionFile: string | null | undefined, id: CapabilityId, on: boolean): void {
   const key = capabilityKey(sessionFile)
   const byKey = toggleCapabilityIn(useSessionCapabilitiesStore.getState().byKey, key, id, on)
-  if (id === 'browser' || id === 'chrome') {
-    const next = byKey[key] ?? []
-    if (on) browserExplicitlyOff.delete(key)
-    else if (!next.includes('browser') && !next.includes('chrome')) browserExplicitlyOff.add(key)
-  }
+
   useSessionCapabilitiesStore.setState({ byKey })
   persist(byKey)
 }
 
-/** Auto-mount built-in browser tools when the conversation already has browser tabs open. */
-export function withAutoBrowserCapability(base: readonly CapabilityId[], sessionKey: string): CapabilityId[] {
-  if (base.includes('browser') || base.includes('chrome') || browserExplicitlyOff.has(sessionKey)) {
-    return [...base]
-  }
-  const tabs = Object.values(useBrowserStore.getState().tabs)
-  if (tabs.length > 0 && sessionHasBrowserTabs(tabs, sessionKey)) {
-    return [...base, 'browser']
-  }
-  return [...base]
-}
 
 let lastDraftSendAt = 0
 /** A draft that sent within this window and then got a session file is that session. */
@@ -127,7 +117,7 @@ export function currentSessionCapabilities(): CapabilityId[] {
   const key = capabilityKey(useUIStore.getState().historySessionFile)
   if (key === DRAFT_CAPABILITY_KEY) {
     lastDraftSendAt = Date.now()
-    return withAutoBrowserCapability(useSessionCapabilitiesStore.getState().byKey[key] ?? [], key)
+    return useSessionCapabilitiesStore.getState().byKey[key] ?? []
   }
   // Sending a new chat creates its session file before the prompt goes out: the draft's switches
   // and any draft browser tabs belong to it.
@@ -142,9 +132,9 @@ export function currentSessionCapabilities(): CapabilityId[] {
   if (adopted) {
     useSessionCapabilitiesStore.setState({ byKey: adopted })
     persist(adopted)
-    return withAutoBrowserCapability(adopted[key], key)
+    return adopted[key]
   }
-  return withAutoBrowserCapability(byKey[key] ?? [], key)
+  return byKey[key] ?? []
 }
 
 /**

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight, Eye, EyeOff, Maximize2, FolderTree, Minus, Search } from '@renderer/components/icons'
@@ -6,7 +6,9 @@ import { cn } from '@renderer/lib/utils'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useRightPanelHidden } from '@renderer/lib/use-right-panel-hidden'
 import { OverlayScrollHost } from '@renderer/components/ui/overlay-scrollbar'
+import { rememberDockFile } from '@renderer/features/shell/recent-dock-files'
 import { getAttachmentKind } from '@renderer/features/composer/attachments'
+import { freezeWorkspaceFile, attachReference, quoteOrigin } from '@renderer/features/composer/workbench-reference'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { toast } from 'sonner'
 import { useWorkspaceFs } from './use-workspace-fs'
@@ -42,6 +44,7 @@ export function WorkspaceFilesPanel() {
     resetTabs,
   } = useFilePreviewTabs()
   const [explorerCollapsed, setExplorerCollapsed] = useState(false)
+  const [compactView, setCompactView] = useState<'preview' | 'tree' | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [treeEpoch, setTreeEpoch] = useState(0)
   const [collapseEpoch, setCollapseEpoch] = useState(0)
@@ -55,7 +58,25 @@ export function WorkspaceFilesPanel() {
 
   const selectedPath = activeTab?.rel ?? null
   const previewPath = activeTab?.rel ?? null
-  const explorerHidden = explorerCollapsed && !!activeTab
+  const treeOnly = !activeTab || compactView === 'tree'
+  const explorerHidden = !!activeTab && (compactView ? compactView === 'preview' : explorerCollapsed)
+
+  // A file can open while the dock is still shrinking from the wider Canvas/Browser layout.
+  // Keep the wide tree preference separate from the narrow panel's back-to-tree action.
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    if (!panel) return
+    const measure = (width: number) => {
+      if (width > 0) setCompactView(view => width <= 480 ? view ?? 'preview' : null)
+    }
+    measure(panel.clientWidth)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width))
+    observer.observe(panel)
+    return () => observer.disconnect()
+  }, [workspaceRoot])
+
+  const revealPreview = useCallback(() => setCompactView(view => view && 'preview'), [])
 
   useEffect(() => {
     if (activePanel !== 'files' || !previewPath) {
@@ -124,13 +145,12 @@ export function WorkspaceFilesPanel() {
     (rel: string, isDirectory: boolean, opts?: { openInNewTab?: boolean }) => {
       if (isDirectory) return
       setSourceLocation(null)
+      rememberDockFile(workspaceRoot, rel)
       const name = rel.split('/').pop() || rel
       openFile(rel, name, opts?.openInNewTab ? 'new-tab' : 'replace')
-      if (panelRef.current && panelRef.current.clientWidth <= 480 && !filesPreviewChatExpand) {
-        setExplorerCollapsed(true)
-      }
+      revealPreview()
     },
-    [openFile, filesPreviewChatExpand],
+    [openFile, revealPreview, workspaceRoot],
   )
 
   useEffect(() => {
@@ -168,7 +188,10 @@ export function WorkspaceFilesPanel() {
         title={explorerHidden ? t('chrome.expandExplorer') : t('chrome.collapseExplorer')}
         aria-label={explorerHidden ? t('chrome.expandExplorer') : t('chrome.collapseExplorer')}
         aria-pressed={!explorerHidden}
-        onClick={() => setExplorerCollapsed(!explorerHidden)}
+        onClick={() => {
+          if (compactView) setCompactView(explorerHidden ? 'tree' : 'preview')
+          else setExplorerCollapsed(!explorerHidden)
+        }}
       >
         <FolderTree className="h-[15px] w-[15px]" />
       </button>
@@ -234,7 +257,10 @@ export function WorkspaceFilesPanel() {
         workspaceRoot={workspaceRoot}
         tabs={tabs}
         activeId={activeTab?.id ?? null}
-        onActivate={activateTab}
+        onActivate={(id) => {
+          activateTab(id)
+          revealPreview()
+        }}
         onClose={closeTab}
         onReorder={reorderTabs}
         trailing={chromeTrailing}
@@ -242,11 +268,11 @@ export function WorkspaceFilesPanel() {
 
       <div
         className={cn('files-split-grid min-h-0 flex-1', explorerHidden && 'files-split-grid--collapsed')}
-        data-has-file={!!activeTab || undefined}
+        data-tree-only={treeOnly || undefined}
         style={{
           gridTemplateColumns: explorerHidden
             ? 'minmax(0, 1fr) 0px'
-            : !activeTab
+            : treeOnly
               ? '0px minmax(0, 1fr)'
               : 'minmax(0, 1fr) minmax(150px, min(240px, 38%))',
         }}
@@ -328,6 +354,15 @@ export function WorkspaceFilesPanel() {
         onOpenInNewTab={() => {
           if (!menu || menu.isDirectory) return
           onSelectPath(menu.rel, false, { openInNewTab: true })
+        }}
+        onQuote={async () => {
+          if (!menu) return
+          const current = quoteOrigin()
+          try {
+            const item = await freezeWorkspaceFile(menu.rel, menu.name)
+            if (!current()) return toast.message(t('common:workbench.moved'))
+            attachReference(item)
+          } catch { toast.error(t('common:workbench.fileError')) }
         }}
         onAttach={() => {
           if (!menu) return

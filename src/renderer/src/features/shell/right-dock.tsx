@@ -198,6 +198,7 @@ function DockTabStrip({
   }
 
   const tabStyle = useUIStore((s) => s.uiCustomization.shellRightTabStyle)
+  const focusOnly = useRightDockStore(s => s.focusOnly)
 
   return (
     <div
@@ -206,7 +207,7 @@ function DockTabStrip({
       data-tab-style={tabStyle}
       className={cn(
         'right-panel-tabs-wrap flex shrink-0 items-center gap-2 bg-[var(--bg-base)] px-3',
-        slot === 'top' ? 'h-12' : 'h-9',
+        slot === 'top' ? 'h-[42px]' : 'h-9',
       )}
       style={slot === 'bottom' ? { borderTop: '1px solid var(--shell-hairline)' } : undefined}
       onDragOver={(e) => {
@@ -292,7 +293,7 @@ function DockTabStrip({
                   slot === 'top' ? 'h-8' : 'h-6 text-[12px]',
                   tabStyle === 'underline'
                     ? cn(
-                        'rounded-none border-b-2',
+                        'rounded-none border-b',
                         active
                           ? 'border-[var(--brand)] font-medium text-foreground'
                           : 'border-transparent text-foreground-secondary/75 hover:text-foreground',
@@ -362,7 +363,7 @@ function DockTabStrip({
         })}
 
         {slot === 'top' ? (
-          tabs.length === 0 || showingLaunchpad ? (
+          tabs.length === 0 ? (
             <div
               data-testid="right-dock-new-tab-pill"
               onMouseDown={(e) => {
@@ -401,7 +402,9 @@ function DockTabStrip({
                 data-testid="right-dock-open-tab-btn"
                 title={t('common:panel.newTab')}
                 aria-label={t('common:panel.newTab')}
-                onClick={onToggleLaunchpad}
+                aria-expanded={showingLaunchpad}
+                onMouseDown={(e) => { if (e.button === 0) e.preventDefault() }}
+                onClick={showingLaunchpad ? onCloseLaunchpad : onToggleLaunchpad}
                 onContextMenu={(e) => {
                   e.preventDefault()
                   setPickerOpen((v) => !v)
@@ -451,7 +454,11 @@ function DockTabStrip({
 
         {slot === 'top' ? (
           <>
-            <button
+            {focusOnly ? (
+              <button type="button" onClick={onCollapseRightPanel} className="h-7 whitespace-nowrap rounded-md px-2 text-xs hover:bg-[var(--bg-hover)]">
+                ← {t('common:workbench.back')}
+              </button>
+            ) : <button
               type="button"
               onClick={onToggleExpand}
               aria-pressed={expanded}
@@ -465,8 +472,8 @@ function DockTabStrip({
               )}
             >
               <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.65} />
-            </button>
-            <button
+            </button>}
+            {!focusOnly && <button
               type="button"
               data-right-panel-toggle=""
               onClick={onCollapseRightPanel}
@@ -475,7 +482,7 @@ function DockTabStrip({
               className="flex h-7 w-7 items-center justify-center rounded-md text-foreground-secondary/80 transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
             >
               <PanelRight className="h-4 w-4" strokeWidth={1.65} />
-            </button>
+            </button>}
           </>
         ) : null}
 
@@ -508,7 +515,7 @@ function DockTabStrip({
 }
 
 export function RightDock({
-  panels,
+  panels: registered,
   catalog,
   rightPanelHidden,
   navSuppressed,
@@ -521,6 +528,11 @@ export function RightDock({
   const { t } = useTranslation()
   const activePanel = useUIStore((s) => s.activePanel)
   const currentWorkspace = useUIStore((s) => s.currentWorkspace)
+  const prefs = useUIStore(s => s.rightPanelPrefs)
+  const pinned = useRightDockStore(s => s.pinnedPanelIds)
+  const compactSplit = useRightDockStore(s => s.compactSplit)
+  const panels = useMemo(() => registered.filter(item => prefs[item.key] !== false)
+    .sort((a, b) => Number(pinned.includes(b.key)) - Number(pinned.includes(a.key))), [registered, prefs, pinned])
 
   const openTabIds = useRightDockStore((s) => s.openTabIds)
   const bottomTabIds = useRightDockStore((s) => s.bottomTabIds)
@@ -571,13 +583,32 @@ export function RightDock({
     () =>
       resolveVisibleDockPanels(openIds, activePanel, {
         bottomTabIds,
+        compactSplit,
         topActive: dockTopActive,
         bottomActive: dockBottomActive,
       }),
-    [openIds, activePanel, bottomTabIds, dockTopActive, dockBottomActive],
+    [openIds, activePanel, bottomTabIds, dockTopActive, dockBottomActive, compactSplit],
   )
 
   const isSplit = bottomIds.length > 0
+  const [height, setHeight] = useState(0)
+  useEffect(() => {
+    const el = dockRef.current
+    if (!el) return
+    const measure = () => {
+      const h = el.clientHeight
+      if (!h) return
+      setHeight(h)
+      const compact = h < 486
+      if (compact !== useRightDockStore.getState().compactSplit) useRightDockStore.setState({ compactSplit: compact })
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const minRatio = height > 6 ? Math.min(0.5, 240 / (height - 6)) : 0.22
+  const visibleRatio = Math.max(minRatio, Math.min(splitRatio, 1 - minRatio))
   const topTabs = useMemo(
     () => topIds.map((id) => panelByKey.get(id)).filter((x): x is RightDockTabItem => !!x),
     [topIds, panelByKey],
@@ -646,7 +677,7 @@ export function RightDock({
 
   const topItem = topActive ? catalogById.get(topActive) : undefined
   const bottomItem = bottomActive ? catalogById.get(bottomActive) : undefined
-  const canDragCreateBottomSplit = !isSplit && Boolean(dragTabId) && topIds.length > 1
+  const canDragCreateBottomSplit = !compactSplit && !isSplit && Boolean(dragTabId) && topIds.length > 1
   const dockExpanded = Boolean(browserChatExpand || canvasChatExpand || filesPreviewChatExpand)
 
   const handleToggleDockExpand = () => {
@@ -687,16 +718,16 @@ export function RightDock({
       <div
         data-dock-pane="top"
         className="flex min-h-0 min-w-0 flex-col overflow-hidden"
-        style={isSplit ? { flex: `${splitRatio} 1 0%` } : { flex: '1 1 0%' }}
+        style={isSplit ? { flex: `${visibleRatio} 1 0%` } : { flex: '1 1 0%' }}
       >
         <DockTabStrip
           slot="top"
           tabs={topTabs}
           allAvailableTabs={panels}
           openIdSet={openIdSet}
-          activeKey={showingLaunchpad ? '' : topActive}
+          activeKey={topActive}
           isSplit={isSplit}
-          canSplit={openIds.length > 1}
+          canSplit={!compactSplit && openIds.length > 1}
           showingLaunchpad={showingLaunchpad}
           expanded={dockExpanded}
           dragTabId={dragTabId}
@@ -742,20 +773,20 @@ export function RightDock({
             className="relative min-h-0 flex-1 overflow-hidden"
             data-nav-suppress={navSuppressed ? 'true' : undefined}
           >
-            {showingLaunchpad ? (
-              <RightDockLaunchpad
-                allAvailableTabs={panels}
-                onOpenPanel={(panelId) => {
-                  setLaunchpadOpen(false)
-                  openTab(panelId, { focus: true })
-                }}
-              />
-            ) : (
+            {topItem && (
               <ErrorBoundary label="panel-top">
                 <Suspense fallback={<EmptyState compact title={t('common:loading')} className="min-h-[8rem]" />}>
                   <SidePanelHost item={topItem} />
                 </Suspense>
               </ErrorBoundary>
+            )}
+            {showingLaunchpad && (
+              <RightDockLaunchpad
+                allAvailableTabs={panels}
+                overlay={!!topItem}
+                onDismiss={topItem ? () => setLaunchpadOpen(false) : handleCollapseRightPanel}
+                onOpenPanel={(panelId) => openTab(panelId, { focus: true })}
+              />
             )}
 
             {canDragCreateBottomSplit ? (
@@ -811,7 +842,7 @@ export function RightDock({
           <div
             data-dock-pane="bottom"
             className="flex min-h-0 min-w-0 flex-col overflow-hidden"
-            style={{ flex: `${1 - splitRatio} 1 0%` }}
+            style={{ flex: `${1 - visibleRatio} 1 0%` }}
           >
             <DockTabStrip
               slot="bottom"
@@ -870,6 +901,10 @@ export function RightDock({
               onPointerDown={(e) => e.stopPropagation()}
               className="electron-no-drag fixed z-[500] w-[186px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg border border-border/70 bg-popover p-1 text-[12px] text-popover-foreground shadow-xl"
             >
+                <button type="button" role="menuitem" className="flex w-full rounded-md px-2 py-1.5 hover:bg-[var(--bg-hover)]"
+                  onClick={() => { useRightDockStore.getState().togglePanelPin(ctxMenu.tabId); setCtxMenu(null) }}>
+                  {t(pinned.includes(ctxMenu.tabId) ? 'common:dockPin.unpin' : 'common:dockPin.pin')}
+                </button>
                 <button
                   type="button"
                   role="menuitem"
@@ -910,7 +945,7 @@ export function RightDock({
 
                 {openIds.length > 1 ? <div className="my-1 h-px bg-border/60" /> : null}
 
-                {ctxMenu.slot === 'top' && topIds.length > 1 ? (
+                {!compactSplit && ctxMenu.slot === 'top' && topIds.length > 1 ? (
                   <button
                     type="button"
                     role="menuitem"

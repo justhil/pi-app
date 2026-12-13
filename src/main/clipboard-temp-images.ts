@@ -84,13 +84,13 @@ export function releaseAllClipboardTempImages(): void {
 }
 
 /** Remove clipboard images older than maxAgeMs (default 7d). Safe to call on startup. */
-export function pruneStaleClipboardImages(maxAgeMs = 7 * 24 * 60 * 60 * 1000): number {
+export function pruneStaleClipboardImages(maxAgeMs = 7 * 24 * 60 * 60 * 1000, retained?: ReadonlySet<string>): number {
   let removed = 0
   try {
     const dir = resolveClipboardImageDir()
     const now = Date.now()
     for (const name of readdirSync(dir)) {
-      if (!name.startsWith('pi-clipboard-')) continue
+      if (!name.startsWith('pi-clipboard-') || retained?.has(name)) continue
       const full = join(dir, name)
       try {
         const { mtimeMs } = statSync(full)

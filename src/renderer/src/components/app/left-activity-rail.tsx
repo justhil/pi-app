@@ -17,12 +17,14 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { usePanelIntentStore } from '@renderer/stores/panel-intent-store'
 import { isPanelVisibleInRightDock, useRightDockStore } from '@renderer/stores/right-dock-store'
 import { useRightPanelHidden } from '@renderer/lib/use-right-panel-hidden'
+import { showChatPage } from '@renderer/lib/show-chat-page'
 import { useBrowserStore } from '@renderer/features/browser/browser-store'
-import { selectVisibleSurfaces, useCanvasStore } from '@renderer/features/canvas/canvas-store'
+import { selectCanvasSession, selectVisibleSurfaces, useCanvasStore } from '@renderer/features/canvas/canvas-store'
 import { terminalActions, useTerminalStore } from '@renderer/features/terminal/terminal-store'
 import { openTerminalTab } from '@renderer/features/terminal/terminal-drawer'
 
 interface LeftActivityRailProps {
+  directoryOpen?: boolean
   onOpenSettings: () => void
   onReloadAll: () => void
   reloading?: boolean
@@ -32,6 +34,7 @@ interface LeftActivityRailProps {
 
 /** 48px far-left activity rail: shares x=24px vertical axis with topbar sidebar toggle and 48px top row with all columns. */
 export function LeftActivityRail({
+  directoryOpen = false,
   onOpenSettings,
   onReloadAll,
   reloading = false,
@@ -39,7 +42,8 @@ export function LeftActivityRail({
   diffCount = 0,
 }: LeftActivityRailProps) {
   const { t } = useTranslation()
-  const rightHidden = useRightPanelHidden()
+  const rightHidden = useRightPanelHidden() || directoryOpen
+  const enabled = useUIStore((s) => s.rightPanelPrefs)
   const openTabIds = useRightDockStore((s) => s.openTabIds)
   const dockTopActive = useRightDockStore((s) => s.topActive)
   const dockBottomActive = useRightDockStore((s) => s.bottomActive)
@@ -48,11 +52,11 @@ export function LeftActivityRail({
   const terminalOpen = useTerminalStore((s) => s.open)
   const terminalTabs = useTerminalStore((s) => s.tabs.length)
   const browserAgentBusy = useBrowserStore((s) => Boolean(s.agentAction))
-  const historySessionFile = useUIStore((s) => s.historySessionFile)
+  const canvasScope = useUIStore(selectCanvasSession)
   const canvasSurfaces = useCanvasStore((s) => s.surfaces)
   const canvasHasAi = useMemo(
-    () => selectVisibleSurfaces(canvasSurfaces, historySessionFile, false).some((item) => item.source === 'ai'),
-    [canvasSurfaces, historySessionFile],
+    () => selectVisibleSurfaces(canvasSurfaces, canvasScope, false).some((item) => item.source === 'ai'),
+    [canvasSurfaces, canvasScope],
   )
   const railVisible = useUIStore((s) => s.uiCustomization.shellActivityRailVisible)
   const railStyle = useUIStore((s) => s.uiCustomization.shellActivityRailStyle)
@@ -76,6 +80,7 @@ export function LeftActivityRail({
   const floating = railStyle === 'floating'
 
   const openOrTogglePanel = (panelId: string) => {
+    if (directoryOpen) showChatPage()
     usePanelIntentStore.getState().toggleRightPanelTab(panelId, !rightHidden)
   }
 
@@ -115,8 +120,11 @@ export function LeftActivityRail({
             <button
               type="button"
               onClick={() => {
+                if (directoryOpen) showChatPage()
                 if (useUIStore.getState().sidebarCollapsed) {
                   useUIStore.getState().toggleSidebar()
+                } else if (document.querySelector('.shell-three-col[data-auto-collapsed]')) {
+                  useUIStore.getState().toggleRightPanel()
                 }
               }}
               title={t('common:app.name')}
@@ -132,18 +140,20 @@ export function LeftActivityRail({
           </div>
 
           <div className={cn('flex flex-col items-center', compact ? 'mt-1 gap-1.5' : 'mt-1 gap-2')}>
-            <button
-              type="button"
-              onClick={() => openOrTogglePanel('files')}
-              aria-pressed={visiblePanels.has('files')}
-              title={t('common:panel.files')}
-              aria-label={t('common:panel.files')}
-              className={railBtn(visiblePanels.has('files'))}
-            >
-              <Folder className={iconCls} strokeWidth={1.6} />
-            </button>
+            {enabled.files !== false && (
+              <button
+                type="button"
+                onClick={() => openOrTogglePanel('files')}
+                aria-pressed={visiblePanels.has('files')}
+                title={t('common:panel.files')}
+                aria-label={t('common:panel.files')}
+                className={railBtn(visiblePanels.has('files'))}
+              >
+                <Folder className={iconCls} strokeWidth={1.6} />
+              </button>
+            )}
 
-            {hasGitRepo ? (
+            {hasGitRepo && enabled.review !== false ? (
               <button
                 type="button"
                 onClick={() => openOrTogglePanel('review')}
@@ -162,49 +172,55 @@ export function LeftActivityRail({
               </button>
             ) : null}
 
-            <button
-              type="button"
-              onClick={() => openOrTogglePanel('canvas')}
-              aria-pressed={visiblePanels.has('canvas')}
-              title={t('common:topbar.stageCanvas')}
-              aria-label={t('common:topbar.stageCanvas')}
-              className={railBtn(visiblePanels.has('canvas'))}
-            >
-              <Layers className={iconCls} strokeWidth={1.6} />
-              {canvasHasAi && !visiblePanels.has('canvas') ? (
-                <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--brand)]" aria-hidden />
-              ) : null}
-            </button>
+            {enabled.canvas !== false && (
+              <button
+                type="button"
+                onClick={() => openOrTogglePanel('canvas')}
+                aria-pressed={visiblePanels.has('canvas')}
+                title={t('common:topbar.stageCanvas')}
+                aria-label={t('common:topbar.stageCanvas')}
+                className={railBtn(visiblePanels.has('canvas'))}
+              >
+                <Layers className={iconCls} strokeWidth={1.6} />
+                {canvasHasAi && !visiblePanels.has('canvas') ? (
+                  <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--brand)]" aria-hidden />
+                ) : null}
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => openOrTogglePanel('browser')}
-              aria-pressed={visiblePanels.has('browser')}
-              title={t('common:topbar.stageBrowser')}
-              aria-label={t('common:topbar.stageBrowser')}
-              className={railBtn(visiblePanels.has('browser'))}
-            >
-              <Globe className={iconCls} strokeWidth={1.6} />
-              {browserAgentBusy ? (
-                <span
-                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--brand)] animate-pulse"
-                  aria-hidden
-                />
-              ) : null}
-            </button>
+            {enabled.browser !== false && (
+              <button
+                type="button"
+                onClick={() => openOrTogglePanel('browser')}
+                aria-pressed={visiblePanels.has('browser')}
+                title={t('common:topbar.stageBrowser')}
+                aria-label={t('common:topbar.stageBrowser')}
+                className={railBtn(visiblePanels.has('browser'))}
+              >
+                <Globe className={iconCls} strokeWidth={1.6} />
+                {browserAgentBusy ? (
+                  <span
+                    className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--brand)] animate-pulse"
+                    aria-hidden
+                  />
+                ) : null}
+              </button>
+            )}
 
             <div className="h-1" aria-hidden />
 
-            <button
-              type="button"
-              onClick={() => openOrTogglePanel('worktrees')}
-              aria-pressed={visiblePanels.has('worktrees')}
-              title={t('common:panel.worktrees')}
-              aria-label={t('common:panel.worktrees')}
-              className={railBtn(visiblePanels.has('worktrees'))}
-            >
-              <GitFork className={iconCls} strokeWidth={1.6} />
-            </button>
+            {enabled.worktrees !== false && (
+              <button
+                type="button"
+                onClick={() => openOrTogglePanel('worktrees')}
+                aria-pressed={visiblePanels.has('worktrees')}
+                title={t('common:panel.worktrees')}
+                aria-label={t('common:panel.worktrees')}
+                className={railBtn(visiblePanels.has('worktrees'))}
+              >
+                <GitFork className={iconCls} strokeWidth={1.6} />
+              </button>
+            )}
 
             <button
               type="button"

@@ -26,7 +26,7 @@ import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { isCanvasPopoutWindowMode } from './canvas-bridge'
-import { useCanvasStore } from './canvas-store'
+import { selectCanvasSession, useCanvasStore } from './canvas-store'
 
 // ── Global Canvas Media Playback Mutex (never play two tracks over each other) ──
 
@@ -135,7 +135,7 @@ export function useCanvasMediaUrl(opts: {
   versionTag?: number
 }): CanvasMediaRegistrationState {
   const uiWorkspaceRoot = useUIStore((s) => s.currentWorkspace)
-  const uiSessionFile = useUIStore((s) => s.historySessionFile)
+  const uiSessionFile = useUIStore(selectCanvasSession)
   const mirroredWorkspaceRoot = useCanvasStore((s) => s.mirroredWorkspaceRoot)
   const mirroredSessionFile = useCanvasStore((s) => s.mirroredSessionFile)
   const showAllSessions = useCanvasStore((s) => s.showAllSessions)

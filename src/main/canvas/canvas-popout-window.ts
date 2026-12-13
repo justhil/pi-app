@@ -55,7 +55,14 @@ export function getActiveCanvasHostWindow(): BrowserWindow | null {
   return getMainWindow()
 }
 
-export function getCanvasPopoutState(): { open: boolean; alwaysOnTop: boolean } {
+export function getCanvasPopoutState(sender?: Electron.WebContents): { open: boolean; alwaysOnTop: boolean } {
+  // The document can finish loading before the lazy React host installs its IPC listener.
+  // Only the detached host's own post-subscription handshake makes it a valid target.
+  const win = getCanvasPopoutWindow()
+  if (win && sender === win.webContents) {
+    popoutReady = true
+    if (latestSnapshotFromMain) sendToWindow(win, latestSnapshotFromMain)
+  }
   return {
     open: isCanvasPopoutOpen(),
     alwaysOnTop: popoutAlwaysOnTop,
@@ -133,12 +140,8 @@ export function openCanvasPopoutWindow(initialSync?: Omit<CanvasPopoutSyncEvent,
     win.show()
   })
 
-  win.webContents.on('did-finish-load', () => {
-    popoutReady = true
-    if (latestSnapshotFromMain) {
-      sendToWindow(win, latestSnapshotFromMain)
-    }
-    broadcastPopoutState()
+  win.webContents.on('did-start-loading', () => {
+    if (popoutWindow === win) popoutReady = false
   })
 
   const captureBounds = () => {
@@ -152,6 +155,7 @@ export function openCanvasPopoutWindow(initialSync?: Omit<CanvasPopoutSyncEvent,
     if (popoutWindow === win) {
       popoutWindow = null
       popoutReady = false
+      latestSnapshotFromMain = null
     }
     broadcastPopoutState()
   })
@@ -195,12 +199,14 @@ export function closeCanvasPopoutWindow(): { ok: boolean } {
   }
   popoutWindow = null
   popoutReady = false
+  latestSnapshotFromMain = null
   broadcastPopoutState()
   return { ok: true }
 }
 
 export function syncCanvasPopoutState(event: CanvasPopoutSyncEvent): { ok: boolean } {
   if (event.source === 'main') {
+    if (!isCanvasPopoutOpen()) return { ok: false }
     latestSnapshotFromMain = event
     if (popoutWindow && !popoutWindow.isDestroyed() && popoutReady) {
       sendToWindow(popoutWindow, event)

@@ -8,6 +8,7 @@ import { workspacePathsEqual } from '@shared/workspace-path'
 import { getSessionNavigationToken, isSessionNavigationCurrent } from '@renderer/lib/session-navigation'
 import { sessionFilesEqual } from '@renderer/lib/session-file-key'
 import { reportVisibleSession } from '@renderer/lib/visible-session-report'
+import { promoteCanvasDraft, selectCanvasSession } from '@renderer/features/canvas/canvas-store'
 
 /** 侧栏「新会话」：仅占位，不碰 Worker */
 export function enterNewSessionPlaceholder(): void {
@@ -41,6 +42,7 @@ export async function materializePendingNewSession(
   if (ownsView) {
     // The draft the first turn was typed in becomes this session (optimistic turn included);
     // a view that moved on keeps its own state.
+    promoteCanvasDraft(selectCanvasSession(store), sessionFile, workspaceId)
     store.promoteViewSession({ sessionId, sessionFile })
     store.clearFileChanges()
     // The draft was reported as "no session on screen"; completion alerts and inbox read state

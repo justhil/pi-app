@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useWorkbenchDraft } from '@renderer/lib/workbench-drafts'
+import { useUIStore } from '@renderer/stores/ui-store'
+import { attachReference, quoteOrigin } from '@renderer/features/composer/workbench-reference'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -10,7 +13,7 @@ import {
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { cn } from '@renderer/lib/utils'
 import { cropRect, isDrag, placeBeside, rectFromPoints, stackLayout, type Rect } from './annotation-geometry'
-import { saveImageAttachment, sendToComposer } from './browser-composer'
+import { saveImageAttachment } from './browser-composer'
 
 type DrawTool = 'select' | 'arrow' | 'rect' | 'ellipse'
 
@@ -108,31 +111,49 @@ function drawStrokeOnCanvas(
  * - Area box drag + lightweight markup tools (Arrow / Rect / Ellipse) with Ctrl/Cmd+Z undo
  * - Keeps Browser Stage split-view open when sending directly to Composer!
  */
+interface AnnotationDraft {
+  snapshot: string
+  frame: number
+  tool: DrawTool
+  multiSelected: ElementDescriptor[]
+  strokes: MarkupStroke[]
+  pending: Pending | null
+  comment: string
+  items: Item[]
+}
+
 export function AnnotationLayer({
+  draftKey,
   tabId,
   page,
   initialSnapshot,
   onExit,
 }: {
+  draftKey: string
   tabId: string
   page: { title: string; url: string }
   initialSnapshot: string
   onExit: () => void
 }) {
   const { t } = useTranslation('browser')
+  const canvasEnabled = useUIStore(s => s.rightPanelPrefs.canvas !== false)
   const rootRef = useRef<HTMLDivElement>(null)
-  const [snapshot, setSnapshot] = useState(initialSnapshot)
-  const [frame, setFrame] = useState(0)
-  const [tool, setTool] = useState<DrawTool>('select')
+  const [saved, save] = useWorkbenchDraft<AnnotationDraft>(draftKey)
+  const [snapshot, setSnapshot] = useState(saved?.snapshot ?? initialSnapshot)
+  const [frame, setFrame] = useState(saved?.frame ?? 0)
+  const [tool, setTool] = useState<DrawTool>(saved?.tool ?? 'select')
   const [hover, setHover] = useState<ElementDescriptor | null>(null)
   const [ancestorDepth, setAncestorDepth] = useState(0)
-  const [multiSelected, setMultiSelected] = useState<ElementDescriptor[]>([])
+  const [multiSelected, setMultiSelected] = useState<ElementDescriptor[]>(saved?.multiSelected ?? [])
   const [dragRect, setDragRect] = useState<Rect | null>(null)
   const [draftStroke, setDraftStroke] = useState<MarkupStroke | null>(null)
-  const [strokes, setStrokes] = useState<MarkupStroke[]>([])
-  const [pending, setPending] = useState<Pending | null>(null)
-  const [comment, setComment] = useState('')
-  const [items, setItems] = useState<Item[]>([])
+  const [strokes, setStrokes] = useState<MarkupStroke[]>(saved?.strokes ?? [])
+  const [pending, setPending] = useState<Pending | null>(saved?.pending ?? null)
+  const [comment, setComment] = useState(saved?.comment ?? '')
+  const [items, setItems] = useState<Item[]>(saved?.items ?? [])
+  useLayoutEffect(() => {
+    save({ snapshot, frame, tool, multiSelected, strokes, pending, comment, items })
+  }, [save, snapshot, frame, tool, multiSelected, strokes, pending, comment, items])
   const [finishing, setFinishing] = useState(false)
   const pressRef = useRef<{ x: number; y: number } | null>(null)
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
@@ -343,7 +364,9 @@ export function AnnotationLayer({
     setComment('')
   }
 
-  const finish = async () => {
+  const finish = async (toBoard = false) => {
+    if (finishing || pending) return
+    const current = quoteOrigin()
     const hasStrokesOnly = items.length === 0 && strokes.filter((s) => s.frame === frame).length > 0
     if (items.length === 0 && !hasStrokesOnly) return
     setFinishing(true)
@@ -390,7 +413,8 @@ export function AnnotationLayer({
           ctx.drawImage(item.crop, box.x, box.y, box.width, box.height)
         })
       }
-      const file = await saveImageAttachment(canvas.toDataURL('image/png'), `browser-annotations-${Date.now()}.png`)
+      const png = canvas.toDataURL('image/png')
+      if (!ctx || !png.startsWith('data:image/png;base64,')) throw new Error('capture_failed')
       const labels: ComposerLabels = {
         annotations: t('composer.annotations'),
         logs: t('composer.logs'),
@@ -399,7 +423,23 @@ export function AnnotationLayer({
         page: t('composer.page'),
         noComment: t('composer.noComment'),
       }
-      sendToComposer({ text: formatAnnotationsForComposer(page, exportItems, labels), files: [file] })
+      const text = formatAnnotationsForComposer(page, exportItems, labels)
+      const name = page.title || page.url
+      if (toBoard) {
+        const { importPageSnapshot } = await import('./page-snapshot')
+        if (!current() || !(await importPageSnapshot(png, name, page.url, text, canvas.width, canvas.height))) {
+          setFinishing(false)
+          return toast.message(t('common:workbench.moved'))
+        }
+      } else {
+        const file = await saveImageAttachment(png, 'browser-annotations.png')
+        if (!current()) {
+          setFinishing(false)
+          return toast.message(t('common:workbench.moved'))
+        }
+        attachReference({ ...file, name, kind: 'image', reference: { text, format: 'image',
+          source: { type: 'browser', url: page.url, tabId, capture: 'annotation' } } })
+      }
       onExit()
     } catch (error) {
       console.error('[browser] annotations export failed:', error)
@@ -410,6 +450,7 @@ export function AnnotationLayer({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('[data-pi-slot="right-dock-launchpad"]')) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
@@ -637,7 +678,7 @@ export function AnnotationLayer({
 
       {/* Floating Design Mode Toolbar */}
       <div
-        className="absolute inset-x-2.5 bottom-2.5 z-30 flex flex-wrap items-center gap-1.5 rounded-xl border border-border/75 bg-popover/95 px-2.5 py-1.5 text-[11.5px] text-popover-foreground shadow-lg backdrop-blur-md"
+        className="absolute inset-x-2.5 bottom-2.5 z-30 flex items-center gap-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] rounded-xl border border-border/75 bg-popover/95 px-2.5 py-1.5 text-[11.5px] text-popover-foreground shadow-md backdrop-blur-md"
         onPointerDown={stop}
         onPointerUp={stop}
         onPointerMove={stop}
@@ -681,13 +722,15 @@ export function AnnotationLayer({
         <button type="button" className="rounded px-2 py-0.5 hover:bg-[var(--bg-hover)]" onClick={onExit}>
           {t('annotate.exit')}
         </button>
+        {canvasEnabled && <button type="button" className="rounded-md px-1.5 py-1 hover:bg-[var(--bg-hover)] disabled:opacity-40"
+          disabled={totalReady === 0 || !!pending || finishing} onClick={() => void finish(true)}>{t('common:workbench.board')}</button>}
         <button
           type="button"
-          disabled={totalReady === 0 || finishing}
+          disabled={totalReady === 0 || !!pending || finishing}
           className="rounded-md bg-foreground px-2.5 py-1 font-medium text-background hover:opacity-90 disabled:opacity-40"
           onClick={() => void finish()}
         >
-          {t('annotate.finish')}
+          {t('common:workbench.quote')}
         </button>
       </div>
     </div>

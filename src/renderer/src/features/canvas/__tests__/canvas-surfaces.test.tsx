@@ -180,7 +180,7 @@ describe('Canvas enhanced surfaces & panel behavior', () => {
     expect(grandchild?.parentId).toBe(stepOne?.id)
   })
 
-  it('mounts zero-token live delegation tree from overflow menu on empty state and toggles independent canvasChatExpand', () => {
+  it('mounts the live delegation tree and keeps pinning, leaving full width to the dock', () => {
     render(<CanvasPanel />)
     fireEvent.click(screen.getByRole('button', { name: '画布选项' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '挂载实时委派树' }))
@@ -193,7 +193,8 @@ describe('Canvas enhanced surfaces & panel behavior', () => {
       (useCanvasStore.getState().surfaces[0].payload as { nodes: Array<{ type: string }> }).nodes[0]?.type,
     ).toBe('delegation-tree')
 
-    // Add a second surface so the multi-tab header renders, then test Pin & independent canvasChatExpand.
+    // Neither the single surface nor the multi-tab header should duplicate the dock control.
+    expect(screen.queryByTitle('全宽查看')).not.toBeInTheDocument()
     act(() => {
       useCanvasStore.getState().presentSurface({
         id: 'note-2',
@@ -203,9 +204,7 @@ describe('Canvas enhanced surfaces & panel behavior', () => {
         payload: { markdown: 'hi' },
       })
     })
-    fireEvent.click(screen.getByTitle('全宽查看'))
-    expect(useUIStore.getState().canvasChatExpand).toBe(true)
-    expect(useUIStore.getState().browserChatExpand).toBe(false)
+    expect(screen.queryByTitle('全宽查看')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByLabelText('置顶 Note'))
     expect(useCanvasStore.getState().surfaces.find((s) => s.id === 'note-2')?.pinned).toBe(true)

@@ -22,6 +22,7 @@ type Props = {
   onClose: () => void
   onPreview: () => void
   onAttach: () => void
+  onQuote?: () => void
   onCopyPath: () => void
   onCopyRel?: () => void
   onNewFile?: () => void
@@ -37,6 +38,7 @@ export function FilesContextMenuPortal({
   onClose,
   onPreview,
   onAttach,
+  onQuote,
   onCopyPath,
   onCopyRel,
   onNewFile,
@@ -91,6 +93,11 @@ export function FilesContextMenuPortal({
           {t('menu.openInNewTab')}
         </button>
       ) : null}
+      {!menu.isDirectory && onQuote && (
+        <button type="button" className={item} onPointerDown={stop} onClick={() => { onQuote(); onClose() }}>
+          {t('common:workbench.quote')}
+        </button>
+      )}
       {!menu.isDirectory ? (
         <button
           type="button"

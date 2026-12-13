@@ -35,7 +35,7 @@ test('composer shell and drag overlay share the embedded 14px radius', () => {
 })
 
 test('composer overlay is the first child of the relative shell after queue and preview chrome', () => {
-  const queueIndex = source.indexOf('<ComposerPendingQueue />')
+  const queueIndex = source.search(/<ComposerPendingQueue\b/)
   const previewIndex = source.indexOf('{sessionPreview && (')
   const shellClasses = classLiteralContaining('composer-shell')
   const shellClassIndex = source.indexOf(`'${shellClasses}'`)

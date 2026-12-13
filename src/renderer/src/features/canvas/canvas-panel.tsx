@@ -23,7 +23,7 @@ import {
   GitFork,
   Image as ImageIcon,
   Layers,
-  Maximize2,
+
   MoreHorizontal,
   Music,
   Plus,
@@ -42,6 +42,7 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import {
   canvasPersistStorage,
   normalizeIncomingSurfaceToBoard,
+  selectCanvasSession,
   selectHiddenSessionCount,
   selectVisibleSurfaces,
   useCanvasStore,
@@ -119,9 +120,9 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
   const setProtocolDrawerOpen = useCanvasStore((s) => s.setProtocolDrawerOpen)
   const clearNonPinned = useCanvasStore((s) => s.clearNonPinned)
 
-  const uiSessionFile = useUIStore((s) => s.historySessionFile)
+  const uiSessionFile = useUIStore(selectCanvasSession)
   const historySessionFile = isPopoutHost || isCanvasPopoutWindowMode() ? mirroredSessionFile : uiSessionFile
-  const stageExpand = useUIStore((s) => s.canvasChatExpand)
+
   const canvasHeaderMode = useUIStore((s) => s.uiCustomization.shellCanvasHeaderMode)
 
   const surfaces = useMemo(
@@ -458,6 +459,17 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
               onPointerDown={(e) => e.stopPropagation()}
               className="electron-no-drag fixed z-[500] w-[206px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg border border-border/65 bg-popover p-1 text-[12px] text-popover-foreground shadow-xl"
             >
+              {surfaces.length === 1 && activeSurface && <>
+                <button type="button" role="menuitem" onClick={() => { togglePinSurface(activeSurface.id); setMoreMenuOpen(false) }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-[var(--bg-hover)]">
+                  <SessionPinGlyph className="size-3" filled={Boolean(activeSurface.pinned)} />
+                  {t(activeSurface.pinned ? 'canvas:panel.unpinNamed' : 'canvas:panel.pinNamed', { title: activeSurface.title })}
+                </button>
+                <button type="button" role="menuitem" onClick={() => { removeSurface(activeSurface.id); setMoreMenuOpen(false) }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-[var(--bg-hover)]">
+                  <X className="size-3" />{t('canvas:panel.closeNamed', { title: activeSurface.title })}
+                </button>
+              </>}
               <button
                 type="button"
                 role="menuitem"
@@ -649,7 +661,38 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
       className="group/canvas relative flex h-full min-h-0 flex-col bg-[var(--bg-base)]"
     >
       {/* Lightweight single-plane switcher fused with panel background */}
-      {showCanvasHeader ? (
+      {activeSurface && surfaces.length === 1 && !isPopoutHost && showCanvasHeader ? (
+        <div data-pi-slot="canvas-document" className="flex h-7 shrink-0 items-center gap-1 px-3 text-[12px] text-foreground-secondary">
+          <button type="button" onClick={() => setMoreMenuOpen(v => !v)} aria-expanded={moreMenuOpen}
+            className="min-w-0 flex-1 truncate text-left hover:text-foreground">{activeSurface.title} ▾</button>
+          {hiddenOtherSessionCount > 0 || showAllSessions ? (
+              <button
+                type="button"
+                onClick={() => setShowAllSessions(!showAllSessions)}
+                title={showAllSessions ? t('canvas:panel.onlyCurrentSession') : t('canvas:panel.showOtherSessions', { count: hiddenOtherSessionCount })}
+                className={cn(
+                  'h-6 rounded-md px-1.5 text-[10.5px] tabular-nums transition-colors',
+                  showAllSessions
+                    ? 'bg-foreground/[0.08] font-medium text-foreground'
+                    : 'text-foreground-secondary/75 hover:bg-foreground/[0.05] hover:text-foreground',
+                )}
+              >
+                {showAllSessions ? t('canvas:panel.all') : `+${hiddenOtherSessionCount}`}
+              </button>
+          ) : null}
+          <button type="button" onClick={createSpatialBoard} aria-label={t('canvas:panel.newSpatialBoard')} className="grid size-6 place-items-center"><Plus className="size-3.5" /></button>
+                <button
+                  type="button"
+                  onClick={() => void openPopoutWindow()}
+                  title={t('canvas:panel.popoutWindow', '弹出独立窗口（支持副屏与置顶）')}
+                  aria-label={t('canvas:panel.popoutWindow', '弹出独立窗口')}
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-foreground-secondary/75 transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                </button>
+          {renderOverflowMenu()}
+        </div>
+      ) : showCanvasHeader ? (
         <div
           data-pi-slot="ai-canvas-tabs"
           className="flex h-9 shrink-0 items-center gap-1 bg-[var(--bg-base)] px-3"
@@ -733,7 +776,7 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
             </button>
           </div>
 
-          {/* Quiet right controls: other-sessions toggle + independent expand + overflow menu */}
+          {/* Window and board actions; only the outer dock controls width. */}
           <div className="flex shrink-0 items-center gap-0.5">
             {hiddenOtherSessionCount > 0 || showAllSessions ? (
               <button
@@ -761,26 +804,7 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
                 >
                   <ExternalLink className="h-3 w-3" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    useUIStore.setState((s) => ({
-                      canvasChatExpand: !s.canvasChatExpand,
-                      browserChatExpand: false,
-                      filesPreviewChatExpand: false,
-                    }))
-                  }
-                  aria-pressed={stageExpand}
-                  title={stageExpand ? t('canvas:panel.exitFullWidth') : t('canvas:panel.fullWidth')}
-                  className={cn(
-                    'flex h-6 w-6 items-center justify-center rounded-md transition-colors',
-                    stageExpand
-                      ? 'bg-foreground/[0.08] text-foreground'
-                      : 'text-foreground-secondary/75 hover:bg-foreground/[0.05] hover:text-foreground',
-                  )}
-                >
-                  <Maximize2 className="h-3 w-3" />
-                </button>
+
               </>
             ) : null}
             {renderOverflowMenu()}

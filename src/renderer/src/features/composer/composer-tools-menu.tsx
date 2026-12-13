@@ -4,14 +4,14 @@ import type { CapabilityId, CapabilityInfo } from '@shared/capabilities'
 import { Clock, Globe, Layers, Monitor, SlidersHorizontal, Sparkles, type AppIconComponent } from '@renderer/components/icons'
 import { Switch } from '@renderer/components/ui/switch'
 import { ipcClient } from '@renderer/lib/ipc-client'
-import { useBrowserStore } from '@renderer/features/browser/browser-store'
+
 import {
   capabilityKey,
   loadSessionCapabilities,
   onCapabilityKeyChange,
   setSessionCapability,
   useSessionCapabilitiesStore,
-  withAutoBrowserCapability,
+  setBrowserControl,
 } from '@renderer/lib/session-capabilities'
 import { cn } from '@renderer/lib/utils'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -95,13 +95,10 @@ function formatTokens(n: number): string {
 type BrowserMode = 'off' | 'builtin' | 'chrome'
 
 /** Which browser the agent drives in this conversation: none, the built-in panel, or the user's Chrome. */
-function BrowserModeRow({ builtin, chrome, enabled, sessionFile }: { builtin: CapabilityInfo; chrome?: CapabilityInfo; enabled: CapabilityId[]; sessionFile: string | null }) {
+export function BrowserModeRow({ builtin, chrome, enabled, sessionFile }: { builtin: CapabilityInfo; chrome?: CapabilityInfo; enabled: CapabilityId[]; sessionFile: string | null }) {
   const { t } = useTranslation()
   const mode: BrowserMode = enabled.includes('chrome') ? 'chrome' : enabled.includes('browser') ? 'builtin' : 'off'
-  const pick = (next: BrowserMode) => {
-    setSessionCapability(sessionFile, 'browser', next === 'builtin')
-    setSessionCapability(sessionFile, 'chrome', next === 'chrome')
-  }
+  const pick = (next: BrowserMode) => setBrowserControl(sessionFile, next)
   const options: { id: BrowserMode; info?: CapabilityInfo }[] = [{ id: 'off' }, { id: 'builtin', info: builtin }, { id: 'chrome', info: chrome }]
   const active = mode === 'chrome' ? chrome : mode === 'builtin' ? builtin : undefined
   const unavailable = options.filter((o) => o.info && !o.info.available)
@@ -147,10 +144,7 @@ export function ComposerToolsMenu({ disabled, running }: { disabled?: boolean; r
   const { t } = useTranslation()
   const sessionFile = useUIStore((s) => s.historySessionFile)
   const key = capabilityKey(sessionFile)
-  const storedEnabled = useSessionCapabilitiesStore((s) => s.byKey[key]) ?? EMPTY
-  // Subscribe to browser tabs so auto-mounted browser capability reflects in the badge and menu.
-  useBrowserStore((s) => s.tabs)
-  const enabled = withAutoBrowserCapability(storedEnabled, key)
+  const enabled = useSessionCapabilitiesStore((s) => s.byKey[key]) ?? EMPTY
   const [open, setOpen] = useState(false)
   const [catalog, setCatalog] = useState<CapabilityInfo[] | null>(catalogCache)
   const prevKey = useRef(key)

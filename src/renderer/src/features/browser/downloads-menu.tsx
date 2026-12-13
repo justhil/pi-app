@@ -82,7 +82,7 @@ function DownloadRow({ d }: { d: BrowserDownloadInfo }) {
 }
 
 /** Always-accessible download menu with persisted history & open-folder action. */
-export function DownloadsMenu({ buttonClass }: { buttonClass: string }) {
+export function DownloadsMenu({ buttonClass, inline }: { buttonClass: string; inline?: boolean }) {
   const { t } = useTranslation('browser')
   const downloads = useBrowserStore((s) => s.downloads)
   const [open, setOpen] = useState(false)
@@ -102,18 +102,19 @@ export function DownloadsMenu({ buttonClass }: { buttonClass: string }) {
         onClick={() => setOpen((o) => !o)}
       >
         <CloudDownload className="h-3.5 w-3.5" />
+        {inline && t('downloads.title')}
         {active > 0 ? (
           <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
         ) : null}
       </button>
       {open ? (
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden />
+          {!inline && <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden />}
           <div
             role="menu"
             data-browser-overlay=""
             aria-label={t('downloads.title')}
-            className="absolute right-0 top-8 z-50 w-[300px] rounded-lg border border-border/60 bg-popover p-1.5 text-popover-foreground shadow-lg"
+            className={inline ? 'rounded-md bg-[var(--bg-1)] py-1' : "absolute right-0 top-8 z-50 w-[300px] rounded-lg border border-border/60 bg-popover p-1.5 text-popover-foreground shadow-lg"}
           >
             <div className="flex items-center gap-1 px-2 pb-1.5 pt-0.5 text-[11px] text-muted-foreground">
               <span className="flex-1 font-medium text-foreground">{t('downloads.title')}</span>
