@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   PROVIDER_PRESETS,
   clonePresetConfig,
+  guessPresetForProvider,
   isBuiltInSdkProviderId,
   validateProviderKey,
 } from './model-provider-presets'
@@ -28,6 +29,15 @@ describe('Zero-pollution model channel presets, creation & rename', () => {
       expect(cloned.baseUrl).not.toBe('https://your-proxy.example.com/v1')
       expect(cloned.apiKey).not.toBe('$MY_API_KEY')
     }
+  })
+
+  it('recognises an Atlara endpoint as the Atlara preset', () => {
+    const preset = guessPresetForProvider('my-atlara', {
+      baseUrl: 'https://api.atlara.ai/v1',
+      api: 'openai-completions',
+    })
+    expect(preset?.id).toBe('atlara')
+    expect(preset?.config.baseUrl).toBe('https://api.atlara.ai/v1')
   })
 
   it('validates custom provider IDs and detects built-in Pi SDK provider collisions', () => {

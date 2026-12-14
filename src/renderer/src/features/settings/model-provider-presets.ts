@@ -16,6 +16,7 @@ export type ProviderPresetId =
   | 'siliconflow'
   | 'groq'
   | 'atlascloud'
+  | 'atlara'
   | 'ollama'
 
 export type ProviderPresetCategory = 'official' | 'relay' | 'local'
@@ -324,6 +325,21 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     },
   },
   {
+    id: 'atlara',
+    category: 'relay',
+    label: 'Atlara',
+    tagline: 'OpenAI-compatible',
+    taglineKey: 'settings:models.presetTaglines.openaiCompatible',
+    aliases: ['local-first', 'open models'],
+    defaultKey: 'atlara-custom',
+    apiKeyPlaceholder: '$ATLARA_API_KEY',
+    accentClass: 'bg-blue-600',
+    config: {
+      baseUrl: 'https://api.atlara.ai/v1',
+      api: 'openai-completions',
+    },
+  },
+  {
     id: 'ollama',
     category: 'local',
     label: 'Ollama',
@@ -362,6 +378,7 @@ export function guessPresetForProvider(
   if (url.includes('openrouter')) return PROVIDER_PRESETS.find((p) => p.id === 'openrouter')
   if (url.includes('siliconflow')) return PROVIDER_PRESETS.find((p) => p.id === 'siliconflow')
   if (url.includes('atlascloud')) return PROVIDER_PRESETS.find((p) => p.id === 'atlascloud')
+  if (url.includes('atlara')) return PROVIDER_PRESETS.find((p) => p.id === 'atlara')
   if (url.includes('moonshot')) return PROVIDER_PRESETS.find((p) => p.id === 'moonshot')
   if (url.includes('zhipu') || url.includes('bigmodel')) return PROVIDER_PRESETS.find((p) => p.id === 'zhipu')
   if (url.includes('dashscope') || url.includes('aliyuncs')) return PROVIDER_PRESETS.find((p) => p.id === 'qwen')
