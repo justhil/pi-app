@@ -357,10 +357,10 @@ test.describe('built-in browser panel', () => {
         await expect(images).toHaveCount(i, { timeout: 6000 })
         await expect.poll(() => images.evaluateAll(nodes => nodes.every(n => n instanceof HTMLImageElement && n.naturalWidth > 0))).toBe(true)
         if (i === 1) {
-          await expect.poll(() => window.evaluate(() => {
-            const state = JSON.parse(localStorage.getItem('pi-desktop:canvas-state-v1') || '{}').state
-            return state?.surfaces[0]?.payload?.filePath
-          })).toMatch(/.canvas.json$/)
+          await expect.poll(() => window.evaluate(async () => {
+            const res = await window.piDesktop.invoke<{ surfaces?: Array<{ payload?: { filePath?: string } }> }>('ipc:canvas.hub.hydrate', {})
+            return res?.surfaces?.[0]?.payload?.filePath
+          })).toMatch(/\.canvas\.json$/)
           await window.locator('[data-panel-tab="browser"] [role="tab"]').click()
           await expect.poll(async () => (await viewState(app))[0].visible).toBe(true)
         }

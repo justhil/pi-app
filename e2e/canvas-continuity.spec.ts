@@ -230,7 +230,9 @@ test('a replaced external image is previewed separately without rewriting the ol
   const file = join(app.project, 'reference.png')
   const width = (path: string) => readFile(path).then(file => file.readUInt32BE(16))
   try {
-    await copyFile('build/icon.png', file)
+    const sharpMod = await import('sharp')
+    const sharp = sharpMod.default ?? sharpMod
+    await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 24, g: 112, b: 224, alpha: 1 } } }).png().toFile(file)
     await enable(win)
     await app.send('review revisions')
     const rendered = panel(win).locator('[data-board-node-id="reference"] img').first()
