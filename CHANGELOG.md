@@ -4,6 +4,56 @@
 
 ## [Unreleased]
 
+## [0.8.4] — 2026-12-15
+
+[v0.8.3 → v0.8.4](https://github.com/justhil/pi-app/compare/v0.8.3...v0.8.4)：画布新增三维、电路与 CAD 审查视口及实时任务窗口投射，保留同一成果的各次交付版本并支持误删恢复，同时升级 Android 端文档阅读、图表与桌面小组件。
+
+### 新增
+
+- **三维、电路与 CAD 只读审查视口**：在画布直接打开或由 AI 投射 `.pi-review` 快照，可旋转、分解、隔离零件和两点测距查看 Blender 场景与多件 STL 装配体，或联查 KiCad、立创 EDA 原理图与 PCB（点击元件或网络在原理图、版图和对象表间同步高亮定位）。展开视口后可锁定观察帧手写批注，并将截图与所选对象一并引用回对话
+- **任务窗口与 Blender 实时视口（Windows）**：在输入框工具菜单开启「自主投射任务窗口」后，AI 可将本轮任务新启动的唯一应用窗口或后台 Blender 建模与动画画面只读投射到画布；也可在画布菜单手动选择本机已打开的窗口观看。实时画面仅留在本机，不录音、不缓存历史帧，也不向模型发送画面像素
+- **Android 桌面小组件与外部隐私开关**：手机桌面新增 pi Remote 小组件，提供进入收件箱与直达画布列表两个快捷入口，并优先展示当前待回答（含子任务提问）与运行中的任务；断线时标明上次同步状态。可在设置中隐藏桌面小组件与系统通知上的会话标题和项目名
+- **Android 长文档选页、图表与差异阅读**：支持为本地长 PDF 按目录或关键词选页导入画布并离线撤销、重做；补齐雷达图、环形进度、漏斗图、散点图、跨多年份的甘特图、千行分页排序与冻结首列表格、带跳转分支的多选题，以及长文本单处增删对比和统一大图缩放查看器
+
+### 使用变化
+
+- **画布单标签多版本与并排对比**：同一成果连续交付现在归入同一标签并保留各次正式版本，不再覆盖此前的卡片排版、手写笔迹和聊天引用。可随时切换旧版，或在宽栏并排、窄栏切换对比任意两版；正在书写、回看旧版、展开对比或手动切到其他标签时，新结果只提示「有新版」而不会抢走当前画面
+- **关闭只收起，删除可跨重启恢复**：点标签上的 `×`、鼠标中键或执行批量关闭现在仅将画布收起，关掉最后一个标签后仍可从「本会话画布」重开。明确删除的内容移入「最近删除」，重启后仍可连同各版本、笔迹与托管附件恢复；正式版本与最近删除均不按时间或数量自动清理，永久清理前会先预览涉及版本、共享附件与预计释放空间
+- **画板与内嵌视口的手势边界**：未激活内嵌视口时滚轮缩放外层画板；点击或按 `Tab` 进入图纸、三维模型或表格后，滚轮与拖拽仅作用于该视口且滚到边界不穿透。中键拖动、`Ctrl` 加左拖或按住空格左拖始终平移整张画板；落第一笔批注即固定当前视角，`Esc` 每次只退一级（内部操作 → 展开视口 → 版本对比）
+- **画布主动调用与默认上下文开销**：桌面端开启「AI 画布投射」主开关即可导出离线三维、电路与 CAD 快照并按视觉产出类型主动投射，无需每次再打开实时窗口捕捉子开关。精简了工具声明与默认摘要回执，日常展示只需一次提交，模型不再为计算摆放坐标而反复读板或请求截图
+- **Android 跨端防冲突与防误发**：手机离线书写期间若电脑已交付新版，重连后会保留未同步修改并支持另存为独立画布副本；画布提问在发送前核对物理版本，失效目标自动退回队列和输入框继续编辑。跨端使用建议将 pi Desktop 与 pi Remote 同步更新到 0.8.4。代码审查与文件批注改为先插入输入框草稿，不再从审阅页直接发送
+
+### 优化与修复
+
+- **大文件流式加载与预览上限**：桌面端超过 2 MiB 的图片自动走 `pi-canvas-media://` 原生流式读取，不再经主进程转 Base64 传输；托管素材上限提升至 128 MiB、剪贴板图片至 64 MiB、HTML/SVG 文本卡片至 32 MiB、`.pi-review` 审查快照至 192 MiB（Blender 导出遇到超大贴图时自动在内存中降采样并压缩，不改动原 `.blend` 文件）。桌面超 16 MiB 的原图同步到手机时自动转码高清 WebP 预览，并将超限错误与文件损坏提示明确分开
+- **书写性能、历史引用与移动端稳定性**：优化千笔手写画板与多版本目录的加载和落盘耗时；同名源文件重新导出或移走后，聊天中的历史引用仍可回到当时的审查版本。修复手机端关闭弹层后快速连点误触发送键、短横屏软键盘挤压待办编辑框、从设置添加小组件后点「画布」被旧面板遮挡、应用内切换语言后画布提示未即时刷新，以及 Android 9（API 28）设备检测外接手写笔时的兼容问题
+
+---
+
+### English
+
+[v0.8.3 → v0.8.4](https://github.com/justhil/pi-app/compare/v0.8.3...v0.8.4): Review 3D, circuit and CAD snapshots or live task windows on the canvas, keep and compare every delivered version of a board, and catch up from Android with upgraded readers, charts and a home-screen widget.
+
+#### New
+
+- **Read-only 3D, circuit and CAD review viewports**: Open or let AI present `.pi-review` snapshots directly on a board. Orbit, explode, isolate parts and measure point-to-point distances across Blender scenes and multi-part STL assemblies, or cross-probe KiCad and EasyEDA Pro schematics and PCBs with synchronized highlighting across drawings and object tables. Expand a view to lock the frame for handwriting and quote the view with its selected object back into chat
+- **Live task-window and Blender viewports (Windows)**: Enable **Autonomous task-window projection** in the composer tools menu to let AI project a unique window launched in the current turn or an offscreen Blender viewport onto the board, or pick an open local window manually from the canvas menu. Live frames stay local—never recorded, cached in history or sent to the model
+- **Android home-screen widget and privacy toggle**: Added a pi Remote home-screen widget with direct shortcuts to the inbox and canvas list, surfacing the top two tasks that need input (including sub-agent questions) or are currently running, with offline cache status indicators. Turn on external name masking in settings to hide session and project titles on the home screen and in system notifications
+- **Android PDF page selection, charts and diff readers**: Import selected page ranges from long local PDFs by table of contents or search with offline undo and redo. Added radar, radial progress, funnel and scatter charts, multi-year Gantt schedules, paginated thousand-row tables with a pinned first column, branching multi-select quizzes, single-edit diffs across large text files and a unified full-screen image viewer
+
+#### What changed
+
+- **Versioned boards and side-by-side comparison**: Repeated deliveries of the same artifact now stay under a single tab and retain every formal version instead of overwriting your card layout, ink or chat references. Revisit any earlier version or compare two versions side by side (or toggle in a narrow panel). New deliveries show an update cue without stealing focus while you are writing, comparing, reading an older version or viewing another tab
+- **Closing hides tabs; deleted boards recover across restarts**: Clicking `×`, middle-clicking or batch-closing tabs now hides boards instead of discarding them—even after closing the last tab, reopen them from **Session canvases**. Deleted items move to **Recently deleted** and remain recoverable with their versions, ink and managed assets across restarts. Versions and deleted items never auto-expire; permanent cleanup previews affected versions, shared assets and reclaimable space first
+- **Layered board and embedded-viewport gestures**: Scrolling over an inactive viewport zooms the outer board; click or press `Tab` to enter a drawing, 3D model or table so wheel and drag stay inside that viewport without scrolling through at the boundary. Middle-drag, `Ctrl` + drag and `Space` + drag always pan the board. The first annotation stroke locks the current frame, and `Esc` backs out one level at a time (inner action → expanded view → comparison)
+- **Proactive canvas prompts and leaner default context**: Turning on **AI Canvas** on desktop now includes headless 3D, circuit and CAD snapshot export commands and clear visual-deliverable triggers without requiring the live window-capture sub-switch. Trimmed tool schemas and default summary receipts so routine deliveries finish in one call without extra board reads or layout screenshots
+- **Android conflict recovery and draft-first reviews**: If the desktop advances to a new board version while you are writing offline on Android, reconnecting preserves your unsent edits so you can save them as a separate board copy, and canvas questions verify the physical board version before sending—returning stale targets to the queue and composer for editing. Update both pi Desktop and pi Remote to 0.8.4 for shared boards. Code review and file annotations now insert into the composer draft instead of sending immediately
+
+#### Improvements & fixes
+
+- **Streaming large images and raised preview budgets**: Desktop images over 2 MiB now stream directly over `pi-canvas-media://` instead of Base64 IPC transfers. Raised desktop limits to 128 MiB for managed assets, 64 MiB for clipboard images, 32 MiB for HTML/SVG text cards and 192 MiB for `.pi-review` snapshots (Blender exports automatically downscale oversized textures in memory without modifying source `.blend` files). Desktop images over 16 MiB automatically transcode to WebP previews when syncing to Android, and size-limit messages are now separated from corrupt-file errors
+- **Ink performance, historic quotes and Android stability**: Faster loading and saving for thousand-stroke boards and multi-version catalogs; chat references still open the exact reviewed revision after same-path source files are re-exported or moved. Fixed rapid double-tap accidental sends after closing sheets on Android, landscape soft-keyboard clipping in the todo editor, stale settings sheets covering widget canvas launches, in-app language switches not refreshing canvas toasts immediately and external stylus detection on Android 9 (API 28)
+
 ## [0.8.3] — 2026-12-13
 
 [v0.8.2 → v0.8.3](https://github.com/justhil/pi-app/compare/v0.8.2...v0.8.3)：空间画板支持手写和跨端同步，输入框新增提示词润色，对话中的引用可保留发送时的快照。
