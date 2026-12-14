@@ -30,13 +30,16 @@ describe('Main tray lifecycle contract', () => {
     )
   })
 
-  it('waits for the same worker flush when quit arrives after the last window closes', async () => {
+  it('waits for one worker and board flush when quit arrives after the last window closes', async () => {
     const handlers = new Map()
     const exits = []
     let stopCalls = 0
     let referenceCloseCalls = 0
     let finishStop
     const stopping = new Promise((resolve) => { finishStop = resolve })
+    let flushCalls = 0
+    let finishFlush
+    const flushing = new Promise((resolve) => { finishFlush = resolve })
     const app = {
       on: (event, handler) => handlers.set(event, handler),
       quit: () => handlers.get('before-quit')({ preventDefault() {} }),
@@ -53,6 +56,7 @@ describe('Main tray lifecycle contract', () => {
       guardAppQuit: () => true,
       destroyAppTray() {},
       workerManager: { stop: () => { stopCalls += 1; return stopping } },
+      canvasHub: { flushAll: () => { flushCalls += 1; return flushing } },
       sessionPreviewProcess: { stop() {} },
       workbenchReferences: { close() { referenceCloseCalls += 1 } },
       disposeCompletionNotifications() {},
@@ -70,8 +74,15 @@ describe('Main tray lifecycle contract', () => {
     assert.equal(referenceCloseCalls, 0, 'the reference index stays writable until worker flush')
     assert.deepEqual(exits, [])
 
+    assert.equal(flushCalls, 0, 'worker edits must settle before the last board write')
     finishStop()
     await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(flushCalls, 1)
+    assert.equal(referenceCloseCalls, 0)
+    assert.deepEqual(exits, [], 'quit must not interrupt an in-flight board write')
+    finishFlush()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(flushCalls, 1)
     assert.equal(referenceCloseCalls, 1)
     assert.ok(exits.length > 0, 'app exits after the shared shutdown completes')
     assert.ok(exits.every((code) => code === 0))

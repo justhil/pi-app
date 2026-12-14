@@ -22,6 +22,7 @@ import {
 import { notifyForegroundChanged } from './completion-notification-events'
 import { disposeCompletionDelivery, focusCompletionNotificationHost } from './completion-notification-delivery'
 import { isCompletionNotificationShortcut } from './completion-notification-shortcut'
+import { canvasHub } from './canvas/canvas-hub'
 import { installCanvasMediaProtocol, registerCanvasMediaScheme } from './canvas/media-protocol'
 
 registerCanvasMediaScheme()
@@ -205,6 +206,9 @@ async function performGracefulShutdown(): Promise<void> {
   } catch (error) {
     console.error('[Main] graceful worker stop failed:', error)
   } finally {
+    await canvasHub.flushAll().catch((error) => {
+      console.error('[Main] canvas flush failed:', error)
+    })
     sessionPreviewProcess.stop()
     disposeCompletionNotifications()
     shutdownTerminals()

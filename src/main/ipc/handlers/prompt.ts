@@ -1,3 +1,4 @@
+import type { IpcMainInvokeEvent } from 'electron'
 import { workerManager } from '../../worker-manager'
 import { workbenchReferences } from '../../workbench-reference-index'
 import { ensureWorkerSessionBound } from '../../session-bind-state'
@@ -15,10 +16,12 @@ import {
 } from '../../agent-purge-service'
 import { bumpPromptAbortEpoch, getPromptAbortEpoch } from '../../prompt-abort-epoch'
 import { noteBrowserTarget } from '../../browser/targets'
+import { windowTasks } from '../../canvas/window-task'
+import { canvasResource } from '../../canvas/canvas-resources'
 import { remoteTap } from '../../remote/tap'
 
 /** Matches the composer's paste limit, so a re-read can never return more than was written. */
-const CLIPBOARD_READ_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+const CLIPBOARD_READ_IMAGE_MAX_BYTES = 64 * 1024 * 1024
 
 export function registerPromptHandlers(): void {
   const bindBeforePrompt = async (sessionFile?: string) => {
@@ -60,6 +63,7 @@ export function registerPromptHandlers(): void {
       }
     },
     allowNewPurgeLock = false,
+    event?: IpcMainInvokeEvent,
   ) => {
     if (allowNewPurgeLock && req.agentPurge?.enabled && req.sessionFile) {
       maybeLockPurgedSessionOnSend(req.sessionFile, req.agentPurge)
@@ -69,17 +73,21 @@ export function registerPromptHandlers(): void {
     // Tabs are browsing state, not consent. Keep an explicit [] authoritative on every dispatch.
     const caps = req.capabilities ?? []
     noteBrowserTarget(req.sessionFile, caps)
+    const permit = caps.includes('canvas') && event && event.senderFrame === event.sender.mainFrame
+      ? windowTasks.permit(req.sessionFile, event.sender.id) : undefined
+    const scriptsDir = caps.includes('canvas') ? canvasResource('scripts') : undefined
     await workerManager.setCapabilities(
-      capabilitySectionMap(caps),
+      capabilitySectionMap(caps, permit ? scriptsDir : undefined, { staticScripts: scriptsDir }),
       capabilityToolFamilies(caps),
       req.sessionFile,
       activePurge,
     )
+    return permit
   }
 
-  registerHandler('ipc:capabilities.catalog', async () => ({ capabilities: capabilityCatalog() }))
+  registerHandler('ipc:capabilities.catalog', async () => ({ capabilities: capabilityCatalog(canvasResource('scripts')) }))
 
-  registerHandlerWithSchema('ipc:prompt.send', promptTextSchema, async (req) => {
+  registerHandlerWithSchema('ipc:prompt.send', promptTextSchema, async (req, event) => {
     const abortEpochAtEntry = getPromptAbortEpoch(req.sessionFile)
     const purgeExisted = !!(req.sessionFile && getActivePurgeForSession(req.sessionFile))
     // Check and lock Agent Purge BEFORE bindBeforePrompt creates/touches the session transcript
@@ -101,7 +109,7 @@ export function registerPromptHandlers(): void {
         modelFallbackMessage: bind?.modelFallbackMessage,
       }
     }
-    await applyCapabilities(req, true)
+    const permit = await applyCapabilities(req, true, event)
     if (isCancelledBeforeDispatch()) {
       if (!purgeExisted && req.agentPurge?.enabled && req.sessionFile && !sessionFileHasPriorTurns(req.sessionFile)) {
         removePurgedSession(req.sessionFile)
@@ -114,7 +122,9 @@ export function registerPromptHandlers(): void {
         modelFallbackMessage: bind?.modelFallbackMessage,
       }
     }
-    await workbenchReferences.dispatch(req, () => workerManager.sendPrompt(req.text, req.sessionFile))
+    await workbenchReferences.dispatch(req, () => permit
+      ? workerManager.sendPrompt(req.text, req.sessionFile, permit)
+      : workerManager.sendPrompt(req.text, req.sessionFile))
     const activePurge = getActivePurgeForSession(req.sessionFile)
     if (!purgeExisted && activePurge && req.sessionFile) {
       remoteTap.settingsChanged('purge', req.sessionFile)
@@ -169,7 +179,7 @@ export function registerPromptHandlers(): void {
     return { ok: true as const, text: file.bytes.toString('utf8') }
   })
 
-  registerHandlerWithSchema('ipc:prompt.steer', promptTextSchema, async (req) => {
+  registerHandlerWithSchema('ipc:prompt.steer', promptTextSchema, async (req, event) => {
     const abortEpochAtEntry = getPromptAbortEpoch(req.sessionFile)
     const bind = await bindBeforePrompt(req.sessionFile)
     if (req.sessionFile && getPromptAbortEpoch(req.sessionFile) !== abortEpochAtEntry) {
@@ -181,7 +191,7 @@ export function registerPromptHandlers(): void {
         modelFallbackMessage: bind?.modelFallbackMessage,
       }
     }
-    await applyCapabilities(req)
+    await applyCapabilities(req, false, event)
     await workbenchReferences.dispatch(req, () => workerManager.steer(req.text, req.sessionFile))
     return {
       steered: true,
@@ -191,7 +201,7 @@ export function registerPromptHandlers(): void {
     }
   })
 
-  registerHandlerWithSchema('ipc:prompt.followUp', promptTextSchema, async (req) => {
+  registerHandlerWithSchema('ipc:prompt.followUp', promptTextSchema, async (req, event) => {
     const abortEpochAtEntry = getPromptAbortEpoch(req.sessionFile)
     const bind = await bindBeforePrompt(req.sessionFile)
     if (req.sessionFile && getPromptAbortEpoch(req.sessionFile) !== abortEpochAtEntry) {
@@ -203,7 +213,7 @@ export function registerPromptHandlers(): void {
         modelFallbackMessage: bind?.modelFallbackMessage,
       }
     }
-    await applyCapabilities(req)
+    await applyCapabilities(req, false, event)
     await workbenchReferences.dispatch(req, () => workerManager.followUp(req.text, req.sessionFile))
     return {
       messageId: `msg-${Date.now()}`,

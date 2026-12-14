@@ -1,18 +1,53 @@
-import type { CanvasBoardEdge, CanvasBoardNode, CanvasInkStroke } from '@shared/canvas-types'
+import type { CanvasBoardEdge, CanvasBoardNode, CanvasBoardPageFrame, CanvasBoardPayload, CanvasInkStroke } from '@shared/canvas-types'
 
 export interface BoardSnapshot {
   nodes: CanvasBoardNode[]
   edges: CanvasBoardEdge[]
   strokes: CanvasInkStroke[]
+  pages?: CanvasBoardPageFrame[]
 }
 
 const DEFAULT_MAX_HISTORY = 60
 
-function cloneSnapshot(snap: BoardSnapshot): BoardSnapshot {
-  if (typeof structuredClone === 'function') {
-    return structuredClone(snap)
+/** Only published reducer states (never live pointer buffers) cross this boundary. */
+export function boardSnapshot(payload: CanvasBoardPayload): BoardSnapshot {
+  return { nodes: payload.nodes, edges: payload.edges ?? [], strokes: payload.strokes ?? [], pages: payload.pages ?? [] }
+}
+
+interface Entry {
+  target: BoardSnapshot
+  from?: BoardSnapshot
+}
+
+// Restore only the entities our gesture changed. The live version wins if the
+// same entity has subsequently been edited elsewhere. IPC may have cloned it.
+function restore<T extends { id: string }>(target: T[], from: T[], live: T[]): T[] {
+  if (from === live) return target
+  if (from === target) return live
+  const old = new Map(from.map(item => [item.id, item]))
+  const now = new Map(live.map(item => [item.id, item]))
+  const equal = (a?: T, b?: T) => a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b))
+  const result: T[] = []
+  for (const item of target) {
+    const prev = old.get(item.id), current = now.get(item.id)
+    if (prev !== item && equal(prev, current)) result.push(item)
+    else if (current) result.push(current)
+    now.delete(item.id)
   }
-  return JSON.parse(JSON.stringify(snap)) as BoardSnapshot
+  for (const item of now.values()) if (!equal(old.get(item.id), item)) result.push(item)
+  return result
+}
+
+function transfer(entry: Entry, live: BoardSnapshot, reverse: Entry[]): BoardSnapshot {
+  const { target, from } = entry
+  const result = from ? {
+    nodes: restore(target.nodes, from.nodes, live.nodes),
+    edges: restore(target.edges, from.edges, live.edges),
+    strokes: restore(target.strokes, from.strokes, live.strokes),
+    pages: restore(target.pages ?? [], from.pages ?? [], live.pages ?? []),
+  } : target
+  reverse.push({ target: live, from: result })
+  return result
 }
 
 /**
@@ -20,8 +55,8 @@ function cloneSnapshot(snap: BoardSnapshot): BoardSnapshot {
  * handwriting, card layout, and edge edits cleanly without touching the Composer undo stack.
  */
 export class BoardHistoryStack {
-  private past: BoardSnapshot[] = []
-  private future: BoardSnapshot[] = []
+  private past: Entry[] = []
+  private future: Entry[] = []
   private readonly maxSteps: number
 
   constructor(maxSteps = DEFAULT_MAX_HISTORY) {
@@ -29,25 +64,36 @@ export class BoardHistoryStack {
   }
 
   push(before: BoardSnapshot): void {
-    this.past.push(cloneSnapshot(before))
+    this.past.push({ target: before })
     if (this.past.length > this.maxSteps) {
       this.past.splice(0, this.past.length - this.maxSteps)
     }
     this.future = []
   }
 
+  /** Seal the transaction at local publication, before any peer can acknowledge it. */
+  commit(after: BoardSnapshot, movedPageId?: string): void {
+    const entry = this.past.at(-1)
+    if (!entry || this.future.length) return
+    // A drag spans many publications. Never absorb peer edits between its moves.
+    if (movedPageId) {
+      const moved = after.pages?.find(page => page.id === movedPageId)
+      if (moved) entry.from = { ...entry.target, pages: entry.target.pages?.map(page => page.id === movedPageId ? moved : page) }
+    } else {
+      entry.from ??= after
+    }
+  }
+
   undo(current: BoardSnapshot): BoardSnapshot | null {
     const prev = this.past.pop()
     if (!prev) return null
-    this.future.push(cloneSnapshot(current))
-    return cloneSnapshot(prev)
+    return transfer(prev, current, this.future)
   }
 
   redo(current: BoardSnapshot): BoardSnapshot | null {
     const next = this.future.pop()
     if (!next) return null
-    this.past.push(cloneSnapshot(current))
-    return cloneSnapshot(next)
+    return transfer(next, current, this.past)
   }
 
   canUndo(): boolean {

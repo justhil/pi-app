@@ -51,7 +51,7 @@ describe('Adaptive Link Engine: resumable chunked transfers, priority interleave
       devices: [],
       projects: [tempWorkspace],
     })
-    hub = new CanvasHub({ persistToDisk: false, broadcastToElectron: () => {} })
+    hub = new CanvasHub({ sessionsRoot: join(tempWorkspace, 'sessions'), persistToDisk: false, broadcastToElectron: () => {} })
     host.canvasHub = hub
     sessionKey = host.addSession(tempWorkspace, '弱网不断连测试', [{ user: '测试', answer: '就绪' }])
     gw = new RemoteGateway(host)
@@ -176,6 +176,11 @@ describe('Adaptive Link Engine: resumable chunked transfers, priority interleave
       if (dl.eof) break
     }
     expect(Buffer.concat(downloadedParts).equals(payload)).toBe(true)
+    const partial = { target: 'canvasAsset' as const, sessionKey, path: savedPath, maxBytes: 48 * 1024 }
+    expect((await phone2.call('transfer.downloadChunk', { ...partial, offset: 0 })).eof).toBe(false)
+    await phone2.call('canvas.close', { sessionKey, boardId: 'roam-board' })
+    await expect(phone2.call('transfer.downloadChunk', { ...partial, offset: partial.maxBytes })).rejects.toThrow()
+    await expect(phone2.call('canvas.asset.get', { sessionKey, path: savedPath })).rejects.toThrow()
   })
 
   it('dynamically adjusts link tier via link.configure / ping telemetry and sheds ephemeral nib frames in Tier 3 Survival while preserving committed strokes', async () => {

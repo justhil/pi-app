@@ -1,12 +1,40 @@
-import { createHash } from 'node:crypto'
-import { copyFile, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { CanvasBoardPayload } from '@shared/canvas-types'
 import { normalizeSessionFileKey } from '@shared/session-file-key'
 import { isWslWindowsPath } from '@shared/wsl-path'
 
-export const MAX_CANVAS_ASSET_BYTES = 24 * 1024 * 1024
+export const MAX_CANVAS_ASSET_BYTES = 128 * 1024 * 1024
+
+/**
+ * Downscale/transcode oversized desktop raster assets (> remote wire budget, e.g. 16 MiB 4K/8K PNGs)
+ * to WebP on the fly for mobile peers, while keeping the lossless desktop asset untouched on disk.
+ */
+export async function prepareSharedCanvasAssetBytes(
+  loaded: { bytes: Uint8Array; mime: string },
+  maxBytes: number,
+): Promise<{ bytes: Uint8Array; mime: string }> {
+  if (loaded.bytes.byteLength <= maxBytes) return loaded
+  if (!/^image\/(?:png|jpe?g|webp|bmp|avif)$/i.test(loaded.mime)) {
+    throw new Error('asset_too_large')
+  }
+  const sharpMod = await import('sharp')
+  const sharp = sharpMod.default ?? sharpMod
+  const src = Buffer.from(loaded.bytes.buffer, loaded.bytes.byteOffset, loaded.bytes.byteLength)
+  for (const [dim, quality] of [[4096, 84], [2560, 76], [1920, 68]] as const) {
+    const out = await sharp(src, { limitInputPixels: 268_435_456 })
+      .rotate()
+      .resize({ width: dim, height: dim, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality })
+      .toBuffer()
+    if (out.byteLength <= maxBytes) {
+      return { bytes: out, mime: 'image/webp' }
+    }
+  }
+  throw new Error('asset_too_large')
+}
 export const CANVAS_ASSET_URI_PREFIX = 'canvas-asset://'
 
 export function getCanvasSessionsRoot(overrideRoot?: string): string {
@@ -84,7 +112,7 @@ export function parseCanvasAssetUri(raw: string): { scope: string; fileName: str
   const scope = rest.slice(0, slashIdx)
   const fileName = rest.slice(slashIdx + 1)
   if (!/^[a-z0-9_-]{1,64}$/i.test(scope)) return null
-  if (!fileName || fileName.includes('/') || fileName.includes('\\') || fileName === '.' || fileName === '..' || fileName.includes('..')) {
+  if (!fileName || /[\\/:\0]/.test(fileName) || fileName === '.' || fileName.includes('..')) {
     return null
   }
   return { scope, fileName }
@@ -94,10 +122,96 @@ export function formatCanvasAssetUri(scope: string, fileName: string): string {
   return `${CANVAS_ASSET_URI_PREFIX}${scope}/${fileName}`
 }
 
+// Uploaded bytes may briefly precede their first patch. A closed or retired
+// board must not leave its assets readable through an old mobile URI.
+const pendingUploads = new Map<string, { expires: number; shared: boolean }>()
+
+export function managedAssetFile(uri: string, sessionsRoot?: string): string | null {
+  const parsed = parseCanvasAssetUri(uri)
+  return parsed ? join(getCanvasSessionsRoot(sessionsRoot), parsed.scope, 'assets', parsed.fileName) : null
+}
+
+export function isPendingCanvasUpload(uri: string, sessionsRoot?: string, shared = false): boolean {
+  const path = managedAssetFile(uri, sessionsRoot)
+  const pending = path && pendingUploads.get(path)
+  if (!pending) return false
+  if (pending.expires > Date.now()) return !shared || pending.shared
+  pendingUploads.delete(path)
+  return false
+}
+
+export function consumeCanvasUploads(refs: Iterable<string>, sessionsRoot?: string): void {
+  for (const uri of refs) {
+    const path = managedAssetFile(uri, sessionsRoot)
+    if (path) pendingUploads.delete(path)
+  }
+}
+
+export class CanvasUploadRequired extends Error {
+  constructor(missing: ReadonlySet<string>) {
+    // Echo only the content-id prefixes in the proposed edit, never local paths.
+    super(`canvas_upload_required:${[...missing].join(',')}`)
+  }
+}
+
+/**
+ * An inverse edit may reattach a reference just removed by the same connection.
+ * These receipts never permit reads or board creation. The instance changes on
+ * close/reopen and version replacement. A new attachment by any editor consumes
+ * the receipt, even if a different editor removes the same image again later.
+ */
+export class CanvasAssetUndo {
+  private readonly removed = new Map<string, string>()
+
+  mayRestore(board: string, instance: number, ref: string, clientId: string): boolean {
+    return this.removed.get(JSON.stringify([board, instance, ref])) === clientId
+  }
+
+  changed(
+    board: string, instance: number, before: ReadonlySet<string>, after: ReadonlySet<string>, clientId?: string,
+  ): void {
+    if (this.removed.size > 0) {
+      for (const ref of after) {
+        if (isCanvasAssetUri(ref)) this.removed.delete(JSON.stringify([board, instance, ref]))
+      }
+    }
+    if (!clientId) return
+    for (const ref of before) {
+      if (isCanvasAssetUri(ref) && !after.has(ref)) {
+        this.removed.set(JSON.stringify([board, instance, ref]), clientId)
+        if (this.removed.size > 1024) this.removed.delete(this.removed.keys().next().value!)
+      }
+    }
+  }
+
+  disconnect(clientId: string): void {
+    for (const [key, owner] of this.removed) if (owner === clientId) this.removed.delete(key)
+  }
+}
+
+export function canShareCanvasAsset(
+  filePath: string, sessionFile: string | null | undefined, referenced: ReadonlySet<string>, sessionsRoot?: string,
+): boolean {
+  const raw = filePath.trim()
+  return referenced.has(raw) || (parseCanvasAssetUri(raw)?.scope === sessionScopeSlug(sessionFile) &&
+    isPendingCanvasUpload(raw, sessionsRoot, true))
+}
+
 function isInsideDir(childReal: string, parentReal: string): boolean {
   const c = process.platform === 'win32' ? childReal.toLowerCase() : childReal
   const p = (process.platform === 'win32' ? parentReal.toLowerCase() : parentReal).replace(/[\\/]+$/, '')
   return c === p || c.startsWith(p + sep) || c.startsWith(p + '/')
+}
+
+/** A raw path is never a substitute for a board ID, a review grant or an
+ * authorized canvas-asset URI. Check the resolved path as well as user input. */
+export function isReservedCanvasPath(candidate: string, sessionsRoot?: string): boolean {
+  const root = getCanvasSessionsRoot(sessionsRoot)
+  const path = resolve(candidate)
+  if (isInsideDir(path, FALLBACK_CANVASES_ROOT) ||
+      isInsideDir(path, join(dirname(root), 'review-sources'))) return true
+  const [scope, kind] = relative(root, path).split(sep)
+  return /^(?:unscoped|s-[0-9a-f]{16})$/i.test(scope) && /^(?:boards|assets)$/i.test(kind)
 }
 
 /** Collect all local file paths / `canvas-asset://` URIs explicitly referenced by a board's nodes and page frames. */
@@ -123,6 +237,8 @@ export interface SaveCanvasBoardAssetInput {
   sessionFile?: string | null
   workspaceRoot?: string | null
   sessionsRoot?: string
+  /** A remote peer can reference its upload before the first board patch. */
+  sharedUpload?: boolean
   /** Legacy test override */
   fallbackAssetsDir?: string
 }
@@ -156,22 +272,50 @@ export async function saveCanvasBoardAsset(input: SaveCanvasBoardAssetInput): Pr
 
   const scope = sessionScopeSlug(input.sessionFile)
   const hash = createHash('sha256').update(input.bytes).digest('hex')
-  const fileName = `${hash.slice(0, 16)}-${sanitizeAssetStem(input.name)}${ext}`
-
   const targetDir = input.fallbackAssetsDir
     ? resolve(input.fallbackAssetsDir)
     : join(getCanvasSessionsRoot(input.sessionsRoot), scope, 'assets')
-  const absPath = join(targetDir, fileName)
-
-  await mkdir(dirname(absPath), { recursive: true })
-  const existing = await stat(absPath).catch(() => null)
-  if (!existing || !existing.isFile()) {
-    const tmp = `${absPath}.${process.pid}.${Date.now()}.tmp`
-    await writeFile(tmp, input.bytes)
-    await rename(tmp, absPath)
+  const prefix = hash.slice(0, 16) + '-'
+  const preferred = prefix + sanitizeAssetStem(input.name) + ext
+  const reserve = (path: string) => {
+    if (!input.fallbackAssetsDir) {
+      const now = Date.now()
+      for (const [file, upload] of pendingUploads) if (upload.expires <= now) pendingUploads.delete(file)
+      pendingUploads.set(path, { expires: now + 120_000, shared: !!input.sharedUpload || !!pendingUploads.get(path)?.shared })
+    }
+    return path
   }
-
-  const assetPath = input.fallbackAssetsDir ? absPath : formatCanvasAssetUri(scope, fileName)
+  // Keep existing human-readable names and URIs. A second name for identical
+  // content reuses the first file, after checking the entire digest.
+  const absPath = await serializeBoardFile(join(targetDir, hash), async () => {
+    await mkdir(targetDir, { recursive: true })
+    if (!input.fallbackAssetsDir) {
+      const root = await realpath(getCanvasSessionsRoot(input.sessionsRoot))
+      if (relative(join(root, scope, 'assets'), await realpath(targetDir)) !== '') throw new Error('invalid_asset_path')
+    }
+    const candidates = (await readdir(targetDir)).filter(n => n.startsWith(prefix) && n.endsWith(ext))
+    for (const name of candidates) {
+      const path = join(targetDir, name)
+      const reused = await serializeBoardFile(path, async () => {
+        const st = await lstat(path).catch(() => null)
+        if (!st?.isFile() || st.nlink !== 1 || st.size !== input.bytes.length) return null
+        return createHash('sha256').update(await readFile(path)).digest('hex') === hash ? reserve(path) : null
+      })
+      if (reused) return reused
+    }
+    const dest = join(targetDir, candidates.includes(preferred) ? prefix + randomUUID() + ext : preferred)
+    const tmp = dest + '.' + randomUUID() + '.tmp'
+    return serializeBoardFile(dest, async () => {
+      try {
+        await writeFile(tmp, input.bytes, { flag: 'wx', mode: 0o600 })
+        await rename(tmp, dest)
+        return reserve(dest)
+      } finally {
+        await unlink(tmp).catch(() => {})
+      }
+    })
+  })
+  const assetPath = input.fallbackAssetsDir ? absPath : formatCanvasAssetUri(scope, basename(absPath))
   return {
     assetPath,
     absPath,
@@ -254,6 +398,8 @@ export interface ReadCanvasBoardAssetInput {
   referencedPaths?: ReadonlySet<string>
   /** True only when Desktop explicitly toggled `showAllSessions: true`. */
   allowAnySession?: boolean
+  /** Remote reads require an open shared reference or a pending peer upload. */
+  sharedOnly?: boolean
   sessionsRoot?: string
   fallbackCanvasesRoot?: string
 }
@@ -273,6 +419,9 @@ export async function readCanvasBoardAsset(
 ): Promise<{ bytes: Uint8Array; mime: string; absPath: string } | null> {
   const raw = String(input.filePath || '').trim()
   if (!raw || raw.startsWith('data:') || /^https?:/i.test(raw)) return null
+  if (input.sharedOnly && !canShareCanvasAsset(raw, input.sessionFile, input.referencedPaths ?? new Set(), input.sessionsRoot)) {
+    return null
+  }
 
   // 1. Managed Session Asset Vault (`canvas-asset://<scope>/<fileName>`)
   const parsedUri = parseCanvasAssetUri(raw)
@@ -286,15 +435,15 @@ export async function readCanvasBoardAsset(
     const sessionsRoot = getCanvasSessionsRoot(input.sessionsRoot)
     const scopeDir = join(sessionsRoot, parsedUri.scope, 'assets')
     const candidate = join(scopeDir, parsedUri.fileName)
-    const [scopeDirReal, candidateReal] = await Promise.all([
-      realpath(scopeDir).catch(() => null),
+    const [rootReal, candidateReal] = await Promise.all([
+      realpath(sessionsRoot).catch(() => null),
       realpath(candidate).catch(() => null),
     ])
-    if (!scopeDirReal || !candidateReal || !isInsideDir(candidateReal, scopeDirReal)) {
+    if (!rootReal || !candidateReal || relative(join(rootReal, parsedUri.scope, 'assets', parsedUri.fileName), candidateReal) !== '') {
       return null
     }
-    const info = await stat(candidateReal).catch(() => null)
-    if (!info || !info.isFile() || info.size > MAX_CANVAS_ASSET_BYTES) return null
+    const info = await lstat(candidateReal).catch(() => null)
+    if (!info || !info.isFile() || info.nlink !== 1 || info.size > MAX_CANVAS_ASSET_BYTES) return null
     const buf = await readFile(candidateReal)
     return {
       bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
@@ -327,6 +476,8 @@ export async function readCanvasBoardAsset(
 
   const candidateReal = await realpath(candidate).catch(() => null)
   if (!candidateReal) return null
+  if (input.sharedOnly && (isReservedCanvasPath(candidateReal, input.sessionsRoot) ||
+      /\.(?:pi-review|canvas\.json)$/i.test(candidateReal))) return null
 
   const info = await stat(candidateReal).catch(() => null)
   if (!info || !info.isFile() || info.size > MAX_CANVAS_ASSET_BYTES) return null
@@ -385,94 +536,46 @@ export async function readCanvasBoardAsset(
 }
 
 /**
- * Migrate all `canvas-asset://<fromScope>/*` files into `<toScope>` when a draft session
- * materializes into a real `.jsonl` session file, returning a URI rewrite map (`oldUri -> newUri`).
+ * Copy only the assets retained by this draft. A missing attachment aborts the
+ * promotion before publishing an unusable URI. The old vault remains readable
+ * until the board and catalog commit.
  */
 export async function migrateSessionAssetVault(
   fromSessionFile: string | null | undefined,
   toSessionFile: string,
-  sessionsRoot?: string,
+  sessionsRoot: string | undefined,
+  referencedUris: ReadonlySet<string>,
 ): Promise<Map<string, string>> {
   const fromScope = sessionScopeSlug(fromSessionFile)
   const toScope = sessionScopeSlug(toSessionFile)
   const rewrites = new Map<string, string>()
   if (fromScope === toScope) return rewrites
 
-  const root = getCanvasSessionsRoot(sessionsRoot)
-  const srcDir = join(root, fromScope, 'assets')
-  const dstDir = join(root, toScope, 'assets')
-  const files = await readdir(srcDir).catch(() => [] as string[])
-  if (files.length === 0) return rewrites
-
-  await mkdir(dstDir, { recursive: true })
-  for (const name of files) {
-    const srcPath = join(srcDir, name)
-    const dstPath = join(dstDir, name)
-    const st = await stat(srcPath).catch(() => null)
-    if (!st || !st.isFile()) continue
-    const existsDst = await stat(dstPath).catch(() => null)
-    if (!existsDst) {
-      await copyFile(srcPath, dstPath).catch(() => {})
-    }
-    rewrites.set(formatCanvasAssetUri(fromScope, name), formatCanvasAssetUri(toScope, name))
+  for (const uri of referencedUris) {
+    const parsed = parseCanvasAssetUri(uri)
+    if (parsed?.scope !== fromScope) continue
+    const original = await readCanvasBoardAsset({ filePath: uri, sessionFile: fromSessionFile, sessionsRoot })
+    if (!original) throw new Error('draft_asset_unavailable')
+    const saved = await saveCanvasBoardAsset({
+      bytes: original.bytes, mime: original.mime, name: parsed.fileName.replace(/^[a-f0-9]{16}-/, ''),
+      sessionFile: toSessionFile, sessionsRoot,
+    })
+    rewrites.set(uri, saved.assetPath)
   }
   return rewrites
 }
 
-/**
- * Mark-and-sweep GC for unreferenced asset files inside a single session's managed vault.
- * Skips files touched within the last 15 seconds to avoid racing in-flight pastes/uploads.
- */
-export async function gcUnusedSessionAssets(
-  sessionFile: string | null | undefined,
-  referencedUris: ReadonlySet<string>,
-  sessionsRoot?: string,
-): Promise<number> {
-  const scope = sessionScopeSlug(sessionFile)
-  const dir = join(getCanvasSessionsRoot(sessionsRoot), scope, 'assets')
-  const files = await readdir(dir).catch(() => [] as string[])
-  if (files.length === 0) return 0
+// Atomic rename alone does not order two saves (or a delete) targeting the same file.
+const pendingBoardFiles = new Map<string, Promise<unknown>>()
 
-  const keepNames = new Set<string>()
-  for (const uri of referencedUris) {
-    const parsed = parseCanvasAssetUri(uri)
-    if (parsed && parsed.scope === scope) keepNames.add(parsed.fileName)
-  }
-
-  const cutoffMs = Date.now() - 15_000
-  let deleted = 0
-  for (const name of files) {
-    if (keepNames.has(name)) continue
-    const full = join(dir, name)
-    const st = await stat(full).catch(() => null)
-    if (!st || !st.isFile() || st.mtimeMs > cutoffMs) continue
-    try {
-      await unlink(full)
-      deleted++
-    } catch {
-      /* ignore transient lock */
-    }
-  }
-  return deleted
-}
-
-/** Delete a board file ONLY if it resides inside the managed `~/.pi/desktop/canvas-sessions/` storage root. */
-export async function deleteManagedCanvasBoardFile(
-  filePath: string | null | undefined,
-  sessionsRoot?: string,
-): Promise<boolean> {
-  const raw = String(filePath ?? '').trim()
-  if (!raw || !isAbsolute(raw)) return false
-  const root = getCanvasSessionsRoot(sessionsRoot)
-  const [rootReal, targetReal] = await Promise.all([
-    realpath(root).catch(() => null),
-    realpath(raw).catch(() => null),
-  ])
-  if (!rootReal || !targetReal || !isInsideDir(targetReal, rootReal)) return false
+export async function serializeBoardFile<T>(abs: string, write: () => Promise<T>): Promise<T> {
+  const key = process.platform === 'win32' ? resolve(abs).toLowerCase() : resolve(abs)
+  const previous = pendingBoardFiles.get(key)
+  const next = previous ? previous.then(write, write) : write()
+  pendingBoardFiles.set(key, next)
   try {
-    await unlink(targetReal)
-    return true
-  } catch {
-    return false
+    return await next
+  } finally {
+    if (pendingBoardFiles.get(key) === next) pendingBoardFiles.delete(key)
   }
 }

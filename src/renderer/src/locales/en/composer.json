@@ -215,7 +215,9 @@
       },
       "canvas": {
         "name": "AI Canvas",
-        "desc": "Project device streams, delegation graphs, components or prototypes onto the right Canvas via canvas_* tools",
+        "desc": "Show projects, application windows, media or prototypes on Canvas",
+        "auto": "Auto-show task windows",
+        "autoHint": "Prefer native previews, then separate windows launched by new tasks in this chat. Frames stay local and never go to the model.",
         "short": "Canvas"
       },
       "browser": {

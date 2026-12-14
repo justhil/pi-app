@@ -1,6 +1,7 @@
 import { utilityProcess, app, type BrowserWindow } from 'electron'
 import type { AppEvent } from '@shared/app-events'
 import { remoteTap } from './remote/tap'
+import { windowTasks } from './canvas/window-task'
 import type { WorkerResponsePayload } from '@shared/worker-rpc-types'
 import { windowsPathToWsl } from '@shared/wsl-path'
 import { mainLabel } from '@shared/main-labels'
@@ -165,6 +166,7 @@ export function attachWorkerHandlers(
         if (ev.phase === 'running' || ev.phase === 'started') {
           slot.agentTurnActive = true
         } else if (ev.phase === 'idle' || ev.phase === 'failed' || ev.phase === 'cancelled') {
+          windowTasks.end(slot)
           slot.agentTurnActive = false
           slot.lastIdleAt = Date.now()
         }
@@ -318,6 +320,7 @@ export function attachWorkerHandlers(
       safeWrite(`[WorkerManager] Ignoring stale worker exit (code ${code})`)
       return
     }
+    windowTasks.end(slot)
     rejectPendingWorkerRequests(slot, new Error(`Worker exited with code ${code}`))
     clearExtensionUiSourcesForSlot(slot, opts.mainWindow)
     opts.onSlotExit(slot, code)
@@ -328,6 +331,7 @@ export async function disposeWorkerSlot(
   slot: WorkerSlot,
   mainWindow?: BrowserWindow | null,
 ): Promise<void> {
+  windowTasks.end(slot)
   slot.stopping = true
   clearExtensionUiSourcesForSlot(slot, mainWindow)
   if (slot.initRejecter) {

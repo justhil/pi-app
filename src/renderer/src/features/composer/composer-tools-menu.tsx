@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { setCanvasProjection, useCanvasProjection } from '@renderer/lib/canvas-projection'
 import { useTranslation } from 'react-i18next'
 import type { CapabilityId, CapabilityInfo } from '@shared/capabilities'
 import { Clock, Globe, Layers, Monitor, SlidersHorizontal, Sparkles, type AppIconComponent } from '@renderer/components/icons'
@@ -148,6 +149,17 @@ export function ComposerToolsMenu({ disabled, running }: { disabled?: boolean; r
   const [open, setOpen] = useState(false)
   const [catalog, setCatalog] = useState<CapabilityInfo[] | null>(catalogCache)
   const prevKey = useRef(key)
+  const draft = useUIStore(s => s.viewSessionKey)
+  const scope = sessionFile || draft
+  const automatic = useCanvasProjection(s => !!scope && s.enabled.has(capabilityKey(scope)))
+  const granted = automatic && enabled.includes('canvas') && sessionFile && window.piDesktop?.platform === 'win32'
+  useLayoutEffect(() => {
+    if (!granted || !sessionFile) return
+    void ipcClient.invoke('canvas.review.policy', { sessionFile }).then(ok => {
+      if (!ok) setCanvasProjection(sessionFile, false)
+    }).catch(() => setCanvasProjection(sessionFile, false))
+    return () => { void ipcClient.invoke('canvas.review.policy', { sessionFile: null }).catch(() => {}) }
+  }, [granted, sessionFile])
 
   useEffect(() => {
     void loadSessionCapabilities()
@@ -221,14 +233,15 @@ export function ComposerToolsMenu({ disabled, running }: { disabled?: boolean; r
               }
               const Icon = ICONS[cap.id]
               const on = enabled.includes(cap.id)
+              const tokens = cap.promptTokens + (automatic ? cap.workspaceTokens ?? 0 : 0)
               const cost = !cap.available
                 ? t(cap.reason ? `composer:tools.reasons.${cap.reason}` : 'composer:tools.comingSoon')
-                : [cap.tools > 0 ? (cap.coreTools ? t('composer:tools.toolCountDeferred', { count: cap.tools, core: cap.coreTools }) : t('composer:tools.toolCount', { count: cap.tools })) : '', cap.promptTokens > 0 ? t('composer:tools.tokens', { n: formatTokens(cap.promptTokens) }) : '']
+                : [cap.tools > 0 ? (cap.coreTools ? t('composer:tools.toolCountDeferred', { count: cap.tools, core: cap.coreTools }) : t('composer:tools.toolCount', { count: cap.tools })) : '', tokens > 0 ? t('composer:tools.tokens', { n: formatTokens(tokens) }) : '']
                     .filter(Boolean)
                     .join(' · ')
               return (
+                <Fragment key={cap.id}>
                 <label
-                  key={cap.id}
                   className={cn('flex items-start gap-2 px-3 py-1.5', cap.available ? 'cursor-pointer hover:bg-[var(--bg-hover)]' : 'opacity-55')}
                 >
                   <Icon className="mt-[3px] h-3.5 w-3.5 shrink-0 text-foreground-secondary" />
@@ -241,10 +254,24 @@ export function ComposerToolsMenu({ disabled, running }: { disabled?: boolean; r
                     checked={on}
                     disabled={!cap.available}
                     aria-label={label(cap.id)}
-                    onCheckedChange={(next) => setSessionCapability(sessionFile, cap.id, next)}
+                    onCheckedChange={next => {
+                      if (cap.id === 'canvas' && !next && scope) setCanvasProjection(scope, false)
+                      setSessionCapability(sessionFile, cap.id, next)
+                    }}
                     className="mt-0.5 origin-top-right scale-75"
                   />
                 </label>
+                {cap.id === 'canvas' && on && scope && window.piDesktop?.platform === 'win32' && (
+                  <label className="flex cursor-pointer items-start gap-2 pb-2 pl-[34px] pr-3 hover:bg-[var(--bg-hover)]">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[12px]">{t('composer:tools.items.canvas.auto')}</div>
+                      <div className="text-[10.5px] leading-4 text-muted-foreground/70">{t('composer:tools.items.canvas.autoHint')}</div>
+                    </div>
+                    <Switch data-canvas-autonomous="" checked={automatic} aria-label={t('composer:tools.items.canvas.auto')}
+                      onCheckedChange={next => setCanvasProjection(scope, next)} className="mt-0.5 origin-top-right scale-75" />
+                  </label>
+                )}
+                </Fragment>
               )
             })}
             <CacheWarmingRow />

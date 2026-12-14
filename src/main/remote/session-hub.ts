@@ -68,6 +68,9 @@ export class SessionHub {
   private readonly rows = new Map<string, HostSessionRow>()
   private readonly enriched = new Map<string, { stamp: number; preview?: string; turn?: Turn }>()
   private readonly listWatchers = new Map<HubClient, { projectId?: string }>()
+  // Only the most recent open for a client may change its live subscription. Reads
+  // from a slower project can finish after another chat was opened or closed.
+  private activeRequests = new WeakMap<HubClient, { key: string }>()
   private readonly dirty = new Set<string>()
   private listTimer: ReturnType<typeof setTimeout> | null = null
   private readonly refreshing = new Set<string>()
@@ -87,6 +90,7 @@ export class SessionHub {
     if (this.listTimer) clearTimeout(this.listTimer)
     this.listTimer = null
     this.listWatchers.clear()
+    this.activeRequests = new WeakMap()
     for (const e of this.entries.values()) e.subscribers.clear()
   }
 
@@ -385,6 +389,8 @@ export class SessionHub {
   }
 
   async open(client: HubClient, sessionKey: string, cursor?: Cursor): Promise<OpenResult> {
+    const request = { key: normalizeSessionFileKey(sessionKey) }
+    this.activeRequests.set(client, request)
     const { entry, projectId } = await this.authorize(sessionKey)
     if (!entry.seeded) {
       entry.seeded = true
@@ -399,7 +405,7 @@ export class SessionHub {
       const canReplay = cursor.seq === entry.seq || (oldest !== undefined && oldest <= cursor.seq + 1 && cursor.seq <= entry.seq)
       if (canReplay) {
         const patches = entry.ring.filter((p) => p.seq > cursor.seq)
-        this.subscribe(client, entry)
+        this.subscribe(client, entry, request)
         return { ...base, seq: entry.seq, kind: 'replay', patches, state: entry.projector.sessionState, pendingUi: this.ui.pendingFor(entry.key) }
       }
     }
@@ -407,7 +413,7 @@ export class SessionHub {
     const history = await this.loadHistoryTurns(entry, projectId)
     // No await between merging the live turn and subscribing: every patch after `seq` reaches the client.
     const turns = this.mergedTurns(entry, history)
-    this.subscribe(client, entry)
+    this.subscribe(client, entry, request)
     const resync = cursor ? (cursor.epoch !== this.epoch ? 'epoch_changed' : entry.ring.length >= RING_MAX ? 'evicted' : 'gap') : undefined
     return {
       ...base,
@@ -421,16 +427,20 @@ export class SessionHub {
     }
   }
 
-  private subscribe(client: HubClient, entry: Entry): void {
+  private subscribe(client: HubClient, entry: Entry, request: { key: string }): void {
+    if (this.activeRequests.get(client) !== request || this.entries.get(entry.key) !== entry) return
     for (const e of this.entries.values()) if (e !== entry) e.subscribers.delete(client)
     entry.subscribers.add(client)
   }
 
   close(client: HubClient, sessionKey: string): void {
-    this.entries.get(normalizeSessionFileKey(sessionKey))?.subscribers.delete(client)
+    const key = normalizeSessionFileKey(sessionKey)
+    if (this.activeRequests.get(client)?.key === key) this.activeRequests.delete(client)
+    this.entries.get(key)?.subscribers.delete(client)
   }
 
   detach(client: HubClient): void {
+    this.activeRequests.delete(client)
     this.listWatchers.delete(client)
     for (const e of this.entries.values()) e.subscribers.delete(client)
   }

@@ -1,8 +1,10 @@
 import { z } from 'zod'
+import { reviewLocation } from './canvas-review.ts'
 import type { CanvasQuoteLocation } from './canvas-types'
 
 const id = z.string().max(2048)
 const canvasSource = z.object({
+  review: reviewLocation.optional(),
   type: z.literal('canvas'), surfaceId: id, title: z.string(), updatedAt: z.number(),
   region: z.object({ minX: z.number(), minY: z.number(), maxX: z.number(), maxY: z.number() }).optional(),
   nodeIds: z.array(id).optional(), strokeIds: z.array(id).optional(), expandedNodeId: id.optional(),

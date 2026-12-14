@@ -39,6 +39,19 @@ function srgbToLinear(c: number): number {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
 }
 
+function relativeLuminance(hex: string): number {
+  const { r, g, b } = parseHex(hex)
+  return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b)
+}
+
+export function themeContrastRatio(foreground: string, background: string): number {
+  const hex = /^#[0-9a-f]{6}$/i
+  if (!hex.test(foreground) || !hex.test(background)) return 21
+  const a = relativeLuminance(foreground)
+  const b = relativeLuminance(background)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
 function linearToSrgb(c: number): number {
   return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055
 }

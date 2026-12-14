@@ -20,6 +20,7 @@ import {
   round3,
   strokeBBox,
   summarizeInkRegions,
+  arrowWings,
   traceRibbonOutlineToSink,
   type InkBBox,
 } from '@shared/canvas-board-engine'
@@ -196,14 +197,11 @@ export function drawInkStrokeToContext(
 
     if (stroke.tool === 'arrow') {
       ctx.setLineDash([])
-      const angle = Math.atan2(end[1] - start[1], end[0] - start[0])
-      const headLen = Math.max(10, stroke.size * 3.4)
-      const spread = Math.PI / 6.5
       ctx.beginPath()
-      ctx.moveTo(end[0], end[1])
-      ctx.lineTo(end[0] - headLen * Math.cos(angle - spread), end[1] - headLen * Math.sin(angle - spread))
-      ctx.moveTo(end[0], end[1])
-      ctx.lineTo(end[0] - headLen * Math.cos(angle + spread), end[1] - headLen * Math.sin(angle + spread))
+      for (const [x, y] of arrowWings(start, end, stroke.size)) {
+        ctx.moveTo(end[0], end[1])
+        ctx.lineTo(x, y)
+      }
       ctx.stroke()
     }
   } else if (stroke.tool === 'rect') {
@@ -350,6 +348,17 @@ function strokeHitBySweptPath(
   if (maxEx < b.minX - hitR || minEx > b.maxX + hitR || maxEy < b.minY - hitR || minEy > b.maxY + hitR) {
     return false
   }
+  if ((stroke.tool === 'arrow' || stroke.tool === 'line') && stroke.points.length > 1) {
+    const start = stroke.points[0], end = stroke.points[stroke.points.length - 1]
+    const wings = stroke.tool === 'arrow' ? arrowWings(start, end, stroke.size) : []
+    for (let i = 0; i < eraserPoints.length; i++) {
+      const p = eraserPoints[Math.max(0, i - 1)], q = eraserPoints[i]
+      for (const [x, y] of [start, ...wings]) {
+        if (segmentToSegmentDistance(p.x, p.y, q.x, q.y, x, y, end[0], end[1]) <= radius + Math.max(1.5, stroke.size) / 2) return true
+      }
+    }
+    return false
+  }
   if (eraserPoints.some((ep) => strokeHitByPoint(stroke, ep.x, ep.y, radius))) return true
   if (eraserPoints.length < 2) return false
 
@@ -412,7 +421,7 @@ function strokeHitBySweptPath(
     return false
   }
 
-  // Freehand / line / arrow polylines: exact swept capsule distance <= hitR
+  // Freehand polylines: exact swept capsule distance <= hitR
   for (let i = 1; i < eraserPoints.length; i++) {
     const e0 = eraserPoints[i - 1]
     const e1 = eraserPoints[i]
@@ -423,6 +432,44 @@ function strokeHitBySweptPath(
     }
   }
   return false
+}
+
+// Intersect the ink segment with the eraser capsule in ink-local coordinates.
+// Its boundary is two end disks and two offset sides. Convexity gives one interval.
+function cutInterval(a: CanvasInkPoint, b: CanvasInkPoint, p: { x: number; y: number },
+  q: { x: number; y: number }, radius: number): [number, number] | null {
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1])
+  if (!length) return pointToSegmentDistance(a[0], a[1], p.x, p.y, q.x, q.y) <= radius ? [0, 1] : null
+  const ux = (b[0] - a[0]) / length, uy = (b[1] - a[1]) / length
+  const x = (p.x - a[0]) * ux + (p.y - a[1]) * uy, y = (p.y - a[1]) * ux - (p.x - a[0]) * uy
+  const dx = (q.x - p.x) * ux + (q.y - p.y) * uy, dy = (q.y - p.y) * ux - (q.x - p.x) * uy
+  let lo = Infinity, hi = -Infinity
+  const disk = (cx: number, cy: number) => {
+    if (Math.abs(cy) > radius) return
+    const h = Math.sqrt(Math.max(0, radius * radius - cy * cy))
+    lo = Math.min(lo, cx - h)
+    hi = Math.max(hi, cx + h)
+  }
+  disk(x, y)
+  disk(x + dx, y + dy)
+  if (dy) {
+    const k = radius / Math.hypot(dx, dy)
+    for (const side of [-k, k]) {
+      const t = -(y + dx * side) / dy
+      if (t < 0 || t > 1) continue
+      const u = x + t * dx - dy * side
+      lo = Math.min(lo, u)
+      hi = Math.max(hi, u)
+    }
+  }
+  return lo < hi && hi > 0 && lo < length ? [Math.max(0, lo / length), Math.min(1, hi / length)] : null
+}
+
+function cutPoint(a: CanvasInkPoint, b: CanvasInkPoint, t: number): CanvasInkPoint {
+  const mix = (i: number) => (a[i] ?? 0) * (1 - t) + (b[i] ?? 0) * t
+  const point: CanvasInkPoint = [round1(mix(0)), round1(mix(1)), round3(mix(2))]
+  if (a.length === 5 || b.length === 5) point.push(Math.round(mix(3)), Math.round(mix(4)))
+  return point
 }
 
 /**
@@ -436,6 +483,7 @@ export function eraseStrokesAlongPath(
   radius: number,
   mode: 'stroke' | 'brush',
   allowEraseAi: boolean,
+  origins?: WeakMap<CanvasInkStroke, string>,
 ): { strokes: CanvasInkStroke[]; changed: boolean } {
   if (eraserPoints.length === 0 || strokes.length === 0) {
     return { strokes: [...strokes], changed: false }
@@ -445,7 +493,7 @@ export function eraseStrokesAlongPath(
   const next: CanvasInkStroke[] = []
 
   for (const stroke of strokes) {
-    if (!allowEraseAi && stroke.author === 'ai') {
+    if (!allowEraseAi && (stroke.author === 'ai' || stroke.layer === 'grading')) {
       next.push(stroke)
       continue
     }
@@ -456,75 +504,97 @@ export function eraseStrokesAlongPath(
       continue
     }
 
-    changed = true
     if (mode === 'stroke' || (stroke.tool !== 'pen' && stroke.tool !== 'highlighter')) {
+      changed = true
       // Remove entire stroke (whole-stroke mode, or geometric shape)
       continue
-    }
-
-    // Partial brush mode: fine subdivision so small brushes & long fast strokes cut crisply without skipping
-    const dense: CanvasInkPoint[] = []
-    const step = Math.max(1.5, radius * 0.25)
-    for (let i = 0; i < stroke.points.length; i++) {
-      const curr = stroke.points[i]
-      if (i > 0) {
-        const prev = stroke.points[i - 1]
-        const dist = Math.hypot(curr[0] - prev[0], curr[1] - prev[1])
-        if (dist > step) {
-          const n = Math.min(128, Math.ceil(dist / step))
-          for (let k = 1; k < n; k++) {
-            const t = k / n
-            dense.push([
-              round1(prev[0] + (curr[0] - prev[0]) * t),
-              round1(prev[1] + (curr[1] - prev[1]) * t),
-              round3((prev[2] ?? 0.5) + ((curr[2] ?? 0.5) - (prev[2] ?? 0.5)) * t),
-            ])
-          }
-        }
-      }
-      dense.push(curr)
     }
 
     const eraseR = radius + stroke.size * 0.28
     const segments: CanvasInkPoint[][] = []
     let current: CanvasInkPoint[] = []
-
-    const isInsideEraser = (pt: CanvasInkPoint): boolean => {
-      for (let i = 0; i < eraserPoints.length; i++) {
-        const ep = eraserPoints[i]
-        if (Math.hypot(pt[0] - ep.x, pt[1] - ep.y) <= eraseR) return true
-        if (i > 0) {
-          const prev = eraserPoints[i - 1]
-          if (pointToSegmentDistance(pt[0], pt[1], prev.x, prev.y, ep.x, ep.y) <= eraseR) return true
-        }
+    let cut = stroke.points.length === 1
+    for (let i = 1; i < stroke.points.length; i++) {
+      const a = stroke.points[i - 1], b = stroke.points[i]
+      const intervals: [number, number][] = []
+      for (let j = eraserPoints.length === 1 ? 0 : 1; j < eraserPoints.length; j++) {
+        const range = cutInterval(a, b, eraserPoints[Math.max(0, j - 1)], eraserPoints[j], eraseR)
+        if (range) intervals.push(range)
       }
-      return false
-    }
-
-    for (const pt of dense) {
-      if (isInsideEraser(pt)) {
+      let t = 0
+      for (const [start, end] of intervals.sort((u, v) => u[0] - v[0])) {
+        if (end <= t) continue
+        cut = true
+        if (start > t) {
+          if (!current.length) current.push(t ? cutPoint(a, b, t) : a)
+          current.push(cutPoint(a, b, start))
+        }
         if (current.length >= 2) segments.push(current)
         current = []
-      } else {
-        current.push(pt)
+        t = end
+      }
+      if (t < 1) {
+        if (!current.length) current.push(t ? cutPoint(a, b, t) : a)
+        current.push(b)
       }
     }
+    if (!cut) { next.push(stroke); continue }
+    changed = true
     if (current.length >= 2) segments.push(current)
 
-    segments.forEach((seg, idx) => {
+    segments.forEach(seg => {
       const compacted = compactInkPoints(seg)
       if (compacted.length < 2) return
       const piece: CanvasInkStroke = {
         ...stroke,
-        id: idx === 0 ? `${stroke.id}-p0` : `${stroke.id}-p${idx}-${Date.now().toString(36).slice(-3)}`,
+        // Source IDs can already occupy the full wire limit or end in a fragment suffix.
+        id: `stroke-${crypto.randomUUID()}`,
         points: compacted,
       }
       piece.bbox = computeStrokeBBox(piece)
+      origins?.set(piece, origins.get(stroke) ?? stroke.id)
       next.push(piece)
     })
   }
 
   return { strokes: next, changed }
+}
+
+/** While the eraser is down, only cuts belong to this gesture. Keep their
+ * source identity across repeated splits, without encoding it in board data. */
+export class EraserDraft {
+  private readonly origins = new WeakMap<CanvasInkStroke, string>()
+  strokes: CanvasInkStroke[]
+
+  constructor(private base: CanvasInkStroke[]) {
+    this.strokes = base
+  }
+
+  erase(points: readonly { x: number; y: number }[], radius: number, mode: 'stroke' | 'brush', allowAi: boolean) {
+    const result = eraseStrokesAlongPath(this.strokes, points, radius, mode, allowAi, this.origins)
+    if (result.changed) this.strokes = result.strokes
+    return result.changed
+  }
+
+  rebase(live: CanvasInkStroke[]) {
+    if (live === this.base) return
+    const before = new Map(this.base.map(s => [s.id, s]))
+    const kept = new Map<string, CanvasInkStroke[]>()
+    for (const s of this.strokes) {
+      const id = this.origins.get(s) ?? s.id
+      const pieces = kept.get(id)
+      if (pieces) pieces.push(s)
+      else kept.set(id, [s])
+    }
+    this.strokes = live.flatMap(s => {
+      const old = before.get(s.id), pieces = kept.get(s.id)
+      if (!old || pieces?.[0] === old) return s
+      // Full IPC echoes may clone equal objects. A later edit of the same stroke wins.
+      if (old !== s && JSON.stringify(old) !== JSON.stringify(s)) return s
+      return pieces ?? []
+    })
+    this.base = live
+  }
 }
 
 /** Ray-casting point-in-polygon test for freehand lasso selection. */
@@ -666,6 +736,14 @@ export function transformInkStrokes(
   })
 }
 
+// Coarsen by powers of two. A retained rule stays on the same world coordinate
+// through the zoom threshold, including when the document is moved to Android.
+function paperStep(world: number, zoom: number, minimum: number) {
+  const base = world * zoom
+  if (!(base > 0) || !Number.isFinite(base)) return minimum
+  return base >= minimum ? base : base * 2 ** Math.ceil(Math.log2(minimum / base))
+}
+
 /** Build CSS background styling for manual canvas background patterns & paper tones. */
 export function buildBoardBackgroundStyle(
   background: CanvasBoardBackground | undefined,
@@ -675,15 +753,15 @@ export function buildBoardBackgroundStyle(
   const pattern: CanvasBoardBackgroundPattern = background?.pattern ?? 'dots'
   const tone: CanvasBoardPaperTone = background?.tone ?? 'default'
 
-  const cell = Math.max(12, Math.round(24 * zoom * 100) / 100)
-  const majorCell = Math.round(cell * 4 * 100) / 100
-  const px = Math.round(pan.x)
-  const py = Math.round(pan.y)
+  const cell = paperStep(24, zoom, 12)
+  const majorCell = cell * 4
+  const { x: px, y: py } = pan
 
   let lineColor = 'color-mix(in srgb, var(--text-secondary) 16%, transparent)'
   let majorLineColor = 'color-mix(in srgb, var(--text-secondary) 28%, transparent)'
   let dotColor = 'color-mix(in srgb, var(--text-secondary) 24%, transparent)'
-  let surfaceClass = 'bg-[var(--bg-1)]/45'
+  // Match the theme paper used by adaptive ink and SVG export (--bg-base on the parent).
+  let surfaceClass = 'bg-transparent'
 
   if (tone === 'paper') {
     // Authentic warm cream paper sheet (isolated from child card text inheritance)
@@ -726,7 +804,7 @@ export function buildBoardBackgroundStyle(
   }
 
   if (pattern === 'ruled') {
-    const lineGap = Math.max(18, Math.round(32 * zoom * 100) / 100)
+    const lineGap = paperStep(32, zoom, 18)
     return {
       pattern,
       tone,
@@ -740,19 +818,20 @@ export function buildBoardBackgroundStyle(
   }
 
   if (pattern === 'isometric') {
-    const isoW = Math.max(20, Math.round(34 * zoom * 100) / 100)
-    const isoH = Math.round(isoW * 0.57735 * 100) / 100
+    const gap = paperStep(34, zoom, 20)
+    const height = (2 * gap) / Math.sqrt(3)
+    const tile = `${2 * gap}px ${height}px`
+    // A line at a gradient's 0% stops at the corner. Cross the middle of
+    // each double cell so neighbouring diagonals and verticals meet exactly.
+    const diagonal = (deg: number) =>
+      `linear-gradient(${deg}deg, transparent calc(50% - 0.5px), ${lineColor} calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px))`
     return {
       pattern,
       tone,
       surfaceClass,
       style: {
-        backgroundImage: [
-          `linear-gradient(30deg, ${lineColor} 1px, transparent 1px)`,
-          `linear-gradient(150deg, ${lineColor} 1px, transparent 1px)`,
-          `linear-gradient(90deg, ${lineColor} 1px, transparent 1px)`,
-        ].join(', '),
-        backgroundSize: `${isoW}px ${Math.max(12, Math.round(isoH * 2))}px`,
+        backgroundImage: [diagonal(30), diagonal(150), `linear-gradient(90deg, ${lineColor} 1px, transparent 1px)`].join(', '),
+        backgroundSize: `${tile}, ${tile}, ${gap}px ${height}px`,
         backgroundPosition: `${px}px ${py}px`,
       },
     }
@@ -766,7 +845,7 @@ export function buildBoardBackgroundStyle(
     style: {
       backgroundImage: `radial-gradient(circle, ${dotColor} 1px, transparent 1px)`,
       backgroundSize: `${cell}px ${cell}px`,
-      backgroundPosition: `${px}px ${py}px`,
+      backgroundPosition: `${px + 12 * zoom - cell / 2}px ${py + 12 * zoom - cell / 2}px`,
     },
   }
 }

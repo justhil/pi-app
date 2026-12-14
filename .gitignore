@@ -79,9 +79,11 @@ playwright/.cache/
 tmp/
 temp/
 
-# Electron / Vite
+# Electron / Vite / Python
 *.tsbuildinfo
 .vite/
+__pycache__/
+*.py[cod]
 
 # Native addons rebuild noise (keep package-lock)
 *.node.map

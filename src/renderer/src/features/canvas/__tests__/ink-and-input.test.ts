@@ -243,6 +243,14 @@ describe('Canvas Ink Engine, Eraser, Lasso, History & Palm Rejection', () => {
     expect(buildBoardBackgroundStyle({ pattern: 'grid', tone: 'blueprint' }, { x: 0, y: 0 }, 1).surfaceClass).toContain('#0f2440')
     expect(buildBoardBackgroundStyle({ pattern: 'isometric' }, { x: 0, y: 0 }, 1).style.backgroundImage).toContain('30deg')
     expect(buildBoardBackgroundStyle({ pattern: 'blank' }, { x: 0, y: 0 }, 1).style.backgroundImage).toBeUndefined()
+    const pan = { x: -3.125, y: 33.625 }
+    const iso = buildBoardBackgroundStyle({ pattern: 'isometric' }, pan, 1).style
+    expect(iso.backgroundSize).toMatch(/^68px 39\.25\d+px, 68px 39\.25\d+px, 34px /)
+    expect(iso.backgroundImage).toContain('50% - 0.5px')
+    expect(iso.backgroundPosition).toBe('-3.125px 33.625px')
+    // A rule under existing ink stays there as the visible grid coarsens.
+    expect(buildBoardBackgroundStyle({ pattern: 'ruled' }, pan, .375).style.backgroundSize).toBe('100% 24px')
+    expect(buildBoardBackgroundStyle({ pattern: 'grid' }, pan, .375).style.backgroundSize).toContain('18px 18px')
 
     // applyBoardPatch supports upsertStrokes & clearAuthorStrokes independently
     const patched = applyBoardPatch(normalizeBoardPayload({ layout: 'free', nodes: [] }), {

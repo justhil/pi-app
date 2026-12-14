@@ -1,3 +1,5 @@
+import { sessionFilesEqual } from './session-file-key.ts'
+
 export const CANVAS_EVENT_CHANNEL = 'ipc:canvas-event'
 
 export type CanvasSurfaceKind =
@@ -51,6 +53,7 @@ export interface CanvasMediaPayload {
 }
 
 export type CanvasBoardNodeType =
+  | 'review-view'
   | 'audio'
   | 'video'
   | 'image'
@@ -87,6 +90,7 @@ export interface CanvasBoardPageFrame {
   h: number
   /** Persistent board asset path (e.g. `.pi-canvas/assets/...` for PDF page or exam photo). */
   backgroundFilePath?: string
+  linkedState?: 'missing' | 'unverified' | 'changed'
   /** Smart dark-mode paper inversion (inverts white paper/black ink while preserving color diagrams). */
   invertInDark?: boolean
 }
@@ -158,6 +162,8 @@ export interface CanvasBoardNode {
   locked?: boolean
   /** Path-referenced local media (never copied). */
   filePath?: string
+  /** Local-only status when viewing a retained link that can no longer be verified. */
+  linkedState?: 'missing' | 'unverified' | 'changed'
   src?: string
   trustScope?: 'user' | 'ai'
   /** For `image` nodes (supports single image and before/after compare slider) */
@@ -182,6 +188,9 @@ export interface CanvasBoardNode {
   /** For `diagram` nodes (Mermaid or SVG rendered directly on the spatial board) */
   diagramFormat?: 'mermaid' | 'svg'
   code?: string
+  /** Local read-only snapshot. Never embed resource bytes or file names here. */
+  review?: import('./canvas-review').ReviewRef
+  reviewPose?: import('./canvas-review').ReviewPose
   /** For `html` nodes (offline HTML or React JSX/TSX + Tailwind interactive prototype card) */
   htmlPayload?: CanvasHtmlPayload
   /** For `ui-block` nodes (declarative widget / chart card) */
@@ -207,6 +216,8 @@ export interface CanvasBoardEdge {
 }
 
 export interface CanvasBoardPayload {
+  /** Private even after deleting the last viewport: previous revisions still exist in replay/history. */
+  localReview?: boolean
   layout?: CanvasBoardLayout
   columns?: number
   gap?: number
@@ -437,7 +448,25 @@ export type CanvasSurfacePayload =
   | CanvasMediaPayload
   | CanvasBoardPayload
 
+/** Desktop-only confirmation stamp. Never written into the board document or remote wire data. */
+export interface CanvasHubRevision {
+  epoch: string
+  instance: number
+  seq: number
+  state: 'saving' | 'saved' | 'error'
+}
+
 export interface CanvasSurface {
+  hub?: CanvasHubRevision
+  /** Local catalog identity, never part of a shared board document or a remote patch. */
+  library?: {
+    itemId: string
+    version: number
+    workspaceRoot?: string | null
+    previousBoardId?: string
+    /** Present only on a delivery requested by a local refresh action. */
+    refresh?: boolean
+  }
   id: string
   title: string
   subtitle?: string
@@ -450,6 +479,31 @@ export interface CanvasSurface {
   createdAt: number
   updatedAt: number
   interactionState?: Record<string, unknown>
+}
+
+export function isLocalReviewSurface(surface?: Partial<Pick<CanvasSurface, 'kind' | 'payload'>> | null): boolean {
+  if (surface?.kind !== 'board') return false
+  const board = surface.payload as CanvasBoardPayload | undefined
+  return !!board?.localReview || !!board?.nodes?.some(n => n.type === 'review-view')
+}
+
+/** Pinning and "all sessions" do not widen access to a local review. */
+export function isSurfaceVisibleInSession(
+  surface: Pick<CanvasSurface, 'pinned' | 'sessionFile'> & Partial<Pick<CanvasSurface, 'kind' | 'payload'>>,
+  sessionFile: string | null | undefined,
+  showAllSessions = false,
+): boolean {
+  if ((showAllSessions || surface.pinned) && !isLocalReviewSurface(surface)) return true
+  if (!surface.sessionFile) return !sessionFile
+  return sessionFilesEqual(surface.sessionFile, sessionFile)
+}
+
+/** Desktop clears only what it displays. Agents and remote peers can clear shared boards only. */
+export const CANVAS_CLEAR_SCOPES = ['session', 'visible', 'shared'] as const
+export type CanvasClearScope = typeof CANVAS_CLEAR_SCOPES[number]
+export function canClearSurface(surface: CanvasSurface, sessionFile: string | null | undefined, scope: CanvasClearScope): boolean {
+  if (surface.pinned || (scope === 'shared' && isLocalReviewSurface(surface))) return false
+  return isSurfaceVisibleInSession(surface, sessionFile, scope === 'visible' || sessionFile === undefined)
 }
 
 export interface AdbDeviceInfo {
@@ -520,8 +574,10 @@ export interface CanvasPopoutStateEvent {
 export interface CanvasPopoutSyncEvent {
   type: 'canvas-popout-sync'
   source: 'main' | 'popout'
-  surfaces: CanvasSurface[]
-  activeSurfaceId: string | null
+  view?: import('./canvas-library').CanvasWindowView
+  /** Omitted on metadata-only updates during a streaming turn. */
+  surfaces?: CanvasSurface[]
+  activeSurfaceId?: string | null
   showAllSessions: boolean
   workspaceRoot?: string | null
   sessionFile?: string | null
@@ -533,6 +589,7 @@ export interface CanvasPopoutSyncEvent {
 }
 
 export interface CanvasQuoteLocation {
+  review?: import('./canvas-review').ReviewLocation
   surfaceId: string
   title: string
   region?: { minX: number; minY: number; maxX: number; maxY: number }
@@ -622,7 +679,27 @@ export interface CanvasHubStateSyncEvent {
   activePeersByBoard?: Record<string, number>
 }
 
+export interface CanvasHubSaveEvent extends CanvasHubRevision {
+  type: 'canvas-hub-save'
+  boardId: string
+  filePath?: string
+}
+
+/** Authoritative single append. Other operations always include the full surface. */
+export interface CanvasHubInkEvent extends CanvasHubRevision {
+  type: 'canvas-hub-ink'
+  boardId: string
+  baseSeq: number
+  opId: string
+  stroke: CanvasInkStroke
+  updatedAt: number
+  activePeerCount: number
+  filePath?: string
+}
+
 export interface CanvasHubPatchBroadcastEvent {
+  /** Present only when the committed stroke prefix is unchanged by identity. */
+  appendBase?: number
   type: 'canvas-hub-patch'
   epoch: string
   seq: number
@@ -652,7 +729,20 @@ export interface CanvasHubCaptureRequestEvent {
   sessionFile?: string | null
 }
 
+/** One-shot notification for a visible local card. Never a board field or a remote event. */
+export interface CanvasWindowOffer {
+  type: 'canvas-window-offer'
+  boardId: string
+  nodeId: string
+  source: string
+  id: string
+}
+
 export type CanvasEvent =
+  | { type: 'canvas-library-changed'; generation: number; sessionFile?: string | null }
+  | { type: 'canvas-prepare-transition'; requestId: string; boardIds: string[]; recall?: boolean }
+  | { type: 'canvas-transition-finished'; requestId: string }
+  | CanvasWindowOffer
   | CanvasToolCallEvent
   | CanvasAdbFrameEvent
   | CanvasAdbStatusEvent
@@ -662,7 +752,10 @@ export type CanvasEvent =
   | CanvasPopoutSubmitPromptEvent
   | CanvasPopoutAbortRunEvent
   | CanvasHubStateSyncEvent
+  | { type: 'canvas-hub-presence'; activePeersByBoard: Record<string, number> }
   | CanvasHubPatchBroadcastEvent
+  | CanvasHubSaveEvent
+  | CanvasHubInkEvent
   | CanvasHubSurfaceRemovedEvent
   | CanvasHubEphemeralEvent
   | CanvasHubCaptureRequestEvent

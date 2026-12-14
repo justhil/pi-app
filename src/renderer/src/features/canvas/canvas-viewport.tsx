@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Minus, Plus, RotateCcw, Target } from '@renderer/components/icons'
 import { cn } from '@renderer/lib/utils'
-import { isForcePanPointerEvent, useSpacePanKey } from './canvas-navigation'
+import { useTouchOwner } from './board-gestures'
+import { isForcePanPointerEvent, reviewInputRegion, reviewWheelOwner, useSpacePanKey } from './canvas-navigation'
 
 const MIN_SCALE = 0.25
 const MAX_SCALE = 5
@@ -22,23 +23,36 @@ export function CanvasViewport({
   className,
   toolbarExtra,
   resetKey,
+  board,
 }: {
   children: ReactNode
   className?: string
   toolbarExtra?: ReactNode
   /** Reset transform cleanly when the underlying content source changes. */
   resetKey?: string | number
+  /** Read-only boards initially fit the pane and use unmodified wheel zoom just like the editing stage. */
+  board?: {
+    initial?: { x: number; y: number; scale: number }
+    onChange?: (frame?: { x: number; y: number; scale: number }) => void
+    focus?: { x: number; y: number; w: number; h: number }
+  }
 }) {
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
+  const followSize = useRef(!!board && !board.initial)
+  const stage = !!board
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
   const spacePressed = useSpacePanKey(true)
-  const dragOriginRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
+  const acceptTouch = useTouchOwner()
+  const fingers = useRef(new Map<number, { x: number; y: number }>())
+  const pinch = useRef<{ x: number; y: number; distance: number; scale: number; ox: number; oy: number } | null>(null)
+  const dragOriginRef = useRef<{ x: number; y: number; ox: number; oy: number; pointer: number } | null>(null)
 
   const resetToOne = useCallback(() => {
+    followSize.current = false
     setScale(1)
     setOffset({ x: 0, y: 0 })
   }, [])
@@ -51,33 +65,74 @@ export function CanvasViewport({
       return
     }
     const cw = container.clientWidth - 32
-    const ch = container.clientHeight - 32
+    const ch = container.clientHeight - (stage ? 68 : 32)
     const iw = content.scrollWidth
     const ih = content.scrollHeight
     if (cw <= 0 || ch <= 0 || iw <= 0 || ih <= 0) {
+      followSize.current = true
+      return
+    }
+    followSize.current = true
+    const next = Math.min(cw / iw, ch / ih, 1.5)
+    setScale(stage ? Math.max(0.01, next) : clampScale(next))
+    setOffset({ x: 0, y: stage ? -18 : 0 })
+  }, [resetToOne, stage])
+
+  const initial = board?.initial
+  const onChange = board?.onChange
+  const focus = board?.focus
+  useLayoutEffect(() => {
+    onChange?.(followSize.current ? undefined : { x: offset.x, y: offset.y, scale })
+  }, [onChange, offset, scale])
+
+  useLayoutEffect(() => {
+    if (!stage || !containerRef.current) {
       resetToOne()
       return
     }
-    const next = clampScale(Math.min(cw / iw, ch / ih, 1.5))
-    setScale(next)
-    setOffset({ x: 0, y: 0 })
-  }, [resetToOne])
+    if (initial) {
+      followSize.current = false
+      setScale(initial.scale)
+      setOffset({ x: initial.x, y: initial.y })
+    } else {
+      fitToView()
+      followSize.current = true
+    }
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (followSize.current) fitToView()
+    })
+    observer.observe(containerRef.current)
+    return () => observer.disconnect()
+  }, [stage, initial, resetKey, resetToOne, fitToView])
 
-  useEffect(() => {
-    resetToOne()
-  }, [resetKey, resetToOne])
+  useLayoutEffect(() => {
+    const container = containerRef.current
+    if (!focus || !container) return
+    const width = container.clientWidth, height = container.clientHeight
+    if (!width || !height) return
+    followSize.current = false
+    const next = Math.max(.01, Math.min(1.6, (width - 60) / Math.max(1, focus.w), (height - 100) / Math.max(1, focus.h)))
+    setScale(next)
+    setOffset({ x: -focus.x * next, y: -focus.y * next })
+  }, [focus])
 
   const zoomBy = useCallback((factor: number) => {
-    setScale((prev) => clampScale(prev * factor))
-  }, [])
+    followSize.current = false
+    setScale(prev => stage ? Math.min(MAX_SCALE, Math.max(.01, prev * factor)) : clampScale(prev * factor))
+  }, [stage])
 
   const onWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
-    if (!e.ctrlKey && !e.metaKey) return
-    e.preventDefault()
+    if (reviewWheelOwner(e.target) !== 'board' || dragOriginRef.current || pinch.current) return
+    if (!stage && !e.ctrlKey && !e.metaKey) return
+    if (stage && e.target instanceof Element && e.target.closest('[data-canvas-scrollable="true"]') && !e.ctrlKey) return
+    if (!e.deltaY) return
+    if (e.cancelable) e.preventDefault()
+    followSize.current = false
     const container = containerRef.current
-    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14
+    const factor = Math.exp(-Math.max(-1, Math.min(1, e.deltaY * (e.ctrlKey ? .008 : .0013))))
     setScale((prev) => {
-      const next = clampScale(prev * factor)
+      const next = stage ? Math.min(MAX_SCALE, Math.max(.01, prev * factor)) : clampScale(prev * factor)
       if (!container || next === prev) return next
       const rect = container.getBoundingClientRect()
       const cx = e.clientX - rect.left - rect.width / 2
@@ -89,11 +144,13 @@ export function CanvasViewport({
       }))
       return next
     })
-  }, [])
+  }, [stage])
 
   const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragOriginRef.current) return
+    followSize.current = false
     e.currentTarget.setPointerCapture?.(e.pointerId)
-    dragOriginRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y }
+    dragOriginRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y, pointer: e.pointerId }
     setDragging(true)
   }
 
@@ -101,8 +158,26 @@ export function CanvasViewport({
   // even when the pointer sits directly over child SVGs, images, or interactive elements.
   const onPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null
-    if (target?.closest('[data-no-pan="true"]')) return
-    if (isForcePanPointerEvent(e, spacePressed)) {
+    if (target?.closest('[data-no-pan="true"]') || reviewInputRegion(target) === 'tools') return
+    const forced = isForcePanPointerEvent(e, spacePressed)
+    const inner = !forced && reviewInputRegion(target) === 'viewport'
+    if (!acceptTouch(e, inner, e.width > 30 || e.height > 30)) return
+    if (inner) return
+    if (e.pointerType === 'touch' && !target?.closest('button, a, input, textarea, [data-canvas-scrollable]')) {
+      const box = e.currentTarget.getBoundingClientRect()
+      const points = fingers.current
+      points.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      if (points.size === 2) {
+        const [a, b] = [...points.values()]
+        pinch.current = { x: (a.x + b.x) / 2 - box.left - box.width / 2, y: (a.y + b.y) / 2 - box.top - box.height / 2,
+          distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), scale, ox: offset.x, oy: offset.y }
+        dragOriginRef.current = null
+        followSize.current = false
+        setDragging(true)
+      }
+    }
+    if (forced) {
       e.preventDefault()
       e.stopPropagation()
       startPan(e)
@@ -110,22 +185,43 @@ export function CanvasViewport({
   }
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
+    if (e.button !== 0 || pinch.current) return
     const target = e.target as HTMLElement | null
-    if (target?.closest('button, a, input, textarea, [data-no-pan="true"]')) return
+    if (target?.closest('button, a, input, textarea, [data-no-pan="true"], [data-card-body]')) return
     startPan(e)
   }
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const points = fingers.current
+    if (points.has(e.pointerId)) points.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const origin = pinch.current
+    if (origin && points.size === 2) {
+      const [a, b] = [...points.values()]
+      const box = e.currentTarget.getBoundingClientRect()
+      const s = origin.scale * Math.hypot(a.x - b.x, a.y - b.y) / origin.distance
+      const next = stage ? Math.max(.01, Math.min(MAX_SCALE, s)) : clampScale(s)
+      const ratio = next / origin.scale
+      setScale(next)
+      setOffset({
+        x: (a.x + b.x) / 2 - box.left - box.width / 2 - (origin.x - origin.ox) * ratio,
+        y: (a.y + b.y) / 2 - box.top - box.height / 2 - (origin.y - origin.oy) * ratio,
+      })
+      return
+    }
     const start = dragOriginRef.current
-    if (!start) return
+    if (!start || e.pointerId !== start.pointer) return
     setOffset({
       x: start.ox + (e.clientX - start.x),
       y: start.oy + (e.clientY - start.y),
     })
   }
 
-  const endDrag = () => {
+  const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (fingers.current.delete(event.pointerId) && pinch.current && fingers.current.size < 2) {
+      pinch.current = null
+      setDragging(false)
+    }
+    if (dragOriginRef.current?.pointer !== event.pointerId) return
     dragOriginRef.current = null
     setDragging(false)
   }
@@ -134,12 +230,15 @@ export function CanvasViewport({
     <div
       ref={containerRef}
       data-canvas-viewport=""
+      data-viewport-scale={scale}
+      style={{ touchAction: 'none' }}
       onWheel={onWheel}
       onPointerDownCapture={onPointerDownCapture}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       onAuxClick={(e) => {
         if (e.button === 1) e.preventDefault()
       }}
@@ -151,11 +250,11 @@ export function CanvasViewport({
     >
       <div
         ref={contentRef}
-        className="flex max-w-none items-center justify-center p-4"
+        className={cn('flex max-w-none shrink-0 items-center justify-center', !stage && 'p-4')}
         style={{
           transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
           transformOrigin: 'center center',
-          transition: dragging ? 'none' : 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: dragging || stage ? 'none' : 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
         {children}

@@ -146,7 +146,8 @@ export function openBoardDocumentInCanvas(
 ): void {
   const store = useCanvasStore.getState()
   store.presentSurface({
-    id: doc.id,
+    // Imported IDs identify the source document, not permission to overwrite an existing delivery.
+    id: crypto.randomUUID(),
     title: doc.title,
     subtitle: doc.subtitle,
     kind: 'board',

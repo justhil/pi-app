@@ -6,6 +6,10 @@ import { collectPiSdkAsarUnpackPatterns } from './lib/pi-sdk-asar-unpack.mjs'
  */
 export default async function beforePack(context) {
   const projectDir = context.packager.projectDir
+  if (context.electronPlatformName === 'win32') {
+    const { buildCanvasWindow } = await import('./build-canvas-window.mjs')
+    buildCanvasWindow()
+  }
   const patterns = collectPiSdkAsarUnpackPatterns(projectDir)
   const rawExisting = context.packager.config.asarUnpack
   const existing = Array.isArray(rawExisting) ? rawExisting : rawExisting ? [rawExisting] : []

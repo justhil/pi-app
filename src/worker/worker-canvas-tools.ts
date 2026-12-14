@@ -60,7 +60,7 @@ export function setCanvasToolsEnabled(on: boolean): void {
   apply()
 }
 
-function callMain(tool: string, args: unknown, signal?: AbortSignal): Promise<ToolResultPayload> {
+function callMain(tool: string, args: unknown, toolCallId: string, signal?: AbortSignal): Promise<ToolResultPayload> {
   const callId = `cv-${process.pid}-${++seq}`
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -77,7 +77,8 @@ function callMain(tool: string, args: unknown, signal?: AbortSignal): Promise<To
       sendToMain({ type: 'canvas-tool-cancel', callId })
       reject(new Error('aborted'))
     })
-    sendToMain({ type: 'canvas-tool-request', callId, tool, args })
+    // Transport request IDs change on retry. The model's call ID identifies the delivery.
+    sendToMain({ type: 'canvas-tool-request', callId, toolCallId, tool, args })
   })
 }
 
@@ -108,9 +109,9 @@ export const canvasToolsExtension: InlineExtension = {
         parameters: def.parameters as unknown as ToolDefinition['parameters'],
         namespace: CANVAS_NAMESPACE,
         defaultActive: false,
-        async execute(_toolCallId, params, signal) {
+        async execute(toolCallId, params, signal) {
           if (!enabled) throw new Error('canvas_off: AI Canvas tool projection is switched off for this conversation')
-          const result = await callMain(def.name, params, signal)
+          const result = await callMain(def.name, params, toolCallId, signal)
           if (result.isError) {
             throw new Error(result.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n'))
           }

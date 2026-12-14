@@ -125,6 +125,8 @@ export type CanvasEdgeWire = z.infer<typeof CanvasEdgeWireSchema>
 
 export const CanvasSummarySchema = z
   .object({
+    // Only the displayed revision number. Archive identities and history stay local.
+    version: z.number().int().positive().optional(),
     id: z.string().min(1).max(256),
     title: z.string(),
     subtitle: z.string().optional(),
@@ -142,6 +144,7 @@ export type CanvasSummaryWire = z.infer<typeof CanvasSummarySchema>
 
 export const CanvasBoardSnapshotSchema = z
   .object({
+    version: z.number().int().positive().optional(),
     id: z.string().min(1).max(256),
     title: z.string(),
     subtitle: z.string().optional(),

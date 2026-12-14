@@ -1,4 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, utimesSync, statSync, unlinkSync } from 'node:fs'
+import type { CanvasBoardPayload } from '@shared/canvas-types'
+import { stampLinkedMedia, verifyLinkedMedia } from '../linked-media'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -49,6 +51,33 @@ function makeFakeMp4(payloadLen = 48): Buffer {
 
 describe('canvas media-protocol (zero-copy HTTP 206 streaming & security)', () => {
   let dir = ''
+
+  it('verifies the received bytes of a link even after a same-size replacement with the old timestamp', async () => {
+    const file = join(dir, 'track.wav')
+    const original = makeFakeWav()
+    writeFileSync(file, original)
+    const initial = statSync(file)
+    const payload: CanvasBoardPayload = {
+      nodes: [{ id: 'clip', type: 'audio', filePath: file }, { id: 'pic', type: 'image', compareFilePath: file }],
+      pages: [{ id: 'clip', index: 0, x: 1, y: 1, w: 240, h: 240, backgroundFilePath: file }],
+    }
+    const receipt = await stampLinkedMedia(payload, dir)
+    expect(receipt).toHaveLength(3)
+    expect(receipt[0].digest).toHaveLength(64)
+    expect((await verifyLinkedMedia(payload, dir, receipt)).nodes[0].linkedState).toBeUndefined()
+    const replaced = Buffer.from(original)
+    replaced[24] ^= 1
+    writeFileSync(file, replaced)
+    utimesSync(file, initial.atime, initial.mtime)
+    expect(await stampLinkedMedia(payload, dir, receipt)).toEqual(receipt)
+    const projection = await verifyLinkedMedia(payload, dir, receipt)
+    expect(projection.nodes.map(n => n.linkedState)).toEqual(['changed', 'changed'])
+    expect(projection.pages?.[0].linkedState).toBe('changed')
+    expect(payload.nodes[0].linkedState).toBeUndefined()
+    unlinkSync(file)
+    expect((await verifyLinkedMedia(payload, dir, receipt)).nodes[0].linkedState).toBe('missing')
+    expect((await verifyLinkedMedia(payload, dir)).nodes[0].linkedState).toBe('unverified')
+  })
 
   beforeEach(() => {
     clearAllCanvasMediaGrants()

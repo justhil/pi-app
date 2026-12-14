@@ -24,8 +24,9 @@ import {
   type CanvasStrokeWire,
   type CanvasSummaryWire,
   type Cursor,
+  type MethodParams,
 } from '@shared/remote'
-import { readCanvasBoardAsset, saveCanvasBoardAsset } from '../canvas/canvas-assets'
+import { canShareCanvasAsset, CanvasUploadRequired, readCanvasBoardAsset, saveCanvasBoardAsset } from '../canvas/canvas-assets'
 import { CanvasHub } from '../canvas/canvas-hub'
 import { RpcFail } from './errors'
 import type { HubClient, SessionHub } from './session-hub'
@@ -70,6 +71,10 @@ function fromStrokeWire(s: CanvasStrokeWire): CanvasInkStroke {
 
 function toNodeWire(n: CanvasBoardNode): CanvasNodeWire {
   const r = nodeRect(n)
+  if (n.type === 'review-view') {
+    return { id: n.id, type: 'note', x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h),
+      locked: true, markdown: 'Local review · desktop only' }
+  }
   return {
     id: n.id,
     type: n.type,
@@ -158,6 +163,7 @@ function toBoardSnapshotWire(surface: CanvasSurface): CanvasBoardSnapshotWire {
   const bp = surface.payload as CanvasBoardPayload
   return {
     id: surface.id,
+    ...(surface.library && surface.library.version > 1 && { version: surface.library.version }),
     title: surface.title,
     ...(surface.subtitle ? { subtitle: surface.subtitle } : {}),
     source: surface.source,
@@ -223,9 +229,17 @@ function fromPatchWire(patch: CanvasPatchBodyWire): CanvasPatchOp {
   }
 }
 
+function rethrowCanvasError(error: unknown): never {
+  if (error instanceof CanvasUploadRequired) throw new RpcFail('conflict', error.message)
+  throw error
+}
+
+type PendingWatch = { sessionKey: string; boardId?: string }
+
 export class RemoteCanvasRouter {
   private readonly watchersByBoard = new Map<string, Set<HubClient>>()
   private readonly listSubscribers = new Map<HubClient, string>()
+  private readonly pending = new Map<HubClient, Set<PendingWatch>>()
   private readonly unsubHub: () => void
   private readonly fallbackAssetsDir?: string
   private readonly sessionsRoot?: string
@@ -237,9 +251,10 @@ export class RemoteCanvasRouter {
     opts: { fallbackAssetsDir?: string; sessionsRoot?: string } = {},
   ) {
     this.fallbackAssetsDir = opts.fallbackAssetsDir
-    this.sessionsRoot = opts.sessionsRoot
+    this.sessionsRoot = opts.sessionsRoot ?? hub.sessionsRoot
     this.unsubHub = hub.subscribe((ev) => {
       if (ev.type === 'patch') {
+        if (this.hub.isLocalReview(ev.boardId)) return
         const subs = this.watchersByBoard.get(ev.boardId)
         if (!subs || subs.size === 0) return
         const payload = {
@@ -249,10 +264,11 @@ export class RemoteCanvasRouter {
           updatedAt: Math.round(ev.surface.updatedAt),
           activePeerCount: ev.activePeerCount,
           patch: toPatchWire(ev.patch),
-          ...(ev.patch.payloadPatch || ev.patch.autoLayout ? { board: toBoardSnapshotWire(ev.surface) } : {}),
+          ...(ev.snapshot ? { board: toBoardSnapshotWire(ev.surface) } : {}),
         }
         for (const client of subs) {
-          if (client.id === this.currentPatchOriginClientId) continue
+          if (client.id === this.currentPatchOriginClientId ||
+              !this.hub.isBoardAccessibleBySession(ev.boardId, this.listSubscribers.get(client))) continue
           client.sendEvent('canvas.patch', payload)
         }
       } else if (ev.type === 'list-changed') {
@@ -268,6 +284,7 @@ export class RemoteCanvasRouter {
           })
         }
       } else if (ev.type === 'ephemeral') {
+        if (this.hub.isLocalReview(ev.frame.boardId)) return
         const subs = this.watchersByBoard.get(ev.frame.boardId)
         if (!subs || subs.size === 0) return
         const frameWire: CanvasEphemeralFrameWire = {
@@ -287,13 +304,14 @@ export class RemoteCanvasRouter {
           at: Math.round(ev.frame.at),
         }
         for (const client of subs) {
-          if (client.id === ev.frame.actorId) continue
+          if (client.id === ev.frame.actorId ||
+              !this.hub.isBoardAccessibleBySession(ev.frame.boardId, this.listSubscribers.get(client))) continue
           client.sendEvent('canvas.ephemeral', frameWire)
         }
       } else if (ev.type === 'capture-request') {
         const subs = this.watchersByBoard.get(ev.boardId)
         if (!subs || subs.size === 0) return
-        const first = subs.values().next().value
+        const first = [...subs].find(c => this.hub.isBoardAccessibleBySession(ev.boardId, this.listSubscribers.get(c)))
         if (first) {
           first.sendEvent('canvas.captureRequest', {
             requestId: ev.requestId,
@@ -308,16 +326,54 @@ export class RemoteCanvasRouter {
     this.unsubHub()
     this.watchersByBoard.clear()
     this.listSubscribers.clear()
+    this.pending.clear()
   }
 
   detach(client: HubClient): void {
-    this.listSubscribers.delete(client)
-    for (const [boardId, set] of this.watchersByBoard) {
-      if (set.delete(client)) {
-        if (set.size === 0) this.watchersByBoard.delete(boardId)
-        this.hub.unwatchBoard(client.id, boardId)
+    this.hub.forgetRemoteEdits(client.id)
+    this.unwatch(client)
+  }
+
+  /** Discovery and saving can outlive a tab. Return the RPC result but never reattach a
+   * departed peer or replace the session they subscribed to while waiting for disk. */
+  private async resolveWatch<T>(
+    client: HubClient, sessionKey: string, boardId: string | undefined, read: () => Promise<T>,
+  ): Promise<[T, boolean]> {
+    const pending = this.pending.get(client) ?? new Set<PendingWatch>()
+    this.pending.set(client, pending)
+    for (const old of pending) {
+      if (!sessionFilesEqual(old.sessionKey, sessionKey)) pending.delete(old)
+    }
+    const ticket = { sessionKey, boardId }
+    pending.add(ticket)
+    try {
+      const value = await read()
+      return [value, this.pending.get(client) === pending && pending.has(ticket)]
+    } finally {
+      pending.delete(ticket)
+      if (!pending.size && this.pending.get(client) === pending) this.pending.delete(client)
+    }
+  }
+
+  private watch(client: HubClient, sessionFile: string, boardId?: string): void {
+    const previous = this.listSubscribers.get(client)
+    if (previous && !sessionFilesEqual(previous, sessionFile)) {
+      for (const [id, peers] of this.watchersByBoard) {
+        if (peers.has(client) && !this.hub.isBoardAccessibleBySession(id, sessionFile)) this.dropBoard(client, id)
       }
     }
+    this.listSubscribers.set(client, sessionFile)
+    if (!boardId) return
+    const peers = this.watchersByBoard.get(boardId) ?? new Set<HubClient>()
+    this.watchersByBoard.set(boardId, peers)
+    peers.add(client)
+    this.hub.watchBoard(client.id, boardId)
+  }
+
+  private async discover(sessionKey: string): Promise<string> {
+    const { entry, projectId } = await this.sessionHub.authorize(sessionKey)
+    await this.hub.discoverWorkspaceBoards(projectId, entry.sessionFile)
+    return entry.sessionFile
   }
 
   async list(
@@ -325,16 +381,16 @@ export class RemoteCanvasRouter {
     sessionKey: string,
     allSessions = false,
   ): Promise<{ epoch: string; seq: number; activeBoardId?: string; boards: CanvasSummaryWire[] }> {
-    const { entry, projectId } = await this.sessionHub.authorize(sessionKey)
-    await this.hub.discoverWorkspaceBoards(projectId, entry.sessionFile)
-    this.listSubscribers.set(client, entry.sessionFile)
+    const [sessionFile, current] = await this.resolveWatch(client, sessionKey, undefined, () => this.discover(sessionKey))
+    if (current) this.watch(client, sessionFile)
 
     const snap = this.hub.getSnapshot()
-    const visible = this.hub.listForSession(entry.sessionFile, allSessions)
+    const visible = this.hub.listForSession(sessionFile, allSessions).filter(s => !this.hub.isLocalReview(s.id))
     const boards: CanvasSummaryWire[] = visible.map((s) => {
       const bp = s.payload as CanvasBoardPayload
       return {
         id: s.id,
+        ...(s.library && s.library.version > 1 && { version: s.library.version }),
         title: s.title,
         ...(s.subtitle ? { subtitle: s.subtitle } : {}),
         source: s.source,
@@ -366,27 +422,15 @@ export class RemoteCanvasRouter {
     boardId: string,
     cursor?: Cursor,
   ): Promise<CanvasOpenResultWire> {
-    const { entry, projectId } = await this.sessionHub.authorize(sessionKey)
-    await this.hub.discoverWorkspaceBoards(projectId, entry.sessionFile)
-    if (!this.hub.isBoardAccessibleBySession(boardId, entry.sessionFile)) {
+    const [sessionFile, current] = await this.resolveWatch(client, sessionKey, boardId, () => this.discover(sessionKey))
+    if (!this.hub.isBoardAccessibleBySession(boardId, sessionFile)) {
       throw new RpcFail('not_found', `board "${boardId}" not found`)
     }
 
-    let set = this.watchersByBoard.get(boardId)
-    if (!set) {
-      set = new Set()
-      this.watchersByBoard.set(boardId, set)
-    }
-    set.add(client)
-    this.listSubscribers.set(client, entry.sessionFile)
-    this.hub.watchBoard(client.id, boardId)
-
+    if (this.hub.isLocalReview(boardId)) throw new RpcFail('not_found', 'Local board')
     const opened = this.hub.openBoard(boardId, cursor ?? null)
-    if (!opened) {
-      set.delete(client)
-      this.hub.unwatchBoard(client.id, boardId)
-      throw new RpcFail('not_found', `board "${boardId}" not found`)
-    }
+    if (!opened) throw new RpcFail('not_found', `board "${boardId}" not found`)
+    if (current) this.watch(client, sessionFile, boardId)
 
     if (opened.kind === 'replay') {
       return {
@@ -414,39 +458,42 @@ export class RemoteCanvasRouter {
     }
   }
 
+  private dropBoard(client: HubClient, boardId: string): void {
+    const peers = this.watchersByBoard.get(boardId)
+    if (!peers?.delete(client)) return
+    if (peers.size === 0) this.watchersByBoard.delete(boardId)
+    this.hub.unwatchBoard(client.id, boardId)
+  }
+
   unwatch(client: HubClient, boardId?: string): void {
     if (boardId) {
-      const set = this.watchersByBoard.get(boardId)
-      if (set?.delete(client) && set.size === 0) {
-        this.watchersByBoard.delete(boardId)
-      }
-      this.hub.unwatchBoard(client.id, boardId)
+      const pending = this.pending.get(client)
+      if (pending) for (const ticket of pending) if (ticket.boardId === boardId) pending.delete(ticket)
+      this.dropBoard(client, boardId)
       return
     }
-    for (const [bid, set] of this.watchersByBoard) {
-      if (set.delete(client)) {
-        if (set.size === 0) this.watchersByBoard.delete(bid)
-        this.hub.unwatchBoard(client.id, bid)
-      }
-    }
+    this.pending.delete(client)
+    this.listSubscribers.delete(client)
+    for (const id of this.watchersByBoard.keys()) this.dropBoard(client, id)
   }
 
   async create(
-    client: HubClient,
-    params: {
-      sessionKey: string
-      boardId?: string
-      title: string
-      subtitle?: string
-      pinned?: boolean
-      background?: CanvasBoardPayload['background']
-      nodes?: CanvasNodeWire[]
-      pages?: CanvasPageFrameWire[]
-      strokes?: CanvasStrokeWire[]
-    },
+    client: HubClient, params: MethodParams<'canvas.create'>,
   ): Promise<{ epoch: string; seq: number; board: CanvasBoardSnapshotWire }> {
+    const save = () => this.createBoard(params)
+    const [created, current] = params.watch === false
+      ? [await save(), false] as const
+      : await this.resolveWatch(client, params.sessionKey, params.boardId, save)
+    const { sessionFile, surface, seq } = created
+    if (current) this.watch(client, sessionFile, surface.id)
+    return { epoch: this.hub.epoch, seq, board: toBoardSnapshotWire(surface) }
+  }
+
+  private async createBoard(params: MethodParams<'canvas.create'>) {
     const { entry, projectId } = await this.sessionHub.authorize(params.sessionKey)
     const id = params.boardId?.trim() || `board-${randomBytes(4).toString('hex')}`
+    await this.hub.ensureHydrated()
+    if (this.hub.hasBoardId(id)) throw new RpcFail('bad_request', 'Board id unavailable')
     const payload: CanvasBoardPayload = {
       layout: 'free',
       nodes: (params.nodes ?? []).map(fromNodeWire),
@@ -455,7 +502,7 @@ export class RemoteCanvasRouter {
       ...(params.pages && params.pages.length > 0 ? { pages: params.pages } : {}),
       ...(params.background ? { background: params.background } : {}),
     }
-    const { surface, seq } = this.hub.presentSurface({
+    const { surface, seq } = await this.hub.createSurface({
       id,
       title: params.title,
       subtitle: params.subtitle,
@@ -465,24 +512,10 @@ export class RemoteCanvasRouter {
       pinned: Boolean(params.pinned),
       sessionFile: entry.sessionFile,
       workspaceRoot: projectId,
-      focus: true,
-    })
+      focus: params.watch !== false,
+    }, { shared: true }).catch(rethrowCanvasError)
 
-    // Auto-watch for the creator
-    let set = this.watchersByBoard.get(surface.id)
-    if (!set) {
-      set = new Set()
-      this.watchersByBoard.set(surface.id, set)
-    }
-    set.add(client)
-    this.listSubscribers.set(client, entry.sessionFile)
-    this.hub.watchBoard(client.id, surface.id)
-
-    return {
-      epoch: this.hub.epoch,
-      seq,
-      board: toBoardSnapshotWire(surface),
-    }
+    return { sessionFile: entry.sessionFile, surface, seq }
   }
 
   async patch(
@@ -495,10 +528,15 @@ export class RemoteCanvasRouter {
     if (!this.hub.isBoardAccessibleBySession(boardId, entry.sessionFile)) {
       throw new RpcFail('not_found', `board "${boardId}" not found`)
     }
+    if (this.hub.isLocalReview(boardId)) {
+      throw new RpcFail('not_found', 'Local review is read-only on this device')
+    }
     this.currentPatchOriginClientId = client.id
     let applied: ReturnType<CanvasHub['applyPatch']>
     try {
-      applied = this.hub.applyPatch(boardId, fromPatchWire(patchBody), projectId)
+      applied = this.hub.applyPatch(boardId, fromPatchWire(patchBody), projectId, false, { clientId: client.id })
+    } catch (error) {
+      rethrowCanvasError(error)
     } finally {
       this.currentPatchOriginClientId = null
     }
@@ -518,13 +556,14 @@ export class RemoteCanvasRouter {
   ): Promise<{ removed: string[] }> {
     const { entry } = await this.sessionHub.authorize(sessionKey)
     if (clearNonPinned) {
-      return { removed: this.hub.clearNonPinned(entry.sessionFile) }
+      return { removed: await this.hub.clearNonPinned(entry.sessionFile, 'shared') }
     }
     if (!boardId) throw new RpcFail('bad_request', 'provide boardId or clearNonPinned: true')
     if (!this.hub.isBoardAccessibleBySession(boardId, entry.sessionFile)) {
       throw new RpcFail('not_found', `board "${boardId}" not found`)
     }
-    const ok = this.hub.removeSurface(boardId)
+    if (this.hub.isLocalReview(boardId)) throw new RpcFail('not_found', 'Local board')
+    const ok = await this.hub.removeSurface(boardId)
     return { removed: ok ? [boardId] : [] }
   }
 
@@ -546,6 +585,7 @@ export class RemoteCanvasRouter {
       workspaceRoot: projectId,
       sessionsRoot: this.sessionsRoot,
       fallbackAssetsDir: this.fallbackAssetsDir,
+      sharedUpload: true,
     })
     return {
       assetPath: saved.assetPath,
@@ -563,18 +603,25 @@ export class RemoteCanvasRouter {
       sessionFile: entry.sessionFile,
       workspaceRoot: projectId,
       referencedPaths: referenced,
+      sharedOnly: true,
       sessionsRoot: this.sessionsRoot,
     })
-    if (!loaded) throw new RpcFail('not_found', 'canvas asset not found or unauthorized')
+    if (!loaded || !canShareCanvasAsset(filePath, entry.sessionFile,
+      this.hub.referencedAssetPathsForSession(entry.sessionFile), this.sessionsRoot)) {
+      throw new RpcFail('not_found', 'canvas asset not found or unauthorized')
+    }
+    const { prepareSharedCanvasAssetBytes } = await import('../canvas/canvas-assets')
+    const prepared = await prepareSharedCanvasAssetBytes(loaded, CANVAS_ASSET_MAX_BYTES).catch(() => null)
+    if (!prepared) throw new RpcFail('bad_request', 'asset exceeds 16 MB limit')
     return {
-      mime: loaded.mime,
-      data: Buffer.from(loaded.bytes).toString('base64'),
+      mime: prepared.mime,
+      data: Buffer.from(prepared.bytes).toString('base64'),
     }
   }
 
   publishEphemeral(client: HubClient, frame: CanvasEphemeralFrameWire): boolean {
     const set = this.watchersByBoard.get(frame.boardId)
-    if (!set?.has(client)) return false
+    if (!set?.has(client) || this.hub.isLocalReview(frame.boardId)) return false
     const internal: CanvasEphemeralStrokeFrame = {
       boardId: frame.boardId,
       actorId: client.id,

@@ -6,7 +6,7 @@ import {
   type MethodParams,
   type MethodResult,
 } from '@shared/remote'
-import { readCanvasBoardAsset, saveCanvasBoardAsset } from '../canvas/canvas-assets'
+import { canShareCanvasAsset, readCanvasBoardAsset, saveCanvasBoardAsset } from '../canvas/canvas-assets'
 import type { RemoteCanvasRouter } from './canvas-router'
 import { RpcFail } from './errors'
 import type { RemoteHostPort } from './host-port'
@@ -107,7 +107,7 @@ export class RemoteTransferStore {
         updatedAt: this.now(),
       }
       this.uploads.set(key, entry)
-    } else if (entry.totalBytes !== p.totalBytes || entry.target !== p.target) {
+    } else if (entry.totalBytes !== p.totalBytes || entry.target !== p.target || entry.sessionKey !== p.sessionKey) {
       this.uploads.delete(key)
       throw new RpcFail('conflict', 'transfer metadata mismatch')
     }
@@ -166,6 +166,8 @@ export class RemoteTransferStore {
       name: entry.name,
       sessionFile: sessEntry.sessionFile,
       workspaceRoot: projectId,
+      sessionsRoot: this.canvas.hub.sessionsRoot,
+      sharedUpload: true,
     })
     return {
       receivedBytes: entry.totalBytes,
@@ -181,26 +183,39 @@ export class RemoteTransferStore {
     p: MethodParams<'transfer.downloadChunk'>,
   ): Promise<MethodResult<'transfer.downloadChunk'>> {
     this.prune()
-    const cacheKey = `${deviceId}:${p.target}:${p.sessionKey ?? ''}:${p.path}`
+    const cacheKey = JSON.stringify([deviceId, p.target, p.sessionKey, p.path])
+    if (p.target === 'canvasAsset' && !p.sessionKey) throw new RpcFail('bad_request', 'sessionKey is required for canvasAsset download')
+    const session = p.target === 'canvasAsset' ? await this.hub.authorize(p.sessionKey!) : null
+    const canRead = () => !session || canShareCanvasAsset(p.path, session.entry.sessionFile,
+      this.canvas.hub.referencedAssetPathsForSession(session.entry.sessionFile), this.canvas.hub.sessionsRoot)
+    // A cached first chunk is not an access grant for the rest of a closed board.
+    if (!canRead()) {
+      this.downloadCache.delete(cacheKey)
+      throw new RpcFail('not_found', 'canvas asset not found or unauthorized')
+    }
     let cached = this.downloadCache.get(cacheKey)
     if (!cached) {
-      if (p.target === 'attachment') {
+      if (!session) {
         const file = await this.port.readAttachment(p.path)
         if (!file) throw new RpcFail('not_found', 'attachment not found')
         if (file.bytes.byteLength > ATTACHMENT_MAX_BYTES) throw new RpcFail('bad_request', 'attachment too large')
         cached = { bytes: file.bytes, mime: file.mime, expiresAt: this.now() + DOWNLOAD_CACHE_TTL_MS }
       } else {
-        if (!p.sessionKey) throw new RpcFail('bad_request', 'sessionKey is required for canvasAsset download')
-        const { entry: sessEntry, projectId } = await this.hub.authorize(p.sessionKey)
+        const { entry: sessEntry, projectId } = session
         const referenced = this.canvas.hub.referencedAssetPathsForSession(sessEntry.sessionFile)
         const loaded = await readCanvasBoardAsset({
           filePath: p.path,
           sessionFile: sessEntry.sessionFile,
           workspaceRoot: projectId,
           referencedPaths: referenced,
+          sessionsRoot: this.canvas.hub.sessionsRoot,
+          sharedOnly: true,
         })
-        if (!loaded) throw new RpcFail('not_found', 'canvas asset not found or unauthorized')
-        cached = { bytes: loaded.bytes, mime: loaded.mime, expiresAt: this.now() + DOWNLOAD_CACHE_TTL_MS }
+        if (!loaded || !canRead()) throw new RpcFail('not_found', 'canvas asset not found or unauthorized')
+        const { prepareSharedCanvasAssetBytes } = await import('../canvas/canvas-assets')
+        const prepared = await prepareSharedCanvasAssetBytes(loaded, CANVAS_ASSET_MAX_BYTES).catch(() => null)
+        if (!prepared) throw new RpcFail('bad_request', 'transfer exceeds size limit')
+        cached = { bytes: prepared.bytes, mime: prepared.mime, expiresAt: this.now() + DOWNLOAD_CACHE_TTL_MS }
       }
       this.downloadCache.set(cacheKey, cached)
     } else {

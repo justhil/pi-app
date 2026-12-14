@@ -1,0 +1,23 @@
+[package]
+name = "pi-canvas-window"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "2.16.17", default-features = false, features = ["napi6", "dyn-symbols"] }
+napi-derive = "2.16.13"
+windows = { version = "0.61.3", features = [
+  "Foundation", "Graphics_Capture", "Graphics_DirectX_Direct3D11",
+  "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Dwm", "Win32_System_Diagnostics_ToolHelp",
+  "Win32_Security", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture", "Win32_UI_WindowsAndMessaging"
+] }
+
+[profile.release]
+strip = true
+lto = "thin"

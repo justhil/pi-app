@@ -1,4 +1,10 @@
-import { app, BrowserWindow, clipboard } from 'electron'
+import { basename } from 'node:path'
+import { app, BrowserWindow, clipboard, dialog } from 'electron'
+import { CANVAS_CLEAR_SCOPES } from '@shared/canvas-types'
+import { canvasWindowView, canvasLibraryList, canvasLibraryOpen, canvasLibraryChange, canvasLibraryCleanup, canvasLibraryRefreshReview } from '@shared/canvas-library'
+import { canvasTransitions as transitions } from '../../canvas/canvas-transitions'
+import { windowTasks } from '../../canvas/window-task'
+import { reviewLive, reviewLocation, reviewPick, reviewPolicy, reviewQuery, type ReviewPickResult } from '@shared/canvas-review'
 import { z } from 'zod'
 import { registerHandlerWithSchema } from '../registry'
 import { resolveCanvasToolFromRenderer } from '../../canvas/canvas-tool-bridge'
@@ -99,7 +105,7 @@ const boardPickOpenSchema = z
   .optional()
 
 const popoutSyncPayloadSchema = z.object({
-  surfaces: z.array(z.record(z.string(), z.unknown())).max(64),
+  view: canvasWindowView.optional(),
   activeSurfaceId: z.string().nullable(),
   showAllSessions: z.boolean(),
   workspaceRoot: z.string().max(2048).nullable().optional(),
@@ -115,7 +121,7 @@ const popoutSyncPayloadSchema = z.object({
 
 const popoutOpenSchema = popoutSyncPayloadSchema.optional()
 
-const popoutSyncSchema = popoutSyncPayloadSchema.extend({
+const popoutSyncSchema = popoutSyncPayloadSchema.partial({ activeSurfaceId: true }).extend({
   source: z.enum(['main', 'popout']),
 })
 
@@ -127,6 +133,7 @@ const popoutSubmitPromptSchema = z.object({
   workspaceRoot: z.string().nullable().optional(),
   sessionFile: z.string().nullable().optional(),
   location: z.object({
+    review: reviewLocation.optional(),
     surfaceId: z.string(), title: z.string(), updatedAt: z.number().finite(),
     nodeIds: z.array(z.string()).optional(), strokeIds: z.array(z.string()).optional(), expandedNodeId: z.string().optional(),
     region: z.object({ minX: z.number().finite(), minY: z.number().finite(), maxX: z.number().finite(), maxY: z.number().finite() }).optional(),
@@ -140,16 +147,16 @@ const popoutSubmitPromptSchema = z.object({
 
 const prototypeCompileSchema = z.object({
   mode: z.enum(['html', 'react']).optional(),
-  code: z.string().max(1_500_000),
-  css: z.string().max(500_000).optional(),
-  files: z.record(z.string(), z.string().max(500_000)).optional(),
+  code: z.string().max(8_000_000),
+  css: z.string().max(4_000_000).optional(),
+  files: z.record(z.string(), z.string().max(4_000_000)).optional(),
   filePath: z.string().max(2048).optional(),
   tailwind: z.boolean().optional(),
   includeRuntime: z.boolean().optional(),
 })
 
 const svgToPngSchema = z.object({
-  svg: z.string().min(10).max(4_000_000),
+  svg: z.string().min(10).max(32 * 1024 * 1024),
   width: z.number().min(32).max(4096).optional(),
   height: z.number().min(32).max(4096).optional(),
   scale: z.number().min(1).max(3).optional(),
@@ -234,16 +241,42 @@ const adbInputSchema = z.discriminatedUnion('action', [
 
 let quitHooked = false
 
+function isCanvasDesktop(event?: Electron.IpcMainInvokeEvent): event is Electron.IpcMainInvokeEvent {
+  if (!event || event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame) return false
+  return event.sender === getMainWindow()?.webContents || event.sender === getCanvasPopoutWindow()?.webContents
+}
+
 export function registerCanvasHandlers(): void {
   registerExtraCanvasWindowGetter(getCanvasPopoutWindow)
+  canvasHub.setPrepareTransition(transitions.prepare, transitions.finish)
+
+  registerHandlerWithSchema('ipc:canvas.hub.prepared', z.object({
+    requestId: z.string().uuid(), ok: z.boolean(),
+  }).strict(), async (req, event) => {
+    return isCanvasDesktop(event) && transitions.acknowledge(event.sender, req.requestId, req.ok)
+  })
+  registerHandlerWithSchema('ipc:canvas.hub.inputIdle', z.object({
+    boardId: z.string().min(1).max(256),
+  }).strict(), async (req, event) => isCanvasDesktop(event) && canvasHub.resumeDelivery(req.boardId))
+  const forbidden = { ok: false, error: 'forbidden' }
+  registerHandlerWithSchema('ipc:canvas.library.list', canvasLibraryList, async (req, event) =>
+    isCanvasDesktop(event) ? canvasHub.libraryList(req) : forbidden)
+  registerHandlerWithSchema('ipc:canvas.library.open', canvasLibraryOpen, async (req, event) =>
+    isCanvasDesktop(event) ? canvasHub.libraryOpen(req) : forbidden)
+  registerHandlerWithSchema('ipc:canvas.library.change', canvasLibraryChange, async (req, event) =>
+    isCanvasDesktop(event) ? canvasHub.libraryChange(req) : forbidden)
+  registerHandlerWithSchema('ipc:canvas.library.cleanup', canvasLibraryCleanup, async (req, event) =>
+    isCanvasDesktop(event) ? canvasHub.libraryCleanup(req) : forbidden)
+  registerHandlerWithSchema('ipc:canvas.library.refreshReview', canvasLibraryRefreshReview, async (req, event) =>
+    isCanvasDesktop(event) ? canvasHub.refreshReview(req) : forbidden)
+
   if (!quitHooked) {
     quitHooked = true
     app.once('before-quit', () => {
       stopAllAdbStreams()
       unwatchAllCanvasFiles()
       clearAllCanvasMediaGrants()
-      closeCanvasPopoutWindow()
-      void canvasHub.flushAll()
+      void closeCanvasPopoutWindow(true)
     })
   }
 
@@ -324,7 +357,63 @@ export function registerCanvasHandlers(): void {
     return { ok: unwatchCanvasFile(req.watchId) }
   })
 
-  registerHandlerWithSchema('ipc:canvas.board.save', boardSaveSchema, async (req) => {
+  // A phone, background Worker, popout or imported board cannot enable desktop autonomy.
+  let detachPolicy: (() => void) | undefined
+  registerHandlerWithSchema('ipc:canvas.review.policy', reviewPolicy, async (req, event) => {
+    if (!event || event.senderFrame !== event.sender.mainFrame || event.sender !== getMainWindow()?.webContents ||
+        process.platform !== 'win32' || process.arch !== 'x64') return false
+    detachPolicy?.()
+    const sender = event.sender
+    windowTasks.allow(req.sessionFile, sender.id)
+    if (req.sessionFile) {
+      // A sandboxed document card can navigate while the desktop conversation stays put.
+      const onNavigate = ({ isMainFrame, isSameDocument }: Electron.WebContentsDidStartNavigationEventParams) => {
+        if (isMainFrame && !isSameDocument) revoke()
+      }
+      const revoke = () => {
+        windowTasks.allow(null, sender.id)
+        sender.off('destroyed', revoke).off('render-process-gone', revoke).off('did-start-navigation', onNavigate)
+        detachPolicy = undefined
+      }
+      detachPolicy = revoke
+      sender.once('destroyed', revoke).once('render-process-gone', revoke).on('did-start-navigation', onNavigate)
+    }
+    return true
+  })
+  registerHandlerWithSchema('ipc:canvas.review.live', reviewLive, async (req, event) => {
+    if (!event || event.senderFrame !== event.sender.mainFrame) return 'unavailable'
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || (win !== getMainWindow() && win !== getCanvasPopoutWindow())) return 'unavailable'
+    const { windowReview } = await import('../../canvas/window-review')
+    return windowReview(win, canvasHub, req)
+  })
+  registerHandlerWithSchema('ipc:canvas.review.read', reviewQuery, async (req, event) =>
+    isCanvasDesktop(event) ? canvasHub.reviews.query(canvasHub, req) : { ok: false })
+  registerHandlerWithSchema('ipc:canvas.review.pick', reviewPick, async (req, event): Promise<ReviewPickResult> => {
+    if (!isCanvasDesktop(event)) return { ok: false }
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win) return { ok: false }
+    const { boardId, title, workspaceRoot, sessionFile, reviewWindow } = req
+    const result = reviewWindow ? null : await dialog.showOpenDialog(win, {
+      properties: ['openFile', 'multiSelections'], filters: [{ name: 'Pi Review', extensions: ['pi-review'] }],
+    })
+    if (result && (result.canceled || !result.filePaths.length)) return { ok: false, cancelled: true }
+    try {
+      const name = result?.filePaths.map(path => basename(path, '.pi-review')).join(' + ').slice(0, 256)
+      await canvasHub.createReviewSurface({
+        id: boardId, title: name || title, workspaceRoot, sessionFile,
+        wide: req.wide, files: reviewWindow ? { reviewWindow } : result!.filePaths,
+      })
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, ...(err instanceof Error && err.message === 'review_size' ? { error: 'review_size' } : {}) }
+    }
+  })
+
+  registerHandlerWithSchema('ipc:canvas.board.save', boardSaveSchema, async (req, event) => {
+    if (!isCanvasDesktop(event)) return { ok: false, error: 'forbidden' }
+    await canvasHub.ensureHydrated()
+    if (canvasHub.catalogUnavailable || canvasHub.hasBoardId(req.id)) return { ok: false, error: 'managed_board' }
     return saveCanvasBoardDocument({
       id: req.id,
       title: req.title,
@@ -363,40 +452,32 @@ export function registerCanvasHandlers(): void {
     )
   })
 
-  registerHandlerWithSchema('ipc:canvas.popout.open', popoutOpenSchema, async (req) => {
-    return openCanvasPopoutWindow(
-      req
-        ? {
-            surfaces: req.surfaces as unknown as CanvasSurface[],
-            activeSurfaceId: req.activeSurfaceId,
-            showAllSessions: req.showAllSessions,
-            workspaceRoot: req.workspaceRoot,
-            sessionFile: req.sessionFile,
-            aiRunState: req.aiRunState,
-          }
-        : undefined,
-    )
+  registerHandlerWithSchema('ipc:canvas.popout.open', popoutOpenSchema, async (req, event) => {
+    if (!isCanvasDesktop(event) || event.sender !== getMainWindow()?.webContents) return forbidden
+    // Focusing the existing popout must never rewind it to a stale main-window tab.
+    if (getCanvasPopoutWindow()) return openCanvasPopoutWindow()
+    const ids = req?.activeSurfaceId ? [req.activeSurfaceId] : []
+    if (!await transitions.prepare(ids)) return { ok: false, error: 'busy' }
+    try {
+      return openCanvasPopoutWindow(req)
+    } finally {
+      transitions.finish(ids)
+    }
   })
 
-  registerHandlerWithSchema('ipc:canvas.popout.close', adbEmptySchema, async () => {
+  registerHandlerWithSchema('ipc:canvas.popout.close', adbEmptySchema, async (_req, event) => {
+    if (!isCanvasDesktop(event)) return forbidden
     return closeCanvasPopoutWindow()
   })
 
-  registerHandlerWithSchema('ipc:canvas.popout.setAlwaysOnTop', popoutAlwaysOnTopSchema, async (req) => {
+  registerHandlerWithSchema('ipc:canvas.popout.setAlwaysOnTop', popoutAlwaysOnTopSchema, async (req, event) => {
+    if (!isCanvasDesktop(event)) return forbidden
     return setCanvasPopoutAlwaysOnTop(req.enabled)
   })
 
-  registerHandlerWithSchema('ipc:canvas.popout.sync', popoutSyncSchema, async (req) => {
-    return syncCanvasPopoutState({
-      type: 'canvas-popout-sync',
-      source: req.source,
-      surfaces: req.surfaces as unknown as CanvasSurface[],
-      activeSurfaceId: req.activeSurfaceId,
-      showAllSessions: req.showAllSessions,
-      workspaceRoot: req.workspaceRoot,
-      sessionFile: req.sessionFile,
-      aiRunState: req.aiRunState,
-    })
+  registerHandlerWithSchema('ipc:canvas.popout.sync', popoutSyncSchema, async (req, event) => {
+    if (!isCanvasDesktop(event) || (req.source === 'main') !== (event.sender === getMainWindow()?.webContents)) return forbidden
+    return syncCanvasPopoutState({ ...req, type: 'canvas-popout-sync' })
   })
 
   registerHandlerWithSchema('ipc:canvas.popout.submitPrompt', popoutSubmitPromptSchema, async (req) => {
@@ -408,6 +489,7 @@ export function registerCanvasHandlers(): void {
   })
 
   registerHandlerWithSchema('ipc:canvas.popout.getState', adbEmptySchema, async (_req, event) => {
+    if (isCanvasDesktop(event)) transitions.ready(event.sender)
     return getCanvasPopoutState(event?.sender)
   })
 
@@ -450,7 +532,7 @@ export function registerCanvasHandlers(): void {
   registerHandlerWithSchema(
     'ipc:canvas.asset.put',
     z.object({
-      dataBase64: z.string().min(1).max(34_000_000),
+      dataBase64: z.string().min(1).max(180_000_000),
       mime: z.string().min(1).max(128),
       name: z.string().max(256).optional(),
       sessionFile: z.string().max(2048).nullable().optional(),
@@ -538,10 +620,12 @@ export function registerCanvasHandlers(): void {
       workspaceRoot: z.string().max(2048).nullable().optional(),
       sessionFile: z.string().max(2048).nullable().optional(),
     }),
-    async (req) => {
+    async (req, event) => {
+      if (isCanvasDesktop(event)) transitions.ready(event.sender)
       await canvasHub.discoverWorkspaceBoards(req.workspaceRoot ?? null, req.sessionFile ?? null)
-      if (Array.isArray(req.surfaces) && req.surfaces.length > 0) {
-        canvasHub.importFromRenderer({
+      if (canvasHub.catalogUnavailable) return { ok: false, error: 'unavailable' }
+      if (Array.isArray(req.surfaces)) {
+        await canvasHub.importLegacyBoards({
           surfaces: req.surfaces as unknown as CanvasSurface[],
           activeSurfaceId: req.activeSurfaceId ?? null,
           workspaceRoot: req.workspaceRoot ?? null,
@@ -567,7 +651,7 @@ export function registerCanvasHandlers(): void {
       focus: z.boolean().optional(),
     }),
     async (req) => {
-      const res = canvasHub.presentSurface({
+      const res = await canvasHub.createSurface({
         id: req.id,
         title: req.title,
         subtitle: req.subtitle,
@@ -590,15 +674,22 @@ export function registerCanvasHandlers(): void {
       boardId: z.string().min(1).max(256),
       patch: z.record(z.string(), z.unknown()),
       workspaceRoot: z.string().max(2048).nullable().optional(),
+      ackOnly: z.boolean().optional(),
+      expected: z.object({ epoch: z.string(), instance: z.number().int() }).optional(),
     }),
     async (req) => {
+      const current = canvasHub.getSurface(req.boardId)?.hub
+      if (req.expected && (current?.epoch !== req.expected.epoch || current.instance !== req.expected.instance)) {
+        return { ok: false, error: 'board_replaced' }
+      }
       const res = canvasHub.applyPatch(
         req.boardId,
         req.patch as unknown as CanvasPatchOp,
         req.workspaceRoot ?? null,
+        req.ackOnly === true,
       )
       if (!res) return { ok: false, error: 'not_found' }
-      return { ok: true, epoch: canvasHub.epoch, seq: res.seq, surface: res.surface, duplicate: res.duplicate }
+      return { ok: true, epoch: canvasHub.epoch, seq: res.seq, ...(req.ackOnly ? {} : { surface: res.surface }), duplicate: res.duplicate }
     },
   )
 
@@ -606,16 +697,23 @@ export function registerCanvasHandlers(): void {
     'ipc:canvas.hub.remove',
     z.object({
       boardId: z.string().max(256).optional(),
+      expected: z.object({ epoch: z.string(), instance: z.number().int() }).optional(),
       clearNonPinned: z.boolean().optional(),
+      scope: z.enum(CANVAS_CLEAR_SCOPES).optional(),
       sessionFile: z.string().max(2048).nullable().optional(),
     }),
     async (req) => {
       if (req.clearNonPinned) {
-        const removed = canvasHub.clearNonPinned(req.sessionFile ?? null)
+        const removed = await canvasHub.clearNonPinned(req.sessionFile ?? null, req.scope)
         return { ok: true, removed }
       }
       if (!req.boardId) return { ok: false, error: 'missing_board_id' }
-      return { ok: canvasHub.removeSurface(req.boardId), removed: [req.boardId] }
+      const current = canvasHub.getSurface(req.boardId)?.hub
+      if (req.expected && (current?.epoch !== req.expected.epoch || current.instance !== req.expected.instance)) {
+        return { ok: false, error: 'board_replaced' }
+      }
+      const ok = await canvasHub.removeSurface(req.boardId)
+      return { ok, removed: ok ? [req.boardId] : [] }
     },
   )
 

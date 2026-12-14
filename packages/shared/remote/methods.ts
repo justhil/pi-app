@@ -333,6 +333,7 @@ export const REMOTE_METHODS = {
         text: z.string().min(1).max(100_000),
         mode: z.enum(SEND_MODES),
         clientMessageId: z.string().min(8).max(80),
+        canvasBoardId: z.string().min(1).max(256).optional(),
         agentPurge: PurgeSendSchema.optional(),
       })
       .strict(),
@@ -514,6 +515,8 @@ export const REMOTE_METHODS = {
         subtitle: z.string().max(512).optional(),
         pinned: z.boolean().optional(),
         background: CanvasBoardBgSchema.optional(),
+        // Outbox replay is independent of the board currently being viewed.
+        watch: z.boolean().optional(),
         nodes: z.array(CanvasNodeWireSchema).max(256).optional(),
         pages: z.array(CanvasPageFrameSchema).max(256).optional(),
         strokes: z.array(CanvasStrokeSchema).max(4096).optional(),

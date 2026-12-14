@@ -2,6 +2,12 @@ import { CAPABILITY_IDS, normalizeCapabilities, type CapabilityId, type Capabili
 import { BROWSER_CORE_TOOLS, BROWSER_DEFERRED_TOOLS, BROWSER_TOOL_DEFS, BROWSER_TOOL_NAMES, leanSchema } from '@shared/browser-tools'
 import { CANVAS_TOOL_DEFS, CANVAS_TOOL_NAMES } from '@shared/canvas-tools'
 import piUiPrompt from './pi-ui.md?raw'
+import workspaceSkill from './canvas-workspace/SKILL.md?raw'
+
+const workspaceBody = workspaceSkill.replace(/^---[\s\S]*?\n---\s*/, '').trim()
+
+const scriptsLine = (scripts: string) => 'Desktop scripts: ' + JSON.stringify(scripts.replaceAll('\\', '/'))
+const workspacePrompt = (scripts: string) => workspaceBody + '\n' + scriptsLine(scripts)
 
 const BROWSER_TOOL_COUNT = BROWSER_TOOL_NAMES.length
 const CANVAS_TOOL_COUNT = CANVAS_TOOL_NAMES.length
@@ -53,12 +59,12 @@ const BROWSER_DEFERRED_NOTE = [
 const PROMPTS: Partial<Record<CapabilityId, string>> = {
   'pi-ui': piUiPrompt.replace(/^<!--[\s\S]*?-->\s*/, '').trim(),
   canvas: [
-    '# AI Canvas (Unified Spatial Boards)',
-    'The canvas_* tools manage persistent visual Canvas tabs in pi Desktop (scoped per session unless pinned; each tab is a unified 2D spatial board saved as a visible `.canvas.json` file).',
-    '- Unified Containment Model: every Canvas tab is a free 2D spatial board (`kind: "board"`) holding any mix of expandable cards (`nodes[]`): `note` (Markdown / exam problems / specs), `image` (single or `imageMode: "compare"` before/after slider), `audio` / `video` (zero-copy `filePath` streaming, never base64), `diagram` (`diagramFormat: "mermaid"|"svg"`), `html` (spacious centered HTML or React JSX/TSX + Tailwind + lucide-react interactive prototype card), `ui-block` (declarative widgets), `device-stream` (live Android ADB screen card), `delegation-tree` (live subagent topology card), and `group` frames, plus directed `edges[]` and layered vector `strokes[]`.',
-    '- Creating Tabs vs Updating Cards: call `canvas_present` with a new `id` to open a new Canvas board tab (shorthand `kind` values like `"html"`, `"diagram"`, `"markdown"`, `"image"`, `"device-stream"` automatically create a new board tab with a spacious centered card on the free board; users can expand any card `[⤢]` full-stage or write/lasso directly over it). Call `canvas_update` on an existing `id` to add/update cards (`upsertNodes` with `place: { relativeTo, side, gap? }`), connectors (`upsertEdges`), or AI grading annotations (`upsertStrokes` with `author: "ai", layer: "grading"`).',
-    '- Exam Grading & Sketch Review Loop: users write answers or sketches directly on the board (or inside an expanded card) and send a snapshot to you without leaving Canvas. Use `canvas_read({ id, includeScreenshot: true })` to inspect exact card coordinates and `inkRegions` occupied by user handwriting, then write feedback back onto the SAME board via `canvas_update` (place `rose`/`emerald` feedback notes beside questions avoiding `inkRegions`, and/or draw red checkmarks, circles, and arrows via `upsertStrokes`).',
-    '- canvas_close({ id? | all? }) closes Canvas tabs.',
+    '# AI Canvas',
+    'Proactively call canvas_present for visual deliverables: 3D/CAD/PCB models, UI/web prototypes, architecture or data diagrams, before/after image comparisons, media and interactive views. Skip routine commands, logs, plain Q&A and minor code edits. Reuse the same id across revisions, a new id for separate work; submit once without placement fields (Desktop handles layout, framing, tabs and retained versions).',
+    'For 3D, CAD or EDA outputs, export a headless workspace-relative .pi-review using <scripts> (Desktop scripts below when available) and present kind="board" with payload={"reviewFile":"result.pi-review"} (or reviewFiles to compare):',
+    '- Blender static scene + objects: blender --background --factory-startup --disable-autoexec model.blend --python-exit-code 1 --python "<scripts>/blender-review.py" -- --native -o result.pi-review',
+    '- KiCad / LCEDA / CAD assembly: uv run "<scripts>/canvas-review.py" kicad board.kicad_sch -o result.pi-review (or lceda review.json / cad report.json).',
+    'Do not read, screenshot, reposition the project or alter its camera just for display. For spatial editing or grading, call canvas_read({id}) (includeScreenshot only for visual evidence, view="guide" for advanced fields) and patch with canvas_update avoiding user inkRegions. Never erase user work without permission. Display is a request; never poll or retry to force visibility.',
   ].join('\n'),
   browser: [
     '# Built-in browser',
@@ -106,7 +112,7 @@ function available(id: CapabilityId): { ok: boolean; reason?: string } {
   return { ok: true }
 }
 
-export function capabilityCatalog(): CapabilityInfo[] {
+export function capabilityCatalog(scripts = ''): CapabilityInfo[] {
   return CAPABILITY_IDS.map((id) => {
     const a = available(id)
     return {
@@ -114,6 +120,7 @@ export function capabilityCatalog(): CapabilityInfo[] {
       available: a.ok,
       ...(a.reason ? { reason: a.reason } : {}),
       promptTokens: (promptFor(id) ? estimateTokens(promptFor(id)!.length) + SECTION_WRAPPER_TOKENS : 0) + TOOL_DEF_TOKENS(id),
+      ...(id === 'canvas' ? { workspaceTokens: estimateTokens(workspacePrompt(scripts).length) } : {}),
       tools: id === 'browser' || id === 'chrome' ? BROWSER_TOOL_COUNT : id === 'canvas' ? CANVAS_TOOL_COUNT : 0,
       ...((id === 'browser' || id === 'chrome') && deferTools() ? { coreTools: BROWSER_CORE_TOOLS.length } : {}),
     }
@@ -135,11 +142,24 @@ export function capabilitySections(raw: unknown): string[] {
 }
 
 /** The same sections keyed by capability id, so the worker can add and remove each one on its own. */
-export function capabilitySectionMap(raw: unknown): Record<string, string> {
+export function capabilitySectionMap(
+  raw: unknown,
+  scripts?: string,
+  opts?: { staticScripts?: string },
+): Record<string, string> {
   const out: Record<string, string> = {}
   for (const id of enabledAvailable(raw)) {
     const text = promptFor(id)
-    if (text) out[id] = text
+    if (!text) continue
+    if (id === 'canvas') {
+      out[id] = scripts
+        ? text + '\n\n' + workspacePrompt(scripts)
+        : opts?.staticScripts
+          ? text + '\n' + scriptsLine(opts.staticScripts)
+          : text
+    } else {
+      out[id] = text
+    }
   }
   return out
 }

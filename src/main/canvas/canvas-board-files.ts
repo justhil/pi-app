@@ -1,15 +1,14 @@
-import { createHash } from 'node:crypto'
-import { mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BrowserWindow, OpenDialogOptions, SaveDialogOptions } from 'electron'
 import type { CanvasBoardDocumentV1, CanvasBoardPayload } from '@shared/canvas-types'
-import { getCanvasSessionsRoot, sessionScopeSlug } from './canvas-assets'
-import { resolveCanvasFilePath } from './canvas-file-service'
+import { getCanvasSessionsRoot, isReservedCanvasPath, serializeBoardFile, sessionScopeSlug } from './canvas-assets'
+import { retainedBoard } from './canvas-library'
 import { resolvePathUnderWorkspace } from '../workspace-fs'
-import { getMainWindow } from '../window'
 
-const MAX_BOARD_DOC_BYTES = 16 * 1024 * 1024
+const MAX_BOARD_DOC_BYTES = 64 * 1024 * 1024
 const FALLBACK_DIR = join(homedir(), '.pi', 'desktop', 'canvases')
 
 /** Track recent write hashes per absolute file path to avoid self-triggered file watcher echo loops. */
@@ -23,6 +22,10 @@ export function wasJustWrittenByCanvas(absPath: string, content: string): boolea
   const prev = lastWrittenHashByPath.get(resolve(absPath))
   if (!prev) return false
   return prev === sha256(content)
+}
+
+export function rememberCanvasBoardWrite(absPath: string, hash: string): void {
+  lastWrittenHashByPath.set(resolve(absPath), hash)
 }
 
 function sanitizeSlug(title: string): string {
@@ -60,32 +63,9 @@ export function defaultCanvasBoardFilePath(input: {
   workspaceRoot?: string | null
   sessionsRoot?: string
 }): string {
-  const fileName = `${sanitizeSlug(input.title)}-${shortStableId(input.id)}.canvas.json`
+  // Different model IDs often share a suffix. Never choose a writable path by that suffix.
+  const fileName = `${sanitizeSlug(input.title)}-${sha256(input.id).slice(0, 24)}.canvas.json`
   return join(canvasSessionBoardsDir(input.sessionFile, input.sessionsRoot), fileName)
-}
-
-/** Delete a board file ONLY if it resides inside the managed `~/.pi/desktop/canvas-sessions/` storage root. */
-export async function deleteManagedCanvasBoardFile(
-  filePath: string | null | undefined,
-  sessionsRoot?: string,
-): Promise<boolean> {
-  const raw = String(filePath ?? '').trim()
-  if (!raw || !isAbsolute(raw)) return false
-  const root = getCanvasSessionsRoot(sessionsRoot)
-  const [rootReal, targetReal] = await Promise.all([
-    realpath(root).catch(() => null),
-    realpath(raw).catch(() => null),
-  ])
-  if (!rootReal || !targetReal) return false
-  const c = process.platform === 'win32' ? targetReal.toLowerCase() : targetReal
-  const p = (process.platform === 'win32' ? rootReal.toLowerCase() : rootReal).replace(/[\\/]+$/, '')
-  if (c !== p && !c.startsWith(p + sep) && !c.startsWith(p + '/')) return false
-  try {
-    await unlink(targetReal)
-    return true
-  } catch {
-    return false
-  }
 }
 
 async function resolveSavePath(input: {
@@ -133,7 +113,15 @@ export async function saveCanvasBoardDocument(req: {
   sessionFile?: string | null
   workspaceRoot?: string | null
   sessionsRoot?: string
-}): Promise<{ ok: boolean; filePath?: string; bytes?: number; error?: string }> {
+  /** The catalog's recovery copy must stay in the intended session vault. */
+  managedOnly?: boolean
+  /** Keep a complete sibling temporary file until the catalog is ready to commit. */
+  stageForCatalog?: string
+  /** Auto-saving a user-selected export must not overwrite an external edit. */
+  expectedLinkHash?: string | null
+}): Promise<{ ok: boolean; filePath?: string; bytes?: number; hash?: string; error?: string }> {
+  if (!Array.isArray(req.payload?.nodes) || req.payload.nodes.some(n => !n || typeof n !== 'object') ||
+      (req.payload.pages !== undefined && !Array.isArray(req.payload.pages))) return { ok: false, error: 'invalid_board_document' }
   const target = await resolveSavePath({
     filePath: req.filePath ?? req.payload.filePath,
     id: req.id,
@@ -145,38 +133,76 @@ export async function saveCanvasBoardDocument(req: {
   if (!target.ok) return { ok: false, error: target.error }
 
   const abs = target.abs
-  const doc: CanvasBoardDocumentV1 & { sessionFile?: string | null; workspaceRoot?: string | null } = {
-    version: 1,
-    id: req.id,
-    title: req.title,
-    ...(req.subtitle ? { subtitle: req.subtitle } : {}),
-    ...(req.sessionFile !== undefined ? { sessionFile: req.sessionFile } : {}),
-    ...(req.workspaceRoot !== undefined ? { workspaceRoot: req.workspaceRoot } : {}),
-    updatedAt: Date.now(),
-    payload: {
-      ...req.payload,
-      filePath: abs,
-    },
-  }
-  const json = `${JSON.stringify(doc, null, 2)}\n`
-  const byteLen = Buffer.byteLength(json, 'utf8')
-  if (byteLen > MAX_BOARD_DOC_BYTES) {
-    return { ok: false, error: 'board_document_too_large' }
-  }
-
-  try {
-    await mkdir(dirname(abs), { recursive: true })
-    const tmpPath = `${abs}.${process.pid}.${Date.now()}.tmp`
-    await writeFile(tmpPath, json, 'utf8')
-    await rename(tmpPath, abs)
-    lastWrittenHashByPath.set(abs, sha256(json))
-    return { ok: true, filePath: abs, bytes: byteLen }
-  } catch (error) {
-    return {
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
+  const external = !req.managedOnly && !!(req.filePath ?? req.payload.filePath)?.trim()
+  if (external && isReservedCanvasPath(abs, req.sessionsRoot)) return { ok: false, error: 'reserved_path' }
+  return serializeBoardFile(abs, async () => {
+    const doc: CanvasBoardDocumentV1 & { sessionFile?: string | null; workspaceRoot?: string | null } = {
+      version: 1,
+      id: req.id,
+      title: req.title,
+      ...(req.subtitle ? { subtitle: req.subtitle } : {}),
+      ...(req.sessionFile !== undefined ? { sessionFile: req.sessionFile } : {}),
+      ...(req.workspaceRoot !== undefined ? { workspaceRoot: req.workspaceRoot } : {}),
+      updatedAt: Date.now(),
+      payload: {
+        ...retainedBoard(req.payload),
+        filePath: abs,
+      },
     }
-  }
+    const json = `${JSON.stringify(doc, null, 2)}\n`
+    const byteLen = Buffer.byteLength(json, 'utf8')
+    if (byteLen > MAX_BOARD_DOC_BYTES) {
+      return { ok: false, error: 'board_document_too_large' }
+    }
+
+    if (req.stageForCatalog && (!req.managedOnly || !/^[a-f0-9-]{36}$/.test(req.stageForCatalog))) {
+      return { ok: false, error: 'invalid_catalog_write' }
+    }
+    const tmpPath = `${abs}.${req.stageForCatalog ?? randomUUID()}.tmp`
+    try {
+      if (req.managedOnly && relative(canvasSessionBoardsDir(req.sessionFile, req.sessionsRoot), dirname(abs)) !== '') {
+        return { ok: false, error: 'not_managed' }
+      }
+      await mkdir(dirname(abs), { recursive: true })
+      if (external && isReservedCanvasPath(join(await realpath(dirname(abs)), basename(abs)), req.sessionsRoot)) {
+        return { ok: false, error: 'reserved_path' }
+      }
+      if (req.expectedLinkHash !== undefined) {
+        const exists = await lstat(abs).catch(error => {
+          if (error.code !== 'ENOENT') throw error
+          return null
+        })
+        if (exists) {
+          const prior = await openCanvasBoardDocument({ filePath: abs, allowAnyPath: true })
+          // A successful Save As or an earlier attempt whose catalog failed may
+          // have advanced this exact external copy in the same process.
+          if (!exists.isFile() || prior.document?.id !== req.id || !prior.hash ||
+            (req.expectedLinkHash !== prior.hash && lastWrittenHashByPath.get(abs) !== prior.hash)) {
+            return { ok: false, error: 'canvas_external_changed' }
+          }
+        } else if (req.expectedLinkHash) return { ok: false, error: 'canvas_external_changed' }
+      }
+      if (req.managedOnly) {
+        const root = await realpath(getCanvasSessionsRoot(req.sessionsRoot))
+        if (relative(canvasSessionBoardsDir(req.sessionFile, root), await realpath(dirname(abs))) !== '') {
+          return { ok: false, error: 'not_managed' }
+        }
+      }
+      await writeFile(tmpPath, json, { flag: 'wx', mode: 0o600 })
+      const hash = sha256(json)
+      if (!req.stageForCatalog) {
+        await rename(tmpPath, abs)
+        rememberCanvasBoardWrite(abs, hash)
+      }
+      return { ok: true, filePath: abs, bytes: byteLen, hash }
+    } catch (error) {
+      await unlink(tmpPath).catch(() => {})
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  })
 }
 
 function parseBoardDocumentJson(
@@ -240,7 +266,7 @@ export async function openCanvasBoardDocument(req: {
   filePath: string
   workspaceRoot?: string | null
   allowAnyPath?: boolean
-}): Promise<{ ok: boolean; filePath?: string; document?: CanvasBoardDocumentV1; error?: string }> {
+}): Promise<{ ok: boolean; filePath?: string; document?: CanvasBoardDocumentV1; hash?: string; error?: string }> {
   const raw = String(req.filePath ?? '').trim()
   if (!raw) return { ok: false, error: 'empty_path' }
 
@@ -248,6 +274,7 @@ export async function openCanvasBoardDocument(req: {
   if (req.allowAnyPath && isAbsolute(raw)) {
     abs = resolve(raw)
   } else {
+    const { resolveCanvasFilePath } = await import('./canvas-file-service')
     const resolved = await resolveCanvasFilePath(raw, req.workspaceRoot)
     if (!resolved.ok) {
       if (isAbsolute(raw) && raw.toLowerCase().endsWith('.canvas.json')) {
@@ -261,13 +288,15 @@ export async function openCanvasBoardDocument(req: {
   }
 
   try {
+    const info = await stat(abs)
+    if (!info.isFile() || info.size > MAX_BOARD_DOC_BYTES) return { ok: false, error: 'board_document_too_large' }
     const text = await readFile(abs, 'utf8')
     if (Buffer.byteLength(text, 'utf8') > MAX_BOARD_DOC_BYTES) {
       return { ok: false, error: 'board_document_too_large' }
     }
     const parsed = parseBoardDocumentJson(text, abs)
     if (!parsed.ok) return { ok: false, error: parsed.error }
-    return { ok: true, filePath: abs, document: parsed.doc }
+    return { ok: true, filePath: abs, document: parsed.doc, hash: sha256(text) }
   } catch (error) {
     return {
       ok: false,
@@ -281,6 +310,7 @@ export async function pickOpenCanvasBoardFile(
   workspaceRoot?: string | null,
 ): Promise<{ ok: boolean; cancelled?: boolean; filePath?: string; document?: CanvasBoardDocumentV1; error?: string }> {
   const { dialog } = await import('electron')
+  const { getMainWindow } = await import('../window')
   const win = ownerWindow && !ownerWindow.isDestroyed() ? ownerWindow : getMainWindow()
   const defaultPath = workspaceRoot ? join(resolve(workspaceRoot), '.pi-canvas') : FALLBACK_DIR
   const opts: OpenDialogOptions = {
@@ -314,14 +344,11 @@ export async function pickSaveCanvasBoardFile(
   ownerWindow?: BrowserWindow | null,
 ): Promise<{ ok: boolean; cancelled?: boolean; filePath?: string; bytes?: number; error?: string }> {
   const { dialog } = await import('electron')
+  const { getMainWindow } = await import('../window')
   const win = ownerWindow && !ownerWindow.isDestroyed() ? ownerWindow : getMainWindow()
-  const defaultPath =
-    req.payload.filePath ||
-    defaultCanvasBoardFilePath({
-      id: req.id,
-      title: req.title,
-      workspaceRoot: req.workspaceRoot,
-    })
+  const defaultPath = req.payload.filePath && !isReservedCanvasPath(req.payload.filePath)
+    ? req.payload.filePath
+    : sanitizeSlug(req.title) + '.canvas.json'
   const opts: SaveDialogOptions = {
     title: '另存为空间画板 (.canvas.json)',
     defaultPath,

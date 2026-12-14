@@ -29,6 +29,8 @@ export const REMOTE_FEATURES = [
   'usageSummary',
   'subagentTree',
   'canvas',
+  'canvasBackgroundCreate',
+  'canvasQuestion',
   'adaptiveLink',
   'chunkedTransfer',
 ]

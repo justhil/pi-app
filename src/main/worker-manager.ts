@@ -1,6 +1,7 @@
 // Worker Manager - multi-session utility process pool (sessionKey + workspace keys)
 
 import { type BrowserWindow } from 'electron'
+import { windowTasks } from './canvas/window-task'
 import type { AdapterCatalog } from '../extension-compat/adapter-schema'
 import type { AppEvent } from '@shared/app-events'
 import type {
@@ -635,8 +636,15 @@ export class WorkerManager {
     await this.request('setCapabilities', { sections, tools, sessionFile, purge: purge ?? null })
   }
 
-  async sendPrompt(text: string, sessionFile?: string): Promise<void> {
-    await this.request('prompt', { text, sessionFile })
+  async sendPrompt(text: string, sessionFile?: string, permit?: ReturnType<typeof windowTasks.permit>): Promise<void> {
+    const slot = await this.resolveSlotForRpc(sessionFile)
+    windowTasks.begin(slot, permit)
+    try {
+      await this.requestOnSlot(slot, 'prompt', { text, sessionFile })
+    } catch (error) {
+      windowTasks.end(slot)
+      throw error
+    }
   }
   /**
    * Abort agent turn on the session's existing worker only.
@@ -649,6 +657,7 @@ export class WorkerManager {
       // No live worker for this session — already idle from UI's perspective.
       return
     }
+    windowTasks.end(slot)
     await this.requestOnSlot(slot, 'abort', { sessionFile: sk })
   }
   async steer(text: string, sessionFile?: string): Promise<void> {

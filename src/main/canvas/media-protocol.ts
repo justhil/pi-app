@@ -175,6 +175,54 @@ function isInsideRoot(root: string, candidate: string): boolean {
   return !rel.startsWith('..') && !isAbsolute(rel)
 }
 
+/** Reuse the media protocol's roots for retained links without minting a playback grant. */
+export async function resolveExternalMediaPath(
+  rawInput: string, workspaceRoot?: string | null, trustScope: 'user' | 'ai' = 'ai',
+): Promise<{ ok: true; abs: string } | { ok: false; error: string }> {
+  let realTarget: string
+  const normalized = normalizeMediaInputPath(rawInput)
+  if (!normalized) return { ok: false, error: 'empty_path' }
+
+  const root = String(workspaceRoot ?? '').trim()
+  if (!isAbsolute(normalized)) {
+    if (!root) return { ok: false, error: 'missing_workspace_root' }
+    const resolved = await resolvePathUnderWorkspace(root, normalized)
+    if (!resolved.ok) return { ok: false, error: resolved.error }
+    realTarget = resolved.abs
+  } else {
+    try {
+      realTarget = await realpath(resolve(normalized))
+    } catch {
+      return { ok: false, error: 'file_not_found' }
+    }
+  }
+
+  if (trustScope === 'ai' && !userApprovedRealPaths.has(realTarget)) {
+    const allowedCandidates = [
+      root,
+      tmpdir(),
+      resolve(homedir(), '.pi'),
+      resolve(homedir(), 'Downloads'),
+      resolve(homedir(), 'Desktop'),
+      resolve(homedir(), 'Pictures'),
+      resolve(homedir(), 'Music'),
+      resolve(homedir(), 'Videos'),
+    ].filter(Boolean)
+
+    const allowedRoots: string[] = []
+    for (const candidateRoot of allowedCandidates) {
+      try {
+        allowedRoots.push(await realpath(candidateRoot))
+      } catch {
+        /* ignore missing OS folder */
+      }
+    }
+    const allowed = allowedRoots.some((allowedRoot) => isInsideRoot(allowedRoot, realTarget))
+    if (!allowed) return { ok: false, error: 'outside_allowed_roots' }
+  }
+  return { ok: true, abs: realTarget }
+}
+
 export interface RegisterCanvasMediaResult {
   ok: boolean
   token?: string
@@ -220,46 +268,9 @@ export async function registerCanvasMediaPath(req: {
     }
     realTarget = targetReal
   } else {
-    const normalized = normalizeMediaInputPath(rawInput)
-    if (!normalized) return { ok: false, error: 'empty_path' }
-
-    const root = String(req.workspaceRoot ?? '').trim()
-    if (!isAbsolute(normalized)) {
-      if (!root) return { ok: false, error: 'missing_workspace_root' }
-      const resolved = await resolvePathUnderWorkspace(root, normalized)
-      if (!resolved.ok) return { ok: false, error: resolved.error }
-      realTarget = resolved.abs
-    } else {
-      try {
-        realTarget = await realpath(resolve(normalized))
-      } catch {
-        return { ok: false, error: 'file_not_found' }
-      }
-    }
-
-    if (trustScope === 'ai' && !userApprovedRealPaths.has(realTarget)) {
-      const allowedCandidates = [
-        root,
-        tmpdir(),
-        resolve(homedir(), '.pi'),
-        resolve(homedir(), 'Downloads'),
-        resolve(homedir(), 'Desktop'),
-        resolve(homedir(), 'Pictures'),
-        resolve(homedir(), 'Music'),
-        resolve(homedir(), 'Videos'),
-      ].filter(Boolean)
-
-      const allowedRoots: string[] = []
-      for (const candidateRoot of allowedCandidates) {
-        try {
-          allowedRoots.push(await realpath(candidateRoot))
-        } catch {
-          /* ignore missing OS folder */
-        }
-      }
-      const allowed = allowedRoots.some((allowedRoot) => isInsideRoot(allowedRoot, realTarget))
-      if (!allowed) return { ok: false, error: 'outside_allowed_roots' }
-    }
+    const resolved = await resolveExternalMediaPath(rawInput, req.workspaceRoot, trustScope)
+    if (!resolved.ok) return resolved
+    realTarget = resolved.abs
   }
 
   const format = detectCanvasMediaFormat(realTarget)
@@ -509,6 +520,10 @@ export function installCanvasMediaProtocol(): void {
   if (protocolInstalled) return
   protocolInstalled = true
   protocol.handle(CANVAS_MEDIA_SCHEME, (request) => handleCanvasMediaRequest(request))
+}
+
+export function isCanvasMediaProtocolInstalled(): boolean {
+  return protocolInstalled
 }
 
 export async function pickCanvasMediaFiles(): Promise<{

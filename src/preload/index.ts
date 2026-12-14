@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, sharedTexture, webUtils } from 'electron'
 import type { AppEvent } from '@shared/app-events'
 import { CUSTOM_THEME_DISABLED_RENDERER_ARGUMENT } from '@shared/custom-theme'
 import { isAllowedIpcChannel } from '@shared/ipc-channels'
@@ -14,7 +14,44 @@ const APP_UPDATE_CHANNEL = 'ipc:app-update-available'
 const APP_UPDATE_DOWNLOAD_PROGRESS_CHANNEL = 'ipc:app-update-download-progress'
 const PROMPT_POLISH_EVENT_CHANNEL = 'ipc:prompt-polish-event'
 
+// The sandbox consumes GPU frames directly. No handles, pixel buffers or Electron
+// objects cross the context bridge; an unmounted target simply drops late frames.
+let receiverInstalled = false
+const viewers = new Map<string, (ok: boolean, offscreen?: boolean) => void>()
+function bindWindowReview(id: string, ready: (ok: boolean, offscreen?: boolean) => void) {
+  if (!receiverInstalled) {
+    sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture: texture }, key: string, offscreen: boolean) => {
+      let frame: VideoFrame | undefined
+      try {
+        const first = viewers.get(key)
+        if (!first || document.hidden) return
+        const canvas = document.getElementById('review-live-' + key)
+        if (!(canvas instanceof HTMLCanvasElement)) return
+        frame = texture.getVideoFrame()
+        if (canvas.width !== frame.displayWidth) canvas.width = frame.displayWidth
+        if (canvas.height !== frame.displayHeight) canvas.height = frame.displayHeight
+        const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true })
+        if (!ctx) throw new Error('window_context')
+        ctx.drawImage(frame, 0, 0)
+        if (canvas.dataset.liveReady !== key) {
+          canvas.dataset.liveReady = key
+          first(true, offscreen)
+        }
+      } catch {
+        viewers.get(key)?.(false)
+      } finally {
+        frame?.close()
+        texture.release()
+      }
+    })
+    receiverInstalled = true
+  }
+  viewers.set(id, ready)
+  return () => { if (viewers.get(id) === ready) viewers.delete(id) }
+}
+
 const api = {
+  bindWindowReview,
   customThemeDisabled: process.argv.includes(CUSTOM_THEME_DISABLED_RENDERER_ARGUMENT),
   /** Playwright smoke runs only (PI_E2E): lets tests reach renderer state for visual checks. */
   e2e: process.argv.includes('--pi-e2e'),

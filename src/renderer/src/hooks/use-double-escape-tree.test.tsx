@@ -26,6 +26,23 @@ describe('Double Escape routing', () => {
     expect(result.current.treeOpen).toBe(false)
   })
 
+  it('does not open the session tree while leaving canvas layers or a cleanup confirmation', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    const { result } = renderHook(() => useDoubleEscapeTree(true))
+    render(<>
+      <section data-pi-slot="ai-canvas-panel"><button>Canvas</button></section>
+      <div role="alertdialog"><button>Cancel cleanup</button></div>
+    </>)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    clock.mockReturnValue(1100)
+    fireEvent.keyDown(screen.getByText('Cancel cleanup'), { key: 'Escape' })
+    clock.mockReturnValue(1200)
+    fireEvent.keyDown(screen.getByText('Canvas'), { key: 'Escape' })
+    clock.mockReturnValue(1300)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(result.current.treeOpen).toBe(false)
+  })
+
   it('keeps double Escape available outside dialogs', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
     const { result } = renderHook(() => useDoubleEscapeTree(true))

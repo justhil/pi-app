@@ -97,5 +97,25 @@ describe('Canvas local file service security & reading', () => {
 
     const escaped = await resolveCanvasFilePath('../../etc/passwd', dir)
     expect(escaped.ok).toBe(false)
+
+    // Large SVG/HTML (> 2 MiB legacy limit) reads cleanly within the 32 MiB text budget
+    const largeSvg = '<svg xmlns="http://www.w3.org/2000/svg">' + '<path d="M0 0L1 1"/>'.repeat(160_000) + '</svg>'
+    await writeFile(join(dir, 'large.svg'), largeSvg, 'utf8')
+    const svgRes = await readCanvasFile({ filePath: 'large.svg', workspaceRoot: dir, mode: 'text' })
+    expect(svgRes.ok).toBe(true)
+    expect(svgRes.size).toBeGreaterThan(2 * 1024 * 1024)
+  })
+
+  it('transcodes raster assets exceeding the remote mobile budget into bounded WebP', async () => {
+    const sharpMod = await import('sharp')
+    const sharp = sharpMod.default ?? sharpMod
+    const { prepareSharedCanvasAssetBytes } = await import('../canvas-assets')
+    const pngBytes = await sharp({
+      create: { width: 1200, height: 900, channels: 4, background: { r: 24, g: 64, b: 128, alpha: 1 } },
+    }).png({ compressionLevel: 0 }).toBuffer()
+    const tighterCap = Math.floor(pngBytes.byteLength / 2)
+    const prepared = await prepareSharedCanvasAssetBytes({ bytes: pngBytes, mime: 'image/png' }, tighterCap)
+    expect(prepared.mime).toBe('image/webp')
+    expect(prepared.bytes.byteLength).toBeLessThanOrEqual(tighterCap)
   })
 })

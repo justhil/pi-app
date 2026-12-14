@@ -7,6 +7,8 @@ import {
   type CanvasPopoutSubmitPromptEvent,
   type CanvasPopoutSyncEvent,
 } from '@shared/canvas-types'
+import { canvasHub } from './canvas-hub'
+import { canvasTransitions } from './canvas-transitions'
 import { customThemeRendererArgument } from '../custom-theme-startup'
 import { resolvePreloadEntry, resolveRendererEntry } from '../utility-entry-path'
 import { getMainWindow, isE2eTestMode, readRendererSandboxEnabled } from '../window'
@@ -16,6 +18,8 @@ let popoutAlwaysOnTop = false
 let lastSavedPopoutBounds: { x: number; y: number; width: number; height: number } | null = null
 let latestSnapshotFromMain: CanvasPopoutSyncEvent | null = null
 let popoutReady = false
+let releasing: BrowserWindow | null = null
+let closing: Promise<{ ok: boolean }> | undefined
 
 function sendToWindow(win: BrowserWindow | null, event: CanvasEvent): void {
   if (!win || win.isDestroyed()) return
@@ -61,7 +65,10 @@ export function getCanvasPopoutState(sender?: Electron.WebContents): { open: boo
   const win = getCanvasPopoutWindow()
   if (win && sender === win.webContents) {
     popoutReady = true
-    if (latestSnapshotFromMain) sendToWindow(win, latestSnapshotFromMain)
+    if (latestSnapshotFromMain) {
+      // The host may have been drawing throughout the pop-out's startup.
+      sendToWindow(win, { ...latestSnapshotFromMain, surfaces: canvasHub.getSnapshot().surfaces })
+    }
   }
   return {
     open: isCanvasPopoutOpen(),
@@ -85,9 +92,6 @@ export function openCanvasPopoutWindow(initialSync?: Omit<CanvasPopoutSyncEvent,
   if (popoutWindow && !popoutWindow.isDestroyed()) {
     if (popoutWindow.isMinimized()) popoutWindow.restore()
     popoutWindow.focus()
-    if (latestSnapshotFromMain && popoutReady) {
-      sendToWindow(popoutWindow, latestSnapshotFromMain)
-    }
     broadcastPopoutState()
     return { ok: true, open: true, alwaysOnTop: popoutAlwaysOnTop }
   }
@@ -151,8 +155,19 @@ export function openCanvasPopoutWindow(initialSync?: Omit<CanvasPopoutSyncEvent,
   win.on('moved', captureBounds)
   win.on('resized', captureBounds)
 
+  win.on('close', event => {
+    if (win === popoutWindow && popoutReady && releasing !== win) {
+      event.preventDefault()
+      void closeCanvasPopoutWindow()
+    }
+  })
+
   win.on('closed', () => {
     if (popoutWindow === win) {
+      if (latestSnapshotFromMain && popoutReady) {
+        sendToWindow(getMainWindow(), { ...latestSnapshotFromMain, source: 'popout', surfaces: canvasHub.getSnapshot().surfaces })
+      }
+      releasing = null
       popoutWindow = null
       popoutReady = false
       latestSnapshotFromMain = null
@@ -193,27 +208,49 @@ export function setCanvasPopoutAlwaysOnTop(enabled: boolean): { ok: boolean; alw
   return { ok: true, alwaysOnTop: popoutAlwaysOnTop }
 }
 
-export function closeCanvasPopoutWindow(): { ok: boolean } {
-  if (popoutWindow && !popoutWindow.isDestroyed()) {
-    popoutWindow.close()
+export async function closeCanvasPopoutWindow(quitting = false): Promise<{ ok: boolean }> {
+  const win = getCanvasPopoutWindow()
+  if (!win) return { ok: true }
+  if (quitting || !popoutReady) {
+    releasing = win
+    win.close()
+    return { ok: true }
   }
-  popoutWindow = null
-  popoutReady = false
-  latestSnapshotFromMain = null
-  broadcastPopoutState()
-  return { ok: true }
+  if (closing) return closing
+  // The popout's active tab can differ from the original main-window tab. Flush
+  // all mounted owners, including a just-finished gesture, before releasing it.
+  const ids = canvasHub.getSnapshot().surfaces.map(surface => surface.id)
+  closing = (async () => {
+    if (!await canvasTransitions.prepare(ids, true)) return { ok: false }
+    try {
+      if (win === popoutWindow && !win.isDestroyed()) {
+        releasing = win
+        win.close()
+      }
+      return { ok: true }
+    } finally {
+      canvasTransitions.finish(ids, true)
+    }
+  })().finally(() => { closing = undefined })
+  return closing
 }
 
 export function syncCanvasPopoutState(event: CanvasPopoutSyncEvent): { ok: boolean } {
+  if (!isCanvasPopoutOpen()) return { ok: false }
+  const prior = latestSnapshotFromMain
   if (event.source === 'main') {
-    if (!isCanvasPopoutOpen()) return { ok: false }
-    latestSnapshotFromMain = event
-    if (popoutWindow && !popoutWindow.isDestroyed() && popoutReady) {
-      sendToWindow(popoutWindow, event)
+    const same = prior && event.sessionFile === prior.sessionFile && event.workspaceRoot === prior.workspaceRoot
+    latestSnapshotFromMain = {
+      ...event,
+      ...(same && event.activeSurfaceId === undefined ? { activeSurfaceId: prior.activeSurfaceId, view: prior.view } : {}),
+      surfaces: undefined,
     }
+    if (popoutReady) sendToWindow(popoutWindow, event)
   } else {
-    // Pop-out pushed authoritative edits back to main window so main stays up-to-date
-    sendToWindow(getMainWindow(), event)
+    if (!prior || event.sessionFile !== prior.sessionFile || event.workspaceRoot !== prior.workspaceRoot) return { ok: false }
+    latestSnapshotFromMain = {
+      ...prior, activeSurfaceId: event.activeSurfaceId, view: event.view, showAllSessions: event.showAllSessions,
+    }
   }
   return { ok: true }
 }

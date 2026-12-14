@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { useCanvasProjection } from '@renderer/lib/canvas-projection'
 import { toast } from 'sonner'
 import i18n from '@renderer/lib/i18n'
 import type { CanvasFileChangedEvent, CanvasSurface } from '@shared/canvas-types'
@@ -16,6 +17,10 @@ import {
   isCanvasPopoutWindowMode,
   submitCanvasPromptToAi,
 } from './canvas-bridge'
+
+import { describeWindowView, receiveWindowView } from './canvas-window-view'
+import { finishBoardTransition, prepareBoardTransition } from './board-transitions'
+import { isCanvasLibraryBusy, useCanvasLibraryStore } from './canvas-library-store'
 
 type FileChangeListener = (event: CanvasFileChangedEvent) => void
 
@@ -60,14 +65,16 @@ export function useCanvasEvents(): void {
       const ui = useUIStore.getState()
       void ipcClient
         .invoke('canvas.hub.hydrate', {
-          surfaces: cs.surfaces,
+          surfaces: cs.surfaces.filter(surface => !surface.hub && !surface.library),
           activeSurfaceId: cs.activeSurfaceId,
           workspaceRoot: workspaceRoot ?? (ui.currentWorkspace || null),
           sessionFile: sessionFile ?? selectCanvasSession(ui),
         })
         .then((res) => {
+          if (res?.error === 'unavailable') toast.error(i18n.t('canvas:library.error.unavailable'))
           if (res?.ok && Array.isArray(res.surfaces)) {
             useCanvasStore.getState().applyHubState({
+              epoch: res.epoch, seq: res.seq,
               surfaces: res.surfaces as CanvasSurface[],
               activeSurfaceId: (res.activeSurfaceId as string | null) ?? null,
               activePeersByBoard: (res.activePeersByBoard as Record<string, number>) ?? {},
@@ -76,8 +83,6 @@ export function useCanvasEvents(): void {
         })
         .catch(() => {})
     }
-
-    if (!isPopout) hydrateHub()
 
     const syncWatchedBoard = () => {
       const cs = useCanvasStore.getState()
@@ -88,8 +93,9 @@ export function useCanvasEvents(): void {
         (!cs.popoutOpen &&
           !ui.rightPanelCollapsed &&
           (dock.topActive === 'canvas' || dock.bottomActive === 'canvas'))
-      const desiredBoardId = isCanvasVisible ? cs.activeSurfaceId : null
+      const desiredBoardId = isCanvasVisible && !isCanvasLibraryBusy() ? cs.activeSurfaceId : null
       if (desiredBoardId === watchedBoardId) return
+      if (useCanvasProjection.getState().offer) useCanvasProjection.setState({ offer: undefined })
       if (watchedBoardId) {
         void ipcClient
           .invoke('canvas.hub.watch', { peerId, boardId: watchedBoardId, active: false })
@@ -105,13 +111,50 @@ export function useCanvasEvents(): void {
 
     syncWatchedBoard()
 
+    const scopeNow = () => {
+      const state = useCanvasStore.getState()
+      const ui = useUIStore.getState()
+      return isPopout
+        ? { sessionFile: state.mirroredSessionFile, workspaceRoot: state.mirroredWorkspaceRoot }
+        : { sessionFile: selectCanvasSession(ui), workspaceRoot: ui.currentWorkspace || null }
+    }
+
+    const returnView = async () => {
+      const store = useCanvasStore.getState()
+      if (useCanvasLibraryStore.getState().transferring) return false
+      const reply = await ipcClient.invoke('canvas.popout.sync', {
+        source: 'popout', ...scopeNow(), activeSurfaceId: store.activeSurfaceId,
+        showAllSessions: store.showAllSessions, view: describeWindowView(),
+      })
+      return reply.ok === true
+    }
+
     const offEvent = onCanvasEvent((event) => {
-      if (event.type === 'canvas-tool-call') {
+      if (event.type === 'canvas-prepare-transition') {
+        const { requestId, boardIds } = event
+        void prepareBoardTransition(requestId, boardIds, boardId => {
+          void ipcClient.invoke('canvas.hub.inputIdle', { boardId }).catch(() => {})
+        })
+          .then(ok => ok && isPopout && event.recall ? returnView() : ok)
+          .catch(() => false)
+          .then(ok => ipcClient.invoke('canvas.hub.prepared', { requestId, ok }))
+          .catch(() => finishBoardTransition(requestId))
+      } else if (event.type === 'canvas-transition-finished') {
+        finishBoardTransition(event.requestId)
+      } else if (event.type === 'canvas-tool-call') {
         handleCanvasToolCallEvent(event)
+      } else if (event.type === 'canvas-window-offer') {
+        if (!document.hidden && watchedBoardId === event.boardId) useCanvasProjection.setState({ offer: event })
+      } else if (event.type === 'canvas-hub-presence') {
+        useCanvasStore.getState().applyHubPresence(event.activePeersByBoard)
       } else if (event.type === 'canvas-hub-state') {
         useCanvasStore.getState().applyHubState(event)
       } else if (event.type === 'canvas-hub-patch') {
         useCanvasStore.getState().applyHubPatch(event, !isPopout)
+      } else if (event.type === 'canvas-hub-ink') {
+        useCanvasStore.getState().applyHubInk(event)
+      } else if (event.type === 'canvas-hub-save') {
+        useCanvasStore.getState().applyHubSave(event)
       } else if (event.type === 'canvas-hub-removed') {
         useCanvasStore.getState().applyHubRemoved(event)
       } else if (event.type === 'canvas-hub-ephemeral') {
@@ -143,8 +186,10 @@ export function useCanvasEvents(): void {
         useCanvasStore.getState().setPopoutState(event.open, event.alwaysOnTop)
         syncWatchedBoard()
       } else if (event.type === 'canvas-popout-sync') {
-        if (isPopout && event.source === 'main') {
-          useCanvasStore.getState().applyPopoutSync(event)
+        if (isPopout === (event.source === 'main')) {
+          void receiveWindowView(event, scopeNow).then(ok => {
+            if (!ok) toast.error(i18n.t('canvas:library.error.unavailable'))
+          })
         }
       } else if (event.type === 'canvas-popout-submit-prompt' && !isPopout) {
         const ui = useUIStore.getState()
@@ -170,6 +215,8 @@ export function useCanvasEvents(): void {
       }
     })
 
+    if (!isPopout) hydrateHub()
+
     // Register onCanvasEvent before asking Main to replay the current pop-out snapshot.
     void ipcClient.invoke('canvas.popout.getState').then((res) => {
       if (res && typeof res.open === 'boolean') {
@@ -179,7 +226,9 @@ export function useCanvasEvents(): void {
 
     // Sync workspace / AI run metadata to Pop-out when open
     let pushTimer: ReturnType<typeof setTimeout> | null = null
-    const pushPopoutMeta = () => {
+    let changingScope = false
+    const pushPopoutMeta = (resetView = false) => {
+      changingScope ||= resetView
       if (isPopout || !useCanvasStore.getState().popoutOpen) return
       if (pushTimer) clearTimeout(pushTimer)
       pushTimer = setTimeout(() => {
@@ -189,14 +238,14 @@ export function useCanvasEvents(): void {
         void ipcClient
           .invoke('canvas.popout.sync', {
             source: 'main',
-            surfaces: latest.surfaces,
-            activeSurfaceId: latest.activeSurfaceId,
+            ...(changingScope ? { activeSurfaceId: latest.activeSurfaceId, view: describeWindowView() } : {}),
             showAllSessions: latest.showAllSessions,
             workspaceRoot: ui.currentWorkspace || null,
             sessionFile: selectCanvasSession(ui),
             aiRunState: extractLatestAssistantPreview(),
           })
           .catch(() => {})
+        changingScope = false
       }, 120)
     }
 
@@ -206,6 +255,7 @@ export function useCanvasEvents(): void {
       }
     })
 
+    const unsubscribeLibrary = useCanvasLibraryStore.subscribe(syncWatchedBoard)
     const unsubDock = useRightDockStore.subscribe(() => {
       syncWatchedBoard()
     })
@@ -232,7 +282,7 @@ export function useCanvasEvents(): void {
             scopeChanged ||
             state.timelineItems !== prev.timelineItems
           ) {
-            pushPopoutMeta()
+            pushPopoutMeta(scopeChanged || state.currentWorkspace !== prev.currentWorkspace)
           }
         })
       : () => {}
@@ -246,6 +296,7 @@ export function useCanvasEvents(): void {
       }
       offEvent()
       unsubCanvas()
+      unsubscribeLibrary()
       unsubDock()
       unsubUi()
     }

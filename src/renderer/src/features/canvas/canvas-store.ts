@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { CANVAS_GUIDE, canvasReadResult, canvasReceipt } from '@shared/canvas-tool-results'
 import { persist } from 'zustand/middleware'
 import { createCoalescedJSONStorage } from '@renderer/lib/coalesced-persist-storage'
 import type {
@@ -10,20 +11,14 @@ import type {
   CanvasBoardNode,
   CanvasBoardPageFrame,
   CanvasBoardPayload,
-  CanvasBoardViewportState,
-  CanvasDelegationPayload,
-  CanvasDevicePayload,
-  CanvasDiagramPayload,
   CanvasEphemeralStrokeFrame,
-  CanvasHtmlPayload,
+  CanvasHubInkEvent,
   CanvasHubPatchBroadcastEvent,
+  CanvasHubSaveEvent,
   CanvasHubStateSyncEvent,
   CanvasHubSurfaceRemovedEvent,
-  CanvasImagePayload,
   CanvasInkStroke,
   CanvasMarkdownPayload,
-  CanvasMediaPayload,
-  CanvasNodeRuntimeMeta,
   CanvasOverlayMarker,
   CanvasPatchActor,
   CanvasPopoutSyncEvent,
@@ -31,21 +26,30 @@ import type {
   CanvasSurfaceKind,
   CanvasSurfacePayload,
   CanvasToolCallEvent,
-  CanvasUiBlockPayload,
 } from '@shared/canvas-types'
+import { canClearSurface, type CanvasClearScope, isLocalReviewSurface, isSurfaceVisibleInSession } from '@shared/canvas-types'
 import { ipcClient } from '@renderer/lib/ipc-client'
 import { sessionFilesEqual } from '@renderer/lib/session-file-key'
 import { useUIStore } from '@renderer/stores/ui-store'
 import type { UIState } from '@renderer/stores/ui-store-types'
 import { isDraftSessionKey } from '@renderer/stores/session-state'
+import { promoteCanvasProjection } from '@renderer/lib/canvas-projection'
 import { useRightDockStore } from '@renderer/stores/right-dock-store'
 import {
   applyBoardPatch,
-  computeBoardSpatialReport,
-  DEFAULT_NODE_SIZE,
+  BOARD_TOP_LEVEL_KEYS,
+  deepMergeRecord,
+  isPlainRecord,
   normalizeBoardPayload,
+  normalizeIncomingSurfaceToBoard as normalizeSurface,
+  patchNodeWithLegacyShorthand,
 } from './board-layout'
+import { confirmedBoard, forgetBoard, reconcileBoard, trackEdit } from './board-confirmations'
 import { inferMediaKindFromPath } from './media-playback'
+import { compatibleViewport, forgetBoardHistory } from './board-viewport'
+import { continueReviewSelection } from './review/review-observation'
+import { isCanvasLibraryBusy, showCanvasPrevious } from './canvas-library-store'
+import { deliveryNavigation, rememberBoard, remainingNavigation, type CanvasNavigation } from './canvas-tab-selection'
 
 export type CanvasLayoutMode = 'single' | 'grid'
 
@@ -97,12 +101,9 @@ export interface CanvasAiRunState {
   updatedAt?: number
 }
 
-interface CanvasState {
+interface CanvasState extends CanvasNavigation {
   surfaces: CanvasSurface[]
-  activeSurfaceId: string | null
-  activeSurfaceIdBySession: Record<string, string>
   layoutMode: CanvasLayoutMode
-  showAllSessions: boolean
   protocolDrawerOpen: boolean
   popoutOpen: boolean
   popoutAlwaysOnTop: boolean
@@ -115,8 +116,8 @@ interface CanvasState {
   presentSurface: (input: PresentSurfaceInput) => CanvasSurface
   updateSurface: (id: string, patch: UpdateSurfaceInput) => CanvasSurface | null
   removeSurface: (id: string) => boolean
-  clearNonPinned: (scopeSessionFile?: string | null) => number
-  selectSurface: (id: string) => void
+  clearNonPinned: (scopeSessionFile: string | null, scope?: CanvasClearScope) => number
+  selectSurface: (id: string, manual?: boolean, markRead?: boolean) => void
   restoreSessionActiveSurface: (sessionFile: string | null | undefined) => void
   rebindSessionSurfaces: (fromSessionFile: string | null | undefined, toSessionFile: string) => void
   togglePinSurface: (id: string) => void
@@ -125,11 +126,15 @@ interface CanvasState {
   setProtocolDrawerOpen: (open: boolean) => void
   setPopoutState: (open: boolean, alwaysOnTop: boolean) => void
   applyPopoutSync: (event: CanvasPopoutSyncEvent) => void
-  applyHubState: (event: Pick<CanvasHubStateSyncEvent, 'surfaces' | 'activeSurfaceId' | 'activePeersByBoard'>) => void
+  applyHubState: (event: Omit<CanvasHubStateSyncEvent, 'type'>) => void
+  applyHubPresence: (peers: Record<string, number>) => void
+  applyHubInk: (event: CanvasHubInkEvent) => void
   applyHubPatch: (event: CanvasHubPatchBroadcastEvent, revealOnFocus?: boolean) => void
+  refreshBoard: (id: string) => Promise<void>
+  applyHubSave: (event: CanvasHubSaveEvent) => void
   applyHubRemoved: (event: CanvasHubSurfaceRemovedEvent) => void
   applyHubEphemeral: (frame: CanvasEphemeralStrokeFrame) => void
-  recordInteraction: (id: string, patch: Record<string, unknown>) => void
+  recordInteraction: (id: string, patch: Record<string, unknown>) => Promise<void>
   applyAdbFrame: (event: CanvasAdbFrameEvent) => void
   applyAdbStatus: (event: CanvasAdbStatusEvent) => void
 }
@@ -149,41 +154,7 @@ const VALID_KINDS = new Set<CanvasSurfaceKind>([
 const MAX_PERSISTED_SURFACES = 24
 const MAX_PERSISTED_DATA_URL_CHARS = 96_000
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === 'object' && !Array.isArray(value)
-}
-
-export function deepMergeRecord(
-  base: Record<string, unknown>,
-  patch: Record<string, unknown>,
-  depth = 0,
-): Record<string, unknown> {
-  if (depth >= 8) return { ...base, ...patch }
-  const out: Record<string, unknown> = { ...base }
-  for (const [key, val] of Object.entries(patch)) {
-    const prev = out[key]
-    if (isPlainRecord(prev) && isPlainRecord(val)) {
-      out[key] = deepMergeRecord(prev, val, depth + 1)
-    } else {
-      out[key] = val
-    }
-  }
-  return out
-}
-
-function upsertOverlayMarkers(
-  existing: CanvasOverlayMarker[] | undefined,
-  incoming: CanvasOverlayMarker[],
-): CanvasOverlayMarker[] {
-  const list = [...(existing ?? [])]
-  for (const marker of incoming) {
-    if (!marker || typeof marker.id !== 'string' || !marker.id.trim()) continue
-    const idx = list.findIndex((item) => item.id === marker.id)
-    if (idx >= 0) list[idx] = { ...list[idx], ...marker }
-    else list.push(marker)
-  }
-  return list
-}
+export { deepMergeRecord }
 
 function sanitizePayloadForPersist(kind: CanvasSurfaceKind, payload: CanvasSurfacePayload): CanvasSurfacePayload {
   if (!isPlainRecord(payload)) return payload
@@ -271,32 +242,22 @@ export function selectCanvasSession(ui: Pick<UIState, 'historySessionFile' | 'vi
 /** Only a newly created session may adopt its draft. Navigating to an existing file never does. */
 export function promoteCanvasDraft(from: string | null, sessionFile: string, workspaceRoot: string): void {
   if (!from || !isDraftSessionKey(from)) return
+  promoteCanvasProjection(from, sessionFile)
   const store = useCanvasStore.getState()
-  if (!store.surfaces.some(s => !s.pinned && sessionFilesEqual(s.sessionFile, from))) return
   store.rebindSessionSurfaces(from, sessionFile)
   void ipcClient.invoke('canvas.hub.rebindSession', {
     fromSessionFile: from, toSessionFile: sessionFile, workspaceRoot,
   }).catch(() => console.warn('[canvas] Could not migrate draft board assets'))
 }
 
-/** Strict session visibility: pinned boards stay visible across sessions; otherwise exact sessionFile match. */
-export function isSurfaceVisibleInSession(
-  surface: Pick<CanvasSurface, 'pinned' | 'sessionFile'>,
-  currentSessionFile: string | null | undefined,
-): boolean {
-  if (surface.pinned) return true
-  if (!surface.sessionFile) return !currentSessionFile
-  if (!currentSessionFile) return false
-  return sessionFilesEqual(surface.sessionFile, currentSessionFile)
-}
+export { isSurfaceVisibleInSession }
 
 export function selectVisibleSurfaces(
   surfaces: readonly CanvasSurface[],
   currentSessionFile: string | null | undefined,
   showAllSessions = false,
 ): CanvasSurface[] {
-  if (showAllSessions) return [...surfaces]
-  return surfaces.filter((s) => isSurfaceVisibleInSession(s, currentSessionFile))
+  return surfaces.filter(s => isSurfaceVisibleInSession(s, currentSessionFile, showAllSessions))
 }
 
 export function selectHiddenSessionCount(
@@ -305,7 +266,7 @@ export function selectHiddenSessionCount(
 ): number {
   let count = 0
   for (const s of surfaces) {
-    if (!isSurfaceVisibleInSession(s, currentSessionFile)) count++
+    if (!isSurfaceVisibleInSession(s, currentSessionFile) && !isLocalReviewSurface(s)) count++
   }
   return count
 }
@@ -325,295 +286,92 @@ export function quoteCanvasToComposer(
   )
 }
 
-/**
- * Unified 9-into-1 Spatial Board normalizer:
- * Every Canvas tab is a unified spatial `board` (`CanvasBoardPayload`) so users always have
- * pan/zoom, pressure handwriting, lasso ask-AI, `.canvas.json` persistence, and `[⤢ Expand]` on every card.
- * Shorthand `kind` values (`html`, `markdown`, `diagram`, `ui-block`, `image`, `media`, `device-stream`, `delegation-tree`)
- * automatically become a new spatial board containing spacious centered card(s).
- */
+// Preserve the desktop player's extension and fragment rules for legacy media.
 export function normalizeIncomingSurfaceToBoard(
   kind: CanvasSurfaceKind,
   title: string,
   payload: CanvasSurfacePayload,
   defaultScope: 'user' | 'ai',
 ): CanvasBoardPayload {
-  if (kind === 'board') {
-    return normalizeBoardPayload(payload as CanvasBoardPayload)
-  }
-
-  if (kind === 'media') {
-    const mp = payload as CanvasMediaPayload
-    const items = Array.isArray(mp.items) ? mp.items : []
-    if (mp.mode === 'board' || items.length > 1) {
-      const nodes: CanvasBoardNode[] = items.map((item, idx) => {
-        const mediaKind =
-          item.mediaKind ?? (item.filePath ? inferMediaKindFromPath(item.filePath) ?? 'audio' : 'audio')
-        const size = DEFAULT_NODE_SIZE[mediaKind]
-        return {
-          id: item.id || `${mediaKind}-${idx + 1}`,
-          type: mediaKind,
-          w: size.w,
-          h: size.h,
-          title: item.title || item.filePath?.split(/[\\/]/).pop() || `${mediaKind}-${idx + 1}`,
-          caption: item.caption,
-          filePath: item.filePath,
-          src: item.src,
-          poster: item.poster,
-          startSec: item.startSec,
-          endSec: item.endSec,
-          loop: item.loop,
-          muted: item.muted,
-          markers: item.markers,
-          trustScope: item.trustScope ?? defaultScope,
-        }
-      })
-      return normalizeBoardPayload({ layout: 'grid', nodes, edges: [] })
-    }
-    const single = items[0]
-    const filePath = single?.filePath ?? mp.filePath
-    const src = single?.src ?? mp.src
-    const mediaKind =
-      single?.mediaKind ??
-      mp.mediaKind ??
-      (filePath ? inferMediaKindFromPath(filePath) ?? 'audio' : 'audio')
-    const size =
-      mediaKind === 'video'
-        ? { w: 680, h: 440 }
-        : mediaKind === 'image'
-          ? { w: 560, h: 400 }
-          : { w: 460, h: 184 }
-    return normalizeBoardPayload({
-      layout: 'free',
-      nodes: [
-        {
-          id: single?.id || 'primary',
-          type: mediaKind,
-          x: 40,
-          y: 40,
-          w: size.w,
-          h: size.h,
-          title: single?.title || mp.title || title,
-          caption: single?.caption ?? mp.caption,
-          filePath,
-          src,
-          poster: single?.poster,
-          startSec: single?.startSec,
-          endSec: single?.endSec,
-          loop: single?.loop,
-          muted: single?.muted,
-          markers: single?.markers ?? mp.markers,
-          trustScope: single?.trustScope ?? mp.trustScope ?? defaultScope,
-        },
-      ],
-      edges: [],
-    })
-  }
-
-  if (kind === 'image') {
-    const ip = payload as CanvasImagePayload
-    const images = Array.isArray(ip.images) ? ip.images : []
-    if (ip.mode === 'gallery' || (ip.mode !== 'compare' && images.length > 1)) {
-      const size = DEFAULT_NODE_SIZE.image
-      const nodes: CanvasBoardNode[] = images.map((item, idx) => ({
-        id: item.id || `image-${idx + 1}`,
-        type: 'image',
-        w: size.w,
-        h: size.h,
-        title: item.label || item.filePath?.split(/[\\/]/).pop() || `Image ${idx + 1}`,
-        caption: item.caption,
-        filePath: item.filePath,
-        src: item.src,
-        trustScope: defaultScope,
-      }))
-      return normalizeBoardPayload({ layout: 'grid', nodes, edges: [] })
-    }
-    const isCompare = ip.mode === 'compare' || Boolean(ip.compareSrc || ip.compareFilePath)
-    return normalizeBoardPayload({
-      layout: 'free',
-      nodes: [
-        {
-          id: 'primary',
-          type: 'image',
-          x: 40,
-          y: 40,
-          w: isCompare ? 720 : 560,
-          h: isCompare ? 480 : 400,
-          title,
-          alt: ip.alt,
-          caption: ip.caption,
-          filePath: ip.filePath ?? images[0]?.filePath,
-          src: ip.src ?? images[0]?.src,
-          imageMode: isCompare ? 'compare' : 'single',
-          compareSrc: ip.compareSrc,
-          compareFilePath: ip.compareFilePath,
-          leftLabel: ip.leftLabel,
-          rightLabel: ip.rightLabel,
-          watch: ip.watch,
-          trustScope: defaultScope,
-        },
-      ],
-      edges: [],
-    })
-  }
-
-  if (kind === 'markdown') {
-    const md = payload as CanvasMarkdownPayload
-    return normalizeBoardPayload({
-      layout: 'free',
-      nodes: [
-        {
-          id: 'primary',
-          type: 'note',
-          x: 40,
-          y: 40,
-          w: 680,
-          h: 480,
-          title,
-          markdown: md.markdown ?? '',
-          filePath: md.filePath,
-          watch: md.watch,
-          noteStyle: 'card',
-          trustScope: defaultScope,
-        },
-      ],
-      edges: [],
-    })
-  }
-
-  if (kind === 'diagram') {
-    const dp = payload as CanvasDiagramPayload
-    return normalizeBoardPayload({
-      layout: 'free',
-      nodes: [
-        {
-          id: 'primary',
-          type: 'diagram',
-          x: 40,
-          y: 40,
-          w: 660,
-          h: 440,
-          title,
-          diagramFormat: dp.format === 'svg' ? 'svg' : 'mermaid',
-          code: dp.code ?? '',
-          filePath: dp.filePath,
-          watch: dp.watch,
-          caption: dp.caption,
-          trustScope: defaultScope,
-        },
-      ],
-      edges: [],
-    })
-  }
-
-  if (kind === 'html') {
-    const hp = payload as CanvasHtmlPayload
-    return normalizeBoardPayload({
-      layout: 'free',
-      nodes: [
-        {
-          id: 'primary',
-          type: 'html',
-          x: 40,
-          y: 40,
-          w: 880,
-          h: 600,
-          title: hp.title || title,
-          filePath: hp.filePath,
-          watch: hp.watch,
-          htmlPayload: { ...hp },
-          trustScope: defaultScope,
-        },
-      ],
-      edges: [],
-    })
-  }
-
-  if (kind === 'ui-block') {
-    const up = payload as CanvasUiBlockPayload
-    return normalizeBoardPayload({
-      layout: 'free',
-      nodes: [
-        {
-          id: 'primary',
-          type: 'ui-block',
-          x: 40,
-          y: 40,
-          w: 580,
-          h: 400,
-          title,
-          caption: up.caption,
-          uiBlockPayload: { ...up },
-          trustScope: defaultScope,
-        },
-      ],
-      edges: [],
-    })
-  }
-
-  if (kind === 'device-stream') {
-    const dev = payload as CanvasDevicePayload
-    return normalizeBoardPayload({
-      layout: 'free',
-      nodes: [
-        {
-          id: 'primary',
-          type: 'device-stream',
-          x: 40,
-          y: 40,
-          w: 400,
-          h: 680,
-          title: dev.deviceName || title,
-          devicePayload: { ...dev },
-          trustScope: defaultScope,
-        },
-      ],
-      edges: [],
-    })
-  }
-
-  if (kind === 'delegation-tree') {
-    const del = payload as CanvasDelegationPayload
-    return normalizeBoardPayload({
-      layout: 'free',
-      nodes: [
-        {
-          id: 'primary',
-          type: 'delegation-tree',
-          x: 40,
-          y: 40,
-          w: 680,
-          h: 460,
-          title: del.title || title,
-          delegationPayload: { ...del },
-          trustScope: defaultScope,
-        },
-      ],
-      edges: [],
-    })
-  }
-
-  return normalizeBoardPayload({ layout: 'free', nodes: [], edges: [] })
+  return normalizeSurface(kind, title, payload, defaultScope, inferMediaKindFromPath)
 }
 
-const BOARD_TOP_LEVEL_KEYS = new Set([
-  'layout',
-  'columns',
-  'gap',
-  'nodes',
-  'edges',
-  'strokes',
-  'pages',
-  'hideGradingLayer',
-  'background',
-  'filePath',
-  'expandedNodeId',
-  'focusNodeId',
-  'focusNonce',
-])
+// A peer can disappear before its final pen-up frame. Keep previews only while
+// their board instance is live, the tip is uncommitted and peers are present.
+function boardInventory(state: CanvasState, surfaces: CanvasSurface[], peers?: Record<string, number>) {
+  const previous = new Map(state.surfaces.map(s => [s.id, s]))
+  const activePeersByBoard: CanvasState['activePeersByBoard'] = {}
+  const ephemeralStrokesByBoard: CanvasState['ephemeralStrokesByBoard'] = {}
+  for (const board of surfaces) {
+    const { id, hub } = board
+    const old = previous.get(id)
+    previous.delete(id)
+    const same = old === board || (hub && old?.hub?.epoch === hub.epoch && old.hub.instance === hub.instance)
+    const count = peers ? peers[id] : same ? state.activePeersByBoard[id] : 0
+    if (count) activePeersByBoard[id] = count
+    const frames = state.ephemeralStrokesByBoard[id]
+    if (!same || !frames || (peers && !(count >= 2))) continue
+    if (old === board) {
+      ephemeralStrokesByBoard[id] = frames
+      continue
+    }
+    const remaining = { ...frames }
+    for (const stroke of (board.payload as CanvasBoardPayload).strokes ?? []) delete remaining[stroke.id]
+    if (Object.keys(remaining).length) ephemeralStrokesByBoard[id] = remaining
+  }
+  for (const id of previous.keys()) {
+    forgetBoard(id)
+    forgetBoardHistory(id)
+  }
+  return { surfaces, activePeersByBoard, ephemeralStrokesByBoard }
+}
+
+// A full inventory proves absence for all IDs at its cursor. Between inventories
+// only a removal of this exact board can prove absence (seq is shared by all boards).
+let inventory: Pick<CanvasHubStateSyncEvent, 'epoch' | 'seq'> | undefined
+const removed = new Map<string, { epoch: string; seq: number }>()
+function wasRemoved(id: string, event: { epoch: string; seq: number }): boolean {
+  const at = removed.get(id) ?? inventory
+  return at?.epoch === event.epoch && event.seq <= at.seq
+}
 
 let suppressHubForwarding = false
 let localOpCounter = 0
+const closingBoards = new Set<string>()
+
+function viewingSession(state: CanvasState): string | null {
+  return currentRendererActor() === 'popout' ? state.mirroredSessionFile : selectCanvasSession(useUIStore.getState())
+}
+
+export function markCanvasInteraction(surfaceId?: string) {
+  const state = useCanvasStore.getState()
+  const id = surfaceId ?? state.activeSurfaceId
+  if (!id || id !== state.activeSurfaceId || (state.heldSurfaceId === id && !state.unreadSurfaceIds.includes(id))) return
+  useCanvasStore.setState(rememberBoard(state, id, viewingSession(state), true))
+}
+
+function requestClose(boards: CanvasSurface[]) {
+  const pending = boards.filter(board => !closingBoards.has(board.id))
+  if (!pending.length) return
+  for (const { id } of pending) closingBoards.add(id)
+  // Close exactly the tabs the user saw, even if more deliveries arrive meanwhile.
+  void Promise.all(pending.map(async board => {
+    try {
+      const result = await ipcClient.invoke('canvas.hub.remove', {
+        boardId: board.id, expected: board.hub && { epoch: board.hub.epoch, instance: board.hub.instance },
+      })
+      return !!result?.ok && result.removed?.includes(board.id)
+    } catch {
+      return false
+    } finally {
+      closingBoards.delete(board.id)
+    }
+  })).then(async ok => {
+    const closed = pending.filter((_, i) => ok[i])
+    const { notifyCanvasClosed } = await import('./canvas-library-actions')
+    notifyCanvasClosed(closed, pending.length - closed.length)
+  })
+}
 
 function hasDesktopBridge(): boolean {
   return typeof window !== 'undefined' && Boolean(window.piDesktop)
@@ -632,62 +390,6 @@ function currentRendererActor(): 'desktop' | 'popout' {
   return 'desktop'
 }
 
-function patchNodeWithLegacyShorthand(
-  node: CanvasBoardNode,
-  payloadPatch: Record<string, unknown> | undefined,
-  mergeMode: 'shallow' | 'deep',
-  clearMarkers?: boolean,
-  appendMarkers?: CanvasOverlayMarker[],
-): CanvasBoardNode {
-  const applyObj = (base: Record<string, unknown>, patchObj: Record<string, unknown>): Record<string, unknown> =>
-    mergeMode === 'deep' ? deepMergeRecord(base, patchObj) : { ...base, ...patchObj }
-
-  const next: CanvasBoardNode = { ...node }
-  if (node.type === 'html') {
-    const merged = payloadPatch ? applyObj({ ...(node.htmlPayload ?? {}) }, payloadPatch) : { ...(node.htmlPayload ?? {}) }
-    next.htmlPayload = merged as unknown as CanvasHtmlPayload
-    if (typeof merged.filePath === 'string') next.filePath = merged.filePath
-  } else if (node.type === 'ui-block') {
-    const base = { ...(node.uiBlockPayload ?? { component: 'card', props: {} }) } as unknown as Record<string, unknown>
-    const merged = payloadPatch ? applyObj(base, payloadPatch) : base
-    next.uiBlockPayload = merged as unknown as CanvasUiBlockPayload
-    if (typeof merged.caption === 'string') next.caption = merged.caption
-  } else if (node.type === 'device-stream') {
-    let base: Record<string, unknown> = { ...(node.devicePayload ?? {}) }
-    if (clearMarkers) base.markers = []
-    if (payloadPatch) base = applyObj(base, payloadPatch)
-    if (Array.isArray(appendMarkers) && appendMarkers.length > 0) {
-      const existingMarkers = Array.isArray(base.markers) ? (base.markers as CanvasOverlayMarker[]) : undefined
-      base.markers = upsertOverlayMarkers(existingMarkers, appendMarkers)
-    }
-    next.devicePayload = base as unknown as CanvasDevicePayload
-  } else if (node.type === 'delegation-tree') {
-    const base: Record<string, unknown> = { ...(node.delegationPayload ?? { source: 'live' }) }
-    next.delegationPayload = (payloadPatch ? applyObj(base, payloadPatch) : base) as unknown as CanvasDelegationPayload
-  } else if (node.type === 'note' && payloadPatch) {
-    if (typeof payloadPatch.markdown === 'string') next.markdown = payloadPatch.markdown
-    if (typeof payloadPatch.filePath === 'string') next.filePath = payloadPatch.filePath
-    if (typeof payloadPatch.watch === 'boolean') next.watch = payloadPatch.watch
-  } else if (node.type === 'diagram' && payloadPatch) {
-    if (typeof payloadPatch.code === 'string') next.code = payloadPatch.code
-    if (payloadPatch.format === 'svg' || payloadPatch.format === 'mermaid') next.diagramFormat = payloadPatch.format
-    if (typeof payloadPatch.caption === 'string') next.caption = payloadPatch.caption
-  } else if (node.type === 'image' && payloadPatch) {
-    if (typeof payloadPatch.src === 'string') next.src = payloadPatch.src
-    if (typeof payloadPatch.filePath === 'string') next.filePath = payloadPatch.filePath
-    if (typeof payloadPatch.compareSrc === 'string') next.compareSrc = payloadPatch.compareSrc
-    if (typeof payloadPatch.compareFilePath === 'string') next.compareFilePath = payloadPatch.compareFilePath
-    if (typeof payloadPatch.leftLabel === 'string') next.leftLabel = payloadPatch.leftLabel
-    if (typeof payloadPatch.rightLabel === 'string') next.rightLabel = payloadPatch.rightLabel
-    if (payloadPatch.mode === 'compare' || payloadPatch.mode === 'single') next.imageMode = payloadPatch.mode
-  } else if ((node.type === 'audio' || node.type === 'video') && payloadPatch) {
-    if (typeof payloadPatch.filePath === 'string') next.filePath = payloadPatch.filePath
-    if (typeof payloadPatch.src === 'string') next.src = payloadPatch.src
-    if (typeof payloadPatch.caption === 'string') next.caption = payloadPatch.caption
-  }
-  return next
-}
-
 /**
  * Boards carry whole stroke lists, and pan / zoom / selection update the store many times a
  * second; writing localStorage on each of those froze the board while panning or drawing.
@@ -700,6 +402,9 @@ export const useCanvasStore = create<CanvasState>()(
       surfaces: [],
       activeSurfaceId: null,
       activeSurfaceIdBySession: {},
+      recentSurfaceIds: [],
+      heldSurfaceId: null,
+      unreadSurfaceIds: [],
       layoutMode: 'single',
       showAllSessions: false,
       protocolDrawerOpen: false,
@@ -712,6 +417,7 @@ export const useCanvasStore = create<CanvasState>()(
       ephemeralStrokesByBoard: {},
 
       presentSurface: (input) => {
+        forgetBoard(input.id)
         const now = Date.now()
         const existing = get().surfaces.find((s) => s.id === input.id)
         const source = input.source ?? 'ai'
@@ -741,6 +447,23 @@ export const useCanvasStore = create<CanvasState>()(
           updatedAt: now,
           interactionState: existing?.interactionState,
         }
+        // The renderer never publishes a writable tab before Main has acknowledged creation.
+        if (!suppressHubForwarding && hasDesktopBridge()) {
+          const ws = useUIStore.getState().currentWorkspace || get().mirroredWorkspaceRoot || null
+          void ipcClient.invoke('canvas.hub.present', {
+            id: nextSurface.id, title: nextSurface.title, subtitle: nextSurface.subtitle,
+            kind: 'board', payload: nextSurface.payload, source: nextSurface.source,
+            pinned: nextSurface.pinned, sessionFile: nextSurface.sessionFile ?? null,
+            workspaceRoot: ws, badge: nextSurface.badge, focus: input.focus,
+          }).then(result => {
+            if (!result?.ok) throw new Error('save_failed')
+          }).catch(async () => {
+            const { canvasLibraryError } = await import('./canvas-library-actions')
+            const { toast } = await import('sonner')
+            toast.error(canvasLibraryError('save_failed'))
+          })
+          return nextSurface
+        }
         set((s) => {
           const idx = s.surfaces.findIndex((item) => item.id === input.id)
           const surfaces =
@@ -750,7 +473,7 @@ export const useCanvasStore = create<CanvasState>()(
           const sessionBucket = nextSurface.sessionFile || '__draft__'
           const nextActive = input.focus === false ? (s.activeSurfaceId ?? nextSurface.id) : nextSurface.id
           return {
-            surfaces,
+            ...boardInventory(s, surfaces),
             activeSurfaceId: nextActive,
             activeSurfaceIdBySession:
               input.focus === false
@@ -758,24 +481,6 @@ export const useCanvasStore = create<CanvasState>()(
                 : { ...s.activeSurfaceIdBySession, [sessionBucket]: nextSurface.id },
           }
         })
-        if (!suppressHubForwarding && hasDesktopBridge()) {
-          const ws = useUIStore.getState().currentWorkspace || get().mirroredWorkspaceRoot || null
-          void ipcClient
-            .invoke('canvas.hub.present', {
-              id: nextSurface.id,
-              title: nextSurface.title,
-              subtitle: nextSurface.subtitle,
-              kind: 'board',
-              payload: nextSurface.payload,
-              source: nextSurface.source,
-              pinned: nextSurface.pinned,
-              sessionFile: nextSurface.sessionFile ?? null,
-              workspaceRoot: ws,
-              badge: nextSurface.badge,
-              focus: input.focus,
-            })
-            .catch(() => {})
-        }
         return nextSurface
       },
 
@@ -875,6 +580,7 @@ export const useCanvasStore = create<CanvasState>()(
 
         const updated: CanvasSurface = {
           ...existing,
+          hub: existing.hub && { ...existing.hub, state: 'saving' },
           kind: 'board',
           title: patch.title ?? existing.title,
           subtitle: patch.subtitle ?? existing.subtitle,
@@ -889,68 +595,53 @@ export const useCanvasStore = create<CanvasState>()(
         if (!suppressHubForwarding && hasDesktopBridge()) {
           const actor = patch.actor ?? currentRendererActor()
           const opId = patch.opId ?? `${actor}-${Date.now().toString(36)}-${(++localOpCounter).toString(36)}`
+          const outgoing = { ...patch, actor, opId }
+          const edit = trackEdit(existing, outgoing, () => { void get().refreshBoard(id) })
           const ws = useUIStore.getState().currentWorkspace || get().mirroredWorkspaceRoot || null
-          void ipcClient
-            .invoke('canvas.hub.patch', {
-              boardId: id,
-              patch: { ...patch, actor, opId },
-              workspaceRoot: ws,
-            })
-            .catch(() => {})
+          void ipcClient.invoke('canvas.hub.patch', {
+            boardId: id, patch: outgoing, workspaceRoot: ws, ackOnly: true,
+            expected: existing.hub && { epoch: existing.hub.epoch, instance: existing.hub.instance },
+          }).then(res => {
+            if (!res?.ok || res.duplicate) edit?.expire()
+            else edit?.accepted(res.seq)
+          }).catch(() => edit?.expire())
         }
         return updated
       },
 
       removeSurface: (id) => {
-        const exists = get().surfaces.some((s) => s.id === id)
-        if (!exists) return false
-        set((s) => {
-          const surfaces = s.surfaces.filter((item) => item.id !== id)
-          const activeSurfaceId =
-            s.activeSurfaceId === id ? (surfaces[surfaces.length - 1]?.id ?? null) : s.activeSurfaceId
-          return { surfaces, activeSurfaceId }
-        })
+        const board = get().surfaces.find(s => s.id === id)
+        if (!board) return false
         if (!suppressHubForwarding && hasDesktopBridge()) {
-          void ipcClient.invoke('canvas.hub.remove', { boardId: id }).catch(() => {})
+          requestClose([board])
+          return true
         }
+        set(s => {
+          const surfaces = s.surfaces.filter(item => item.id !== id)
+          return { ...boardInventory(s, surfaces), ...remainingNavigation(s, surfaces, viewingSession(s)) }
+        })
         return true
       },
 
-      clearNonPinned: (scopeSessionFile) => {
+      clearNonPinned: (scopeSessionFile, scope = 'session') => {
         const cur = get().surfaces
-        const kept = cur.filter((s) => {
-          if (s.pinned) return true
-          if (scopeSessionFile === undefined) return false
-          return !isSurfaceVisibleInSession(s, scopeSessionFile)
-        })
-        const removed = cur.length - kept.length
-        set((s) => ({
-          surfaces: kept,
-          activeSurfaceId: kept.some((k) => k.id === s.activeSurfaceId)
-            ? s.activeSurfaceId
-            : (kept[0]?.id ?? null),
-        }))
-        if (removed > 0 && !suppressHubForwarding && hasDesktopBridge()) {
-          void ipcClient
-            .invoke('canvas.hub.remove', {
-              clearNonPinned: true,
-              sessionFile: scopeSessionFile ?? null,
-            })
-            .catch(() => {})
+        const eligible = cur.filter(s => canClearSurface(s, scopeSessionFile, scope))
+        if (!eligible.length) return 0
+        if (!suppressHubForwarding && hasDesktopBridge()) {
+          requestClose(eligible)
+        } else {
+          const kept = cur.filter(s => !canClearSurface(s, scopeSessionFile, scope))
+          set(s => ({ ...boardInventory(s, kept), ...remainingNavigation(s, kept, viewingSession(s)) }))
         }
-        return removed
+        return eligible.length
       },
 
-      selectSurface: (id) =>
+      selectSurface: (id, manual = true, markRead = true) =>
         set((s) => {
           const target = s.surfaces.find((item) => item.id === id)
           if (!target) return s
-          const sessionBucket =
-            get().mirroredSessionFile || selectCanvasSession(useUIStore.getState()) || target.sessionFile || '__draft__'
-          return {
-            activeSurfaceId: id,
-            activeSurfaceIdBySession: { ...s.activeSurfaceIdBySession, [sessionBucket]: id },
-          }
+          const navigation = rememberBoard(s, id, viewingSession(s), manual)
+          return markRead ? navigation : { ...navigation, unreadSurfaceIds: s.unreadSurfaceIds }
         }),
 
       restoreSessionActiveSurface: (sessionFile) =>
@@ -972,7 +663,7 @@ export const useCanvasStore = create<CanvasState>()(
         set((s) => {
           let changed = false
           const surfaces = s.surfaces.map((item) => {
-            if (item.pinned) return item
+            if (item.pinned && !isLocalReviewSurface(item)) return item
             const matches = fromSessionFile
               ? Boolean(item.sessionFile && sessionFilesEqual(item.sessionFile, fromSessionFile))
               : !item.sessionFile
@@ -992,24 +683,8 @@ export const useCanvasStore = create<CanvasState>()(
       },
 
       togglePinSurface: (id) => {
-        let nextPinned: boolean | undefined
-        set((s) => ({
-          surfaces: s.surfaces.map((item) => {
-            if (item.id !== id) return item
-            nextPinned = !item.pinned
-            return { ...item, pinned: nextPinned }
-          }),
-        }))
-        if (nextPinned !== undefined && !suppressHubForwarding && hasDesktopBridge()) {
-          const actor = currentRendererActor()
-          const opId = `${actor}-pin-${Date.now().toString(36)}-${(++localOpCounter).toString(36)}`
-          void ipcClient
-            .invoke('canvas.hub.patch', {
-              boardId: id,
-              patch: { opId, actor, pinned: nextPinned },
-            })
-            .catch(() => {})
-        }
+        const board = get().surfaces.find(item => item.id === id)
+        if (board) get().updateSurface(id, { pinned: !board.pinned })
       },
 
       setLayoutMode: (layoutMode) => set({ layoutMode }),
@@ -1022,73 +697,137 @@ export const useCanvasStore = create<CanvasState>()(
 
       applyPopoutSync: (event) =>
         set((s) => ({
-          surfaces: Array.isArray(event.surfaces) ? event.surfaces : s.surfaces,
-          activeSurfaceId: event.activeSurfaceId !== undefined ? event.activeSurfaceId : s.activeSurfaceId,
+          ...(event.surfaces && boardInventory(s, event.surfaces.map(item =>
+            reconcileBoard(item, s.surfaces.find(old => old.id === item.id))))),
+          ...(event.view && event.activeSurfaceId
+            ? rememberBoard(s, event.activeSurfaceId, event.sessionFile ?? null, event.view.held)
+            : { activeSurfaceId: event.activeSurfaceId !== undefined ? event.activeSurfaceId : s.activeSurfaceId }),
           showAllSessions: typeof event.showAllSessions === 'boolean' ? event.showAllSessions : s.showAllSessions,
-          mirroredWorkspaceRoot:
-            event.workspaceRoot !== undefined ? event.workspaceRoot : s.mirroredWorkspaceRoot,
-          mirroredSessionFile:
-            event.sessionFile !== undefined ? event.sessionFile : s.mirroredSessionFile,
-          mirroredAiRunState: event.aiRunState ?? s.mirroredAiRunState,
+          ...(event.source === 'main' && {
+            mirroredWorkspaceRoot: event.workspaceRoot !== undefined ? event.workspaceRoot : s.mirroredWorkspaceRoot,
+            mirroredSessionFile: event.sessionFile !== undefined ? event.sessionFile : s.mirroredSessionFile,
+            mirroredAiRunState: event.aiRunState ?? s.mirroredAiRunState,
+          }),
         })),
 
       applyHubState: (event) => {
+        const { epoch, seq } = event
+        if (inventory?.epoch === epoch && inventory.seq > seq) return
         suppressHubForwarding = true
         try {
-          set((s) => ({
-            surfaces: Array.isArray(event.surfaces) ? event.surfaces : s.surfaces,
-            activeSurfaceId:
-              event.activeSurfaceId !== undefined ? event.activeSurfaceId : s.activeSurfaceId,
-            activePeersByBoard: event.activePeersByBoard ?? s.activePeersByBoard,
-          }))
+          for (const [id, at] of removed) if (at.epoch !== epoch || at.seq <= seq) removed.delete(id)
+          inventory = { epoch, seq }
+          set((s) => {
+            const previous = new Map(s.surfaces.map(b => [b.id, b]))
+            const surfaces = event.surfaces.filter(item => !removed.has(item.id)).map(item => {
+              const live = previous.get(item.id)
+              previous.delete(item.id)
+              return reconcileBoard(item, live)
+            })
+            for (const board of previous.values()) {
+              if (board.hub?.epoch === epoch && board.hub.seq > seq) surfaces.push(board)
+            }
+            const navigation = remainingNavigation(s, surfaces, viewingSession(s), event.activeSurfaceId)
+            return { ...boardInventory(s, surfaces, event.activePeersByBoard), ...navigation }
+          })
         } finally {
           suppressHubForwarding = false
         }
       },
 
+      applyHubPresence: (peers) => set(s => boardInventory(s, s.surfaces, peers)),
+
+      applyHubInk: (event) => {
+        const { boardId, epoch, instance, seq, baseSeq, stroke, opId, updatedAt, activePeerCount, state } = event
+        const live = get().surfaces.find(s => s.id === boardId)
+        if (!live && wasRemoved(boardId, event)) return
+        const base = live && confirmedBoard(live)
+        if (base?.hub?.epoch === epoch && base.hub.seq >= seq) return
+        if (!base?.hub || base.hub.epoch !== epoch || base.hub.instance !== instance || base.hub.seq !== baseSeq) {
+          void get().refreshBoard(boardId)
+          return
+        }
+        const previous = base.payload as CanvasBoardPayload
+        const payload = { ...previous, strokes: [...(previous.strokes ?? []), stroke] }
+        if (event.filePath) payload.filePath = event.filePath
+        get().applyHubPatch({
+          type: 'canvas-hub-patch', boardId, epoch, seq, appendBase: baseSeq, activePeerCount,
+          surface: { ...base, payload, updatedAt, hub: { epoch, instance, seq, state } },
+          patch: { opId, upsertStrokes: [stroke] },
+        })
+      },
+
       applyHubPatch: (event, revealOnFocus = true) => {
         suppressHubForwarding = true
         try {
-          const incomingSurface = event.surface
-          const shouldFocus =
-            Boolean(event.patch.focus) && isForegroundEvent(incomingSurface.sessionFile)
+          const live = get().surfaces.find(item => item.id === event.boardId)
+          if (!live && wasRemoved(event.boardId, event)) return
+          if (live?.hub?.epoch === event.epoch && live.hub.seq > event.seq) return
+          const incomingSurface = reconcileBoard(event.surface, live, event)
+          const state = get()
+          const session = viewingSession(state)
+          const current = state.surfaces.find(item => item.id === state.activeSurfaceId &&
+            isSurfaceVisibleInSession(item, session, state.showAllSessions))
+          const dock = useRightDockStore.getState()
+          const ui = useUIStore.getState()
+          const popout = currentRendererActor() === 'popout'
+          const visible = popout || (!state.popoutOpen && !ui.rightPanelCollapsed &&
+            (dock.topActive === 'canvas' || dock.bottomActive === 'canvas'))
+          const { follow, preserve, replace } = deliveryNavigation(state, current, incomingSurface, {
+            focus: Boolean(event.patch.focus || incomingSurface.library?.refresh),
+            local: event.patch.actor === 'desktop' || event.patch.actor === 'popout',
+            foreground: isForegroundEvent(incomingSurface.sessionFile),
+            visible, browsing: isCanvasLibraryBusy(),
+            hidden: (!popout && state.popoutOpen) || (typeof document !== 'undefined' && document.hidden),
+          })
+          if (incomingSurface.library?.refresh && !live) {
+            const previous = state.surfaces.find(item => item.id === incomingSurface.library?.previousBoardId)
+            if (previous) continueReviewSelection(previous, incomingSurface)
+          }
+          if (preserve && current?.library && visible) {
+            showCanvasPrevious({
+              sessionFile: current.sessionFile ?? null,
+              workspaceRoot: current.library.workspaceRoot ?? state.mirroredWorkspaceRoot ?? (ui.currentWorkspace || null),
+            }, current)
+          }
           set((s) => {
             const idx = s.surfaces.findIndex((item) => item.id === event.boardId)
-            const preservedInteraction =
-              idx >= 0 ? s.surfaces[idx].interactionState : incomingSurface.interactionState
+            const previousId = !live && incomingSurface.library?.previousBoardId
+            const oldIndex = previousId ? s.surfaces.findIndex(item => item.id === previousId) : -1
+            const carry = oldIndex >= 0 ? compatibleViewport(s.surfaces[oldIndex], incomingSurface) : undefined
             const mergedSurface: CanvasSurface = {
               ...incomingSurface,
-              interactionState: preservedInteraction,
+              interactionState: idx >= 0 ? s.surfaces[idx].interactionState : carry ?? incomingSurface.interactionState,
             }
-            const nextSurfaces =
-              idx >= 0
-                ? s.surfaces.map((item, i) => (i === idx ? mergedSurface : item))
-                : [...s.surfaces, mergedSurface]
-            // Clear any in-flight ephemeral stroke whose strokeId just landed in committed strokes
-            const committedIds = new Set(
-              ((mergedSurface.payload as CanvasBoardPayload)?.strokes ?? []).map((st) => st.id),
-            )
-            const boardEphem = s.ephemeralStrokesByBoard[event.boardId]
-            let nextEphemByBoard = s.ephemeralStrokesByBoard
-            if (boardEphem) {
-              const filtered = Object.fromEntries(
-                Object.entries(boardEphem).filter(([, fr]) => !committedIds.has(fr.strokeId)),
-              )
-              nextEphemByBoard = { ...s.ephemeralStrokesByBoard, [event.boardId]: filtered }
+            const slot = idx >= 0 ? idx : oldIndex
+            const nextSurfaces = slot >= 0
+              ? s.surfaces.map((item, i) => (i === slot ? mergedSurface : item))
+              : [...s.surfaces, mergedSurface]
+            const activePeersByBoard = { ...s.activePeersByBoard, [event.boardId]: event.activePeerCount }
+            // No inventory or stroke scan on the normal local append path.
+            const boards = s.ephemeralStrokesByBoard[event.boardId]
+              ? boardInventory(s, nextSurfaces, activePeersByBoard)
+              : { surfaces: nextSurfaces, activePeersByBoard }
+            if (follow) {
+              return { ...boards, ...rememberBoard(s, event.boardId, session, incomingSurface.source === 'user') }
             }
+            if (live) return boards
+            const id = mergedSurface.id
+            const activeSurfaceId = replace ? id : s.activeSurfaceId ??
+              (!mergedSurface.sessionFile || isSurfaceVisibleInSession(mergedSurface, session, s.showAllSessions) ? id : null)
+            const unread = s.unreadSurfaceIds.filter(old => old !== previousId && old !== id)
+            const unreadSurfaceIds = mergedSurface.source === 'ai' || event.patch.actor === 'mobile' ? [...unread, id] : unread
             return {
-              surfaces: nextSurfaces,
-              activeSurfaceId: shouldFocus
-                ? event.boardId
-                : (s.activeSurfaceId ?? mergedSurface.id),
-              activePeersByBoard: {
-                ...s.activePeersByBoard,
-                [event.boardId]: event.activePeerCount,
-              },
-              ephemeralStrokesByBoard: nextEphemByBoard,
+              ...boards, activeSurfaceId, unreadSurfaceIds,
+              ...(previousId && {
+                recentSurfaceIds: s.recentSurfaceIds.map(old => old === previousId ? id : old),
+                activeSurfaceIdBySession: Object.fromEntries(Object.entries(s.activeSurfaceIdBySession)
+                  .map(([bucket, old]) => [bucket, old === previousId ? id : old])),
+                heldSurfaceId: s.heldSurfaceId === previousId ? id : s.heldSurfaceId,
+              }),
             }
           })
-          if (shouldFocus && revealOnFocus && currentRendererActor() === 'desktop') {
+          if (follow && revealOnFocus && currentRendererActor() === 'desktop' && !state.popoutOpen) {
             revealCanvasStage()
           }
         } finally {
@@ -1096,20 +835,60 @@ export const useCanvasStore = create<CanvasState>()(
         }
       },
 
+      refreshBoard: async (id) => {
+        const current = get().surfaces.find(s => s.id === id)
+        try {
+          const result = await ipcClient.invoke('canvas.hub.hydrate', {})
+          const surface = (result.surfaces as CanvasSurface[]).find(b => b.id === id)
+          const live = get().surfaces.find(s => s.id === id)
+          if (!current && !live && surface) {
+            get().applyHubPatch({ type: 'canvas-hub-patch', epoch: result.epoch, seq: surface.hub?.seq ?? result.seq,
+              boardId: id, patch: {}, surface, activePeerCount: result.activePeersByBoard?.[id] ?? 0 })
+            return
+          }
+          if (!current || !live || live.hub?.instance !== current.hub?.instance) return
+          if (surface) {
+            const updated = reconcileBoard(surface, live)
+            set(s => boardInventory(s, s.surfaces.map(b => b === live ? { ...updated, interactionState: b.interactionState } : b)))
+          } else {
+            get().applyHubRemoved({ type: 'canvas-hub-removed', epoch: result.epoch, seq: result.seq, removedIds: [id], activeSurfaceId: result.activeSurfaceId })
+          }
+        } catch {
+          set(s => ({ surfaces: s.surfaces.map(b => b === current && b.hub ? { ...b, hub: { ...b.hub, state: 'error' } } : b) }))
+        }
+      },
+
+      applyHubSave: (event) => {
+        const live = get().surfaces.find(s => s.id === event.boardId)
+        const item = live && confirmedBoard(live)
+        const revision = item?.hub
+        if (!item || !revision || revision.epoch !== event.epoch || revision.seq !== event.seq ||
+            revision.instance !== event.instance) return
+        const payload = item.payload as CanvasBoardPayload
+        const updated = {
+          ...item,
+          hub: { ...revision, state: event.state },
+          payload: event.filePath && event.filePath !== payload.filePath ? { ...payload, filePath: event.filePath } : payload,
+        }
+        const result = reconcileBoard(updated, live)
+        set(s => ({ surfaces: s.surfaces.map(surface => surface === live ? result : surface) }))
+      },
+
       applyHubRemoved: (event) => {
         suppressHubForwarding = true
         try {
-          const rm = new Set(event.removedIds)
+          const rm = new Set(event.removedIds.filter(id => {
+            const revision = get().surfaces.find(item => item.id === id)?.hub
+            return revision ? revision.epoch === event.epoch && revision.seq <= event.seq : !wasRemoved(id, event)
+          }))
+          if (!rm.size) return
+          for (const id of rm) removed.set(id, { epoch: event.epoch, seq: event.seq })
           set((s) => {
             const surfaces = s.surfaces.filter((item) => !rm.has(item.id))
-            const activeSurfaceId =
-              event.activeSurfaceId !== undefined &&
-              (event.activeSurfaceId === null || surfaces.some((x) => x.id === event.activeSurfaceId))
-                ? event.activeSurfaceId
-                : surfaces.some((x) => x.id === s.activeSurfaceId)
-                  ? s.activeSurfaceId
-                  : (surfaces[surfaces.length - 1]?.id ?? null)
-            return { surfaces, activeSurfaceId }
+            return {
+              ...boardInventory(s, surfaces),
+              ...remainingNavigation(s, surfaces, viewingSession(s), event.activeSurfaceId),
+            }
           })
         } finally {
           suppressHubForwarding = false
@@ -1117,25 +896,23 @@ export const useCanvasStore = create<CanvasState>()(
       },
 
       applyHubEphemeral: (frame) => {
-        const myActor = currentRendererActor()
-        if (frame.actorId === myActor) return
-        set((s) => {
-          const prevBoard = { ...(s.ephemeralStrokesByBoard[frame.boardId] ?? {}) }
-          if (frame.ended || frame.points.length === 0) {
-            delete prevBoard[frame.strokeId]
-          } else {
-            prevBoard[frame.strokeId] = frame
-          }
-          return {
-            ephemeralStrokesByBoard: {
-              ...s.ephemeralStrokesByBoard,
-              [frame.boardId]: prevBoard,
-            },
-          }
-        })
+        if (frame.actorId === currentRendererActor()) return
+        const { boardId, strokeId } = frame
+        const { ephemeralStrokesByBoard, surfaces } = get()
+        const current = ephemeralStrokesByBoard[boardId]
+        const end = frame.ended || frame.points.length === 0
+        if (end ? !current?.[strokeId] : !current && !surfaces.some(b => b.id === boardId)) return
+        const next = { ...ephemeralStrokesByBoard }
+        if (end) {
+          const remaining = { ...current }
+          delete remaining[strokeId]
+          if (Object.keys(remaining).length) next[boardId] = remaining
+          else delete next[boardId]
+        } else next[boardId] = { ...current, [strokeId]: frame }
+        set({ ephemeralStrokesByBoard: next })
       },
 
-      recordInteraction: (id, patch) => {
+      recordInteraction: async (id, patch) => {
         set((s) => ({
           surfaces: s.surfaces.map((item) =>
             item.id === id
@@ -1151,7 +928,7 @@ export const useCanvasStore = create<CanvasState>()(
           ),
         }))
         if (!suppressHubForwarding && hasDesktopBridge()) {
-          void ipcClient.invoke('canvas.hub.interaction', { boardId: id, patch }).catch(() => {})
+          await ipcClient.invoke('canvas.hub.interaction', { boardId: id, patch }).catch(() => {})
         }
       },
 
@@ -1267,12 +1044,16 @@ export const useCanvasStore = create<CanvasState>()(
         return { ...persistedState, surfaces: migrated }
       },
       partialize: (s) => ({
-        surfaces: s.surfaces.slice(-MAX_PERSISTED_SURFACES).map((item) => ({
+        surfaces: s.surfaces.filter(item => !item.library && !item.hub).slice(-MAX_PERSISTED_SURFACES).map((item) => ({
           ...item,
           payload: sanitizePayloadForPersist(item.kind, item.payload),
+          hub: undefined,
           interactionState: undefined,
         })),
         activeSurfaceId: s.activeSurfaceId,
+        activeSurfaceIdBySession: s.activeSurfaceIdBySession,
+        recentSurfaceIds: s.recentSurfaceIds,
+        unreadSurfaceIds: s.unreadSurfaceIds,
         layoutMode: s.layoutMode,
       }),
     },
@@ -1334,13 +1115,17 @@ export async function captureSurfaceScreenshot(
   surfaceId: string | null,
 ): Promise<{ data: string; mimeType: string } | null> {
   if (!surfaceId || typeof document === 'undefined') return null
-  const el =
-    document.querySelector<HTMLElement>(`[data-canvas-surface-id="${CSS.escape(surfaceId)}"]`) ??
-    document.querySelector<HTMLElement>('[data-pi-slot="ai-canvas-panel"]')
+  const reviewVisible = () => {
+    const state = useCanvasStore.getState()
+    return isCanvasLibraryBusy() || document.querySelector('[data-review-host]') || state.surfaces.some(s =>
+      (s.id === surfaceId || s.id === state.activeSurfaceId) && isLocalReviewSurface(s))
+  }
+  if (reviewVisible()) return null
+  const el = document.querySelector<HTMLElement>(`[data-canvas-surface-id="${CSS.escape(surfaceId)}"]`)
   if (!el) return null
   const rect = el.getBoundingClientRect()
   const shot = await captureCanvasRectPng(rect, { maxWidth: 1600, format: 'png' })
-  return shot ? { data: shot.data, mimeType: shot.mimeType } : null
+  return shot && el.isConnected && !reviewVisible() ? { data: shot.data, mimeType: shot.mimeType } : null
 }
 
 export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
@@ -1364,6 +1149,9 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
   const replyText = (text: string, isError = false) => reply([{ type: 'text', text }], isError)
 
   try {
+    if (event.tool === 'canvas_read' && args.view === 'guide') return replyText(CANVAS_GUIDE)
+    const target = store.surfaces.find(s => s.id === String(args.id ?? '').trim())
+    if (event.tool !== 'canvas_read' && isLocalReviewSurface(target)) return replyText('review_readonly', true)
     if (event.tool === 'canvas_present') {
       const id = String(args.id ?? '').trim()
       const title = String(args.title ?? '').trim()
@@ -1388,28 +1176,9 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
         focus: shouldFocusForeground,
       })
       if (shouldFocusForeground) revealCanvasStage()
-      const boardReport =
-        surface.kind === 'board'
-          ? computeBoardSpatialReport(surface.payload as CanvasBoardPayload)
-          : null
-      replyText(
-        JSON.stringify({
-          ok: true,
-          id: surface.id,
-          kind: surface.kind,
-          title: surface.title,
-          focused: shouldFocusForeground,
-          backgrounded: wantsFocus && !foreground,
-          ...(boardReport
-            ? {
-                nodeCount: boardReport.nodeCount,
-                edgeCount: boardReport.edgeCount,
-                bounds: boardReport.bounds,
-                overlaps: boardReport.overlaps,
-              }
-            : {}),
-        }),
-      )
+      replyText(canvasReceipt(surface, args, {
+        id: surface.id, focus: shouldFocusForeground, backgrounded: wantsFocus && !foreground, state: 'placed',
+      }))
       return
     }
 
@@ -1476,25 +1245,7 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
         return
       }
       if (shouldFocusForeground) revealCanvasStage()
-      const boardReport =
-        updated.kind === 'board'
-          ? computeBoardSpatialReport(updated.payload as CanvasBoardPayload)
-          : null
-      replyText(
-        JSON.stringify({
-          ok: true,
-          id: updated.id,
-          updatedAt: updated.updatedAt,
-          ...(boardReport
-            ? {
-                nodeCount: boardReport.nodeCount,
-                edgeCount: boardReport.edgeCount,
-                strokeCount: boardReport.strokeCount,
-                overlaps: boardReport.overlaps,
-              }
-            : {}),
-        }),
-      )
+      replyText(canvasReceipt(updated, args, { id: updated.id, update: true }))
       return
     }
 
@@ -1505,61 +1256,12 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
       const scoped = allSessions
         ? store.surfaces
         : selectVisibleSurfaces(store.surfaces, scopeSession, false)
-      const list = id ? scoped.filter((s) => s.id === id) : scoped
-      const summary = list.map((s) => {
-        const inter = (s.interactionState ?? {}) as Record<string, unknown>
-        let spatial: ReturnType<typeof computeBoardSpatialReport> | undefined
-        if (s.kind === 'board') {
-          const runtimeMeta = (inter.nodeRuntimeMeta ?? {}) as Record<string, CanvasNodeRuntimeMeta>
-          const viewport = (inter.viewport ?? null) as CanvasBoardViewportState | null
-          const selectedNodeIds = Array.isArray(inter.selectedNodeIds) ? (inter.selectedNodeIds as string[]) : []
-          const activePlayingNodeId =
-            typeof inter.activePlayingNodeId === 'string' ? inter.activePlayingNodeId : null
-          spatial = computeBoardSpatialReport(
-            s.payload as CanvasBoardPayload,
-            runtimeMeta,
-            viewport,
-            selectedNodeIds,
-            activePlayingNodeId,
-          )
-        }
-        let mediaSummary: unknown
-        if (s.kind === 'media') {
-          const mp = s.payload as CanvasMediaPayload
-          mediaSummary = {
-            mode: mp.mode ?? (mp.items && mp.items.length > 1 ? 'board' : 'single'),
-            items:
-              mp.items ??
-              (mp.filePath || mp.src
-                ? [{ id: 'primary', mediaKind: mp.mediaKind, filePath: mp.filePath, title: mp.title, markers: mp.markers }]
-                : []),
-          }
-        }
-        return {
-          id: s.id,
-          title: s.title,
-          kind: s.kind,
-          source: s.source,
-          pinned: Boolean(s.pinned),
-          sessionFile: s.sessionFile ?? null,
-          active: s.id === store.activeSurfaceId,
-          ...(spatial ? { spatial } : {}),
-          ...(mediaSummary ? { media: mediaSummary } : {}),
-          interactionState: s.interactionState ?? null,
-          updatedAt: s.updatedAt,
-        }
-      })
-      const textPayload = JSON.stringify(
-        {
-          activeSurfaceId: store.activeSurfaceId,
-          scopedSession: allSessions ? 'all' : scopeSession,
-          surfaces: summary,
-        },
-        null,
-        2,
-      )
-      if (args.includeScreenshot === true && foreground) {
-        const targetId = id || store.activeSurfaceId || list[0]?.id || null
+      const list = scoped.filter(s => (!id || s.id === id) && !isLocalReviewSurface(s))
+      const read = canvasReadResult(args, list, { activeId: store.activeSurfaceId, scope: scopeSession ?? null })
+      if ('isError' in read) return replyText(read.text, true)
+      const textPayload = read.text
+      const targetId = id ? list[0]?.id : list.find(s => s.id === store.activeSurfaceId)?.id
+      if (args.includeScreenshot === true && foreground && targetId && !isCanvasLibraryBusy()) {
         void captureSurfaceScreenshot(targetId).then((shot) => {
           if (shot) {
             reply([
@@ -1579,7 +1281,7 @@ export function handleCanvasToolCallEvent(event: CanvasToolCallEvent): void {
     if (event.tool === 'canvas_close') {
       if (args.all === true) {
         const scopeSession = event.sessionFile ?? selectCanvasSession(useUIStore.getState())
-        const removed = store.clearNonPinned(scopeSession)
+        const removed = store.clearNonPinned(scopeSession, 'shared')
         replyText(JSON.stringify({ ok: true, removed }))
         return
       }

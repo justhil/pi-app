@@ -16,7 +16,7 @@ import { SettingRow, SettingsSection } from '@renderer/features/settings/setting
 import { useSettingsDraft } from '@renderer/features/settings/settings-draft-context'
 import { cn } from '@renderer/lib/utils'
 import { exportThemeString, parseThemeString, type ParsedThemeString } from '@renderer/lib/theme/parse-theme-string'
-import { mixColors } from '@renderer/lib/theme/derive-theme'
+import { mixColors, themeContrastRatio } from '@renderer/lib/theme/derive-theme'
 import { presetsFor, presetVariant, type ThemePreset } from '@renderer/lib/theme/presets'
 import {
   ACCENT_PRESENCES,
@@ -78,20 +78,7 @@ interface ThemeImportDialogProps {
   onConfirm: (parsed: ParsedThemeString) => void
 }
 
-function relativeLuminance(hex: string): number {
-  const channels = [hex.slice(1, 3), hex.slice(3, 5), hex.slice(5, 7)].map((channel) => {
-    const value = Number.parseInt(channel, 16) / 255
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-  })
-  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
-}
-
-export function themeContrastRatio(foreground: string, background: string): number {
-  if (!COLOR_RE.test(foreground) || !COLOR_RE.test(background)) return 21
-  const a = relativeLuminance(foreground)
-  const b = relativeLuminance(background)
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-}
+export { themeContrastRatio }
 
 function slotWith(theme: CustomTheme, variant: ThemeVariantKey, value?: ThemeVariant): CustomTheme {
   const next = { ...theme }

@@ -56,6 +56,7 @@ export const DEFAULT_NODE_SIZE: Record<CanvasBoardNodeType, { w: number; h: numb
   html: { w: 880, h: 600 },
   'ui-block': { w: 540, h: 380 },
   'device-stream': { w: 400, h: 680 },
+  'review-view': { w: 620, h: 440 },
   'delegation-tree': { w: 620, h: 420 },
   group: { w: 760, h: 440 },
 }
@@ -87,7 +88,7 @@ function num(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === 'object' && !Array.isArray(value)
 }
 
@@ -122,13 +123,6 @@ export function inferMediaKindFromExtension(filePath: string): CanvasMediaKind |
  * (0.1px coordinate precision, 0.001 pressure precision, drop points <0.7px apart unless pressure delta is sharp).
  */
 export function compactInkPoints(raw: readonly CanvasInkPoint[], minDist = 0.7): CanvasInkPoint[] {
-  if (raw.length <= 2) {
-    return raw.map((pt): CanvasInkPoint =>
-      pt.length >= 5
-        ? [round1(pt[0]), round1(pt[1]), round3(pt[2]), Math.round(pt[3] ?? 0), Math.round(pt[4] ?? 0)]
-        : [round1(pt[0]), round1(pt[1]), round3(pt[2])],
-    )
-  }
   const out: CanvasInkPoint[] = []
   let lastX = NaN
   let lastY = NaN
@@ -144,13 +138,8 @@ export function compactInkPoints(raw: readonly CanvasInkPoint[], minDist = 0.7):
       const pDelta = Math.abs(p - lastP)
       if (dist < minDist && pDelta < 0.06) continue
     }
-    const tx = pt.length >= 5 ? (pt[3] ?? 0) : 0
-    const ty = pt.length >= 5 ? (pt[4] ?? 0) : 0
-    if (pt.length >= 5 && (Math.abs(tx) > 0 || Math.abs(ty) > 0)) {
-      out.push([x, y, p, Math.round(tx), Math.round(ty)])
-    } else {
-      out.push([x, y, p])
-    }
+    const tx = Math.round(pt[3] ?? 0) || 0, ty = Math.round(pt[4] ?? 0) || 0
+    out.push(tx || ty ? [x, y, p, tx, ty] : [x, y, p])
     lastX = x
     lastY = y
     lastP = p
@@ -173,6 +162,13 @@ export function detectRealPressure(points: readonly CanvasInkPoint[], pointerTyp
   return hasNonDefault || maxP - minP > 0.04
 }
 
+/** Shared by dry ink, SVG, conservative bounds and the swept eraser. */
+export function arrowWings(a: CanvasInkPoint, b: CanvasInkPoint, size: number): [number, number][] {
+  const angle = Math.atan2(b[1] - a[1], b[0] - a[0])
+  const length = Math.max(10, size * 3.4), spread = Math.PI / 6.5
+  return [angle - spread, angle + spread].map(t => [b[0] - length * Math.cos(t), b[1] - length * Math.sin(t)])
+}
+
 export function computeStrokeBBox(stroke: Pick<CanvasInkStroke, 'points' | 'size' | 'tool'>): InkBBox {
   const pad = Math.max(2, stroke.size * 0.75)
   if (!stroke.points.length) {
@@ -188,12 +184,19 @@ export function computeStrokeBBox(stroke: Pick<CanvasInkStroke, 'points' | 'size
     if (pt[0] > maxX) maxX = pt[0]
     if (pt[1] > maxY) maxY = pt[1]
   }
-  const extra = stroke.tool === 'arrow' ? Math.max(pad, stroke.size * 2.4) : pad
+  if (stroke.tool === 'arrow' && stroke.points.length > 1) {
+    for (const [x, y] of arrowWings(stroke.points[0], stroke.points[stroke.points.length - 1], stroke.size)) {
+      minX = Math.min(minX, x)
+      minY = Math.min(minY, y)
+      maxX = Math.max(maxX, x)
+      maxY = Math.max(maxY, y)
+    }
+  }
   return {
-    minX: round1(minX - extra),
-    minY: round1(minY - extra),
-    maxX: round1(maxX + extra),
-    maxY: round1(maxY + extra),
+    minX: round1(minX - pad),
+    minY: round1(minY - pad),
+    maxX: round1(maxX + pad),
+    maxY: round1(maxY + pad),
   }
 }
 
@@ -587,10 +590,42 @@ function fitGroupsAroundChildren(
   })
 }
 
+// Move a batch as a whole so comparison cards keep their relative layout. Only
+// automatic additions use this. Strokes can be far apart, so a union of the
+// whole drawing would send a new card thousands of pixels off screen.
+function clearPaperAndInk(nodes: CanvasBoardNode[], pages: CanvasBoardPageFrame[], strokes: CanvasInkStroke[], gap: number) {
+  if (!pages.length && !strokes.length) return
+  const block = computeBoardBounds(nodes)
+  if (!block) return
+  const blockers: InkBBox[] = pages.map(p => ({ minX: p.x, minY: p.y, maxX: p.x + p.w, maxY: p.y + p.h }))
+  for (const s of strokes) blockers.push(strokeBBox(s))
+  const vertical = blockers.filter(b => b.minX < block.maxX + gap && b.maxX + gap > block.minX)
+  if (!vertical.some(b => b.minY < block.maxY + gap && b.maxY + gap > block.minY)) return
+  const horizontal = blockers.filter(b => b.minY < block.maxY + gap && b.maxY + gap > block.minY)
+  let dx = 0, dy = 0
+  for (const b of horizontal.sort((a, b) => a.minX - b.minX)) {
+    if (block.maxX + dx + gap <= b.minX) break
+    dx = Math.max(dx, Math.ceil(b.maxX + gap - block.minX))
+  }
+  for (const b of vertical.sort((a, b) => a.minY - b.minY)) {
+    if (block.maxY + dy + gap <= b.minY) break
+    dy = Math.max(dy, Math.ceil(b.maxY + gap - block.minY))
+  }
+  for (const n of nodes) {
+    if (dx < dy) n.x = n.x! + dx
+    else n.y = n.y! + dy
+  }
+}
+
 export function layoutBoardNodes(
   rawNodes: readonly CanvasBoardNode[],
   layout: CanvasBoardLayout,
-  options?: { columns?: number; gap?: number; forceRelayout?: boolean },
+  options?: {
+    columns?: number
+    gap?: number
+    forceRelayout?: boolean
+    avoid?: { pages: CanvasBoardPageFrame[]; strokes: CanvasInkStroke[] }
+  },
 ): CanvasBoardNode[] {
   const gap = Math.max(12, num(options?.gap) ?? DEFAULT_GAP)
   const force = Boolean(options?.forceRelayout)
@@ -716,6 +751,7 @@ export function layoutBoardNodes(
         n.y = Math.round(y)
       })
     }
+    if (!force && options?.avoid) clearPaperAndInk(needsLayout, options.avoid.pages, options.avoid.strokes, gap)
   }
 
   let groupCursorX = 48
@@ -779,6 +815,7 @@ export function normalizeBoardPayload(raw: CanvasBoardPayload): CanvasBoardPaylo
     ...raw,
     layout,
     nodes: normalizedNodes,
+    ...(normalizedNodes.some(n => n.type === 'review-view') ? { localReview: true } : {}),
     edges,
     strokes,
     ...(pages && pages.length > 0 ? { pages } : {}),
@@ -800,7 +837,7 @@ function upsertOverlayMarkers(
   return list
 }
 
-const BOARD_TOP_LEVEL_KEYS = new Set([
+export const BOARD_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
   'layout',
   'columns',
   'gap',
@@ -1001,6 +1038,7 @@ export function applyBoardPatch(
     columns: base.columns,
     gap: base.gap,
     forceRelayout: Boolean(patch.autoLayout),
+    avoid: { pages, strokes },
   })
 
   const validIds = new Set(nodes.map((n) => n.id))
@@ -1018,6 +1056,7 @@ export function applyBoardPatch(
     ...base,
     layout: nextLayout,
     nodes,
+    ...(existing.localReview || patch.upsertNodes?.some(n => n.type === 'review-view') ? { localReview: true } : {}),
     edges,
     strokes,
     expandedNodeId: nextExpanded,
@@ -1039,6 +1078,7 @@ export function normalizeIncomingSurfaceToBoard(
   title: string,
   payload: CanvasSurfacePayload,
   defaultScope: 'user' | 'ai',
+  inferMediaKind = inferMediaKindFromExtension,
 ): CanvasBoardPayload {
   if (kind === 'board') {
     return normalizeBoardPayload(payload as CanvasBoardPayload)
@@ -1050,7 +1090,7 @@ export function normalizeIncomingSurfaceToBoard(
     if (mp.mode === 'board' || items.length > 1) {
       const nodes: CanvasBoardNode[] = items.map((item, idx) => {
         const mediaKind =
-          item.mediaKind ?? (item.filePath ? inferMediaKindFromExtension(item.filePath) ?? 'audio' : 'audio')
+          item.mediaKind ?? (item.filePath ? inferMediaKind(item.filePath) ?? 'audio' : 'audio')
         const size = DEFAULT_NODE_SIZE[mediaKind]
         return {
           id: item.id || `${mediaKind}-${idx + 1}`,
@@ -1078,7 +1118,7 @@ export function normalizeIncomingSurfaceToBoard(
     const mediaKind =
       single?.mediaKind ??
       mp.mediaKind ??
-      (filePath ? inferMediaKindFromExtension(filePath) ?? 'audio' : 'audio')
+      (filePath ? inferMediaKind(filePath) ?? 'audio' : 'audio')
     const size =
       mediaKind === 'video'
         ? { w: 680, h: 440 }
@@ -1424,6 +1464,26 @@ export function computeBoardBounds(
   }
 }
 
+/** Count intersections without building a full spatial report. Skip disjoint
+ * x ranges and collect only the requested number of diagnostic examples. */
+export function summarizeBoardOverlaps(nodes: readonly CanvasBoardNode[], limit = 0) {
+  const items = nodes.filter(n => n.type !== 'group').map(n => ({ id: n.id, rect: nodeRect(n) }))
+    .sort((a, b) => a.rect.x - b.rect.x)
+  const overlaps: CanvasBoardOverlap[] = []
+  let count = 0
+  for (let i = 0; i < items.length; i++) {
+    const a = items[i], right = a.rect.x + a.rect.w
+    for (let j = i + 1; j < items.length && items[j].rect.x < right; j++) {
+      const b = items[j]
+      const area = rectOverlapArea(a.rect, b.rect)
+      if (!area) continue
+      count++
+      if (overlaps.length < limit) overlaps.push({ a: a.id, b: b.id, overlapPx2: area })
+    }
+  }
+  return { count, overlaps }
+}
+
 export function computeBoardSpatialReport(
   payload: CanvasBoardPayload,
   runtimeMeta: Readonly<Record<string, CanvasNodeRuntimeMeta>> = {},
@@ -1668,13 +1728,7 @@ export function buildBoardExportSvg(input: {
     if (s.tool === 'line' || s.tool === 'arrow') {
       let arrowHead = ''
       if (s.tool === 'arrow') {
-        const angle = Math.atan2(b[1] - a[1], b[0] - a[0])
-        const headLen = Math.max(10, s.size * 3.4)
-        const spread = Math.PI / 6.5
-        const x1 = round1(b[0] - headLen * Math.cos(angle - spread))
-        const y1 = round1(b[1] - headLen * Math.sin(angle - spread))
-        const x2 = round1(b[0] - headLen * Math.cos(angle + spread))
-        const y2 = round1(b[1] - headLen * Math.sin(angle + spread))
+        const [[x1, y1], [x2, y2]] = arrowWings(a, b, s.size).map(pair => pair.map(round1))
         arrowHead = `<path d="M ${x1} ${y1} L ${b[0]} ${b[1]} L ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${s.size}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${opacity}"/>`
       }
       return `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${color}" stroke-width="${s.size}" stroke-linecap="round" stroke-opacity="${opacity}"${dashAttr}/>${arrowHead}`

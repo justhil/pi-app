@@ -106,6 +106,12 @@ export class RemoteRpc {
         if (prior) return prior.then((r) => ({ ...r, duplicate: true }))
         const run = (async () => {
           const { entry, projectId } = await hub.authorize(p.sessionKey)
+          if (p.canvasBoardId) {
+            await canvas.hub.ensureHydrated()
+            if (!canvas.hub.canReferenceLiveBoard(p.canvasBoardId, { sessionFile: entry.sessionFile, cwd: projectId })) {
+              throw new RpcFail('conflict', 'canvas_reference_changed')
+            }
+          }
           await port.send(entry.sessionFile, p.text, p.mode, port.sessionCapabilities(entry.sessionFile), projectId, p.agentPurge)
           return { accepted: true as const }
         })()
@@ -227,7 +233,12 @@ export class RemoteRpc {
         const { entry } = await hub.authorize(p.sessionKey)
         if (!port.capabilityCatalog().some((c) => c.id === p.id)) throw new RpcFail('bad_request', 'unknown capability')
         const current = port.sessionCapabilities(entry.sessionFile)
-        const next = p.on ? [...new Set([...current, p.id])] : current.filter((c) => c !== p.id)
+        // Both modes provide the same browser tools. Switching providers must not leave
+        // both active or require a separate disable request that can race a reconnect.
+        const otherMode = p.id === 'chrome' ? 'browser' : p.id === 'browser' ? 'chrome' : null
+        const next = p.on
+          ? [...new Set([...current.filter((c) => c !== otherMode), p.id])]
+          : current.filter((c) => c !== p.id)
         port.setSessionCapabilities(entry.sessionFile, next)
         port.notifySettingsChanged('capabilities', entry.sessionFile)
         return { enabled: next }

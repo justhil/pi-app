@@ -15,6 +15,24 @@ describe('capability catalog', () => {
     expect(capabilitySections(['nope'])).toEqual([])
   })
 
+  it('exposes headless .pi-review guidance on basic canvas while gating live task-window projection to authorized turns', () => {
+    const scripts = 'D:/pi Desktop/resources/scripts'
+    expect(capabilitySectionMap([], scripts)).toEqual({})
+    const basic = capabilitySectionMap(['canvas']).canvas
+    expect(basic).toContain('--native')
+    expect(basic).toContain('canvas-review.py')
+    expect(basic).not.toContain('Canvas workspace')
+    expect(basic).not.toContain('taskApp')
+    const desktopBasic = capabilitySectionMap(['canvas'], undefined, { staticScripts: scripts }).canvas
+    expect(desktopBasic).toContain(scripts)
+    expect(desktopBasic).not.toContain('Canvas workspace')
+    expect(desktopBasic).not.toContain('taskApp')
+    const prompt = capabilitySectionMap(['canvas'], scripts, { staticScripts: scripts }).canvas
+    for (const part of [scripts, '--native', '--preview', 'canvas-review.py', 'taskApp']) expect(prompt).toContain(part)
+    expect(prompt.match(/Desktop scripts:/g)).toHaveLength(1)
+    expect(capabilitySections(['canvas']).join('')).not.toContain(scripts)
+  })
+
   it('returns the pi-ui section without the source comment', () => {
     expect(capabilitySections(['pi-ui', 'pi-ui'])).toEqual(['# pi-ui blocks\n\nUse blocks.'])
   })

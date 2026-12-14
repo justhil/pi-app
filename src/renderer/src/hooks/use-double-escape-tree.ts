@@ -37,9 +37,12 @@ export function useDoubleEscapeTree(enabled: boolean) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       if (actionRef.current === 'none') return
-      const t = e.target as HTMLElement | null
-      // Esc that closes a dialog or an open menu is not half of a double-Esc.
-      if (t?.closest('[role="dialog"], [role="menu"], [aria-haspopup][aria-expanded="true"], [data-tree-overlay], [data-fork-overlay], [data-polish-overlay]') || document.querySelector('[data-polish-overlay]')) {
+      // Capture runs before the canvas and native dialogs can consume Escape.
+      // Their layered dismissals must never count toward a composer shortcut.
+      const target = e.target instanceof Element ? e.target : null
+      if (e.repeat || e.isComposing || e.defaultPrevented ||
+        target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [aria-haspopup][aria-expanded="true"], [data-tree-overlay], [data-fork-overlay], [data-pi-slot="ai-canvas-panel"]') ||
+        document.querySelector('dialog[open], [data-polish-overlay]')) {
         lastEscRef.current = 0
         return
       }

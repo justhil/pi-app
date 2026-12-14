@@ -1,0 +1,639 @@
+{
+  "initial": {
+    "id": "vectors",
+    "title": "Sheet",
+    "source": "ai",
+    "pinned": false,
+    "layout": "free",
+    "nodes": [
+      {
+        "id": "a",
+        "type": "note",
+        "x": 48,
+        "y": 48,
+        "w": 320,
+        "h": 200
+      },
+      {
+        "id": "b",
+        "type": "note",
+        "x": 400,
+        "y": 48,
+        "w": 320,
+        "h": 200
+      }
+    ],
+    "edges": [
+      {
+        "id": "e",
+        "from": "a",
+        "to": "b"
+      }
+    ],
+    "strokes": [],
+    "updatedAt": 1
+  },
+  "steps": [
+    {
+      "delta": {
+        "seq": 2,
+        "updatedAt": 2,
+        "patch": {
+          "upsertStrokes": [
+            {
+              "id": "s",
+              "tool": "pen",
+              "color": "ink",
+              "size": 2,
+              "opacity": 1,
+              "author": "user",
+              "layer": "ink",
+              "points": [
+                [
+                  1,
+                  2,
+                  0.45
+                ],
+                [
+                  3.5,
+                  5,
+                  0.6
+                ]
+              ],
+              "bbox": {
+                "minX": -1,
+                "minY": 0,
+                "maxX": 5.5,
+                "maxY": 7
+              }
+            },
+            {
+              "id": "ai",
+              "tool": "pen",
+              "color": "ink",
+              "size": 2,
+              "opacity": 1,
+              "author": "ai",
+              "layer": "grading",
+              "points": [
+                [
+                  1,
+                  2,
+                  0.45
+                ],
+                [
+                  3.5,
+                  5,
+                  0.6
+                ]
+              ],
+              "bbox": {
+                "minX": -1,
+                "minY": 0,
+                "maxX": 5.5,
+                "maxY": 7
+              }
+            }
+          ],
+          "background": {
+            "pattern": "grid"
+          }
+        }
+      },
+      "expected": {
+        "id": "vectors",
+        "title": "Sheet",
+        "source": "ai",
+        "pinned": false,
+        "layout": "free",
+        "nodes": [
+          {
+            "id": "a",
+            "type": "note",
+            "x": 48,
+            "y": 48,
+            "w": 320,
+            "h": 200
+          },
+          {
+            "id": "b",
+            "type": "note",
+            "x": 400,
+            "y": 48,
+            "w": 320,
+            "h": 200
+          }
+        ],
+        "edges": [
+          {
+            "id": "e",
+            "from": "a",
+            "to": "b"
+          }
+        ],
+        "strokes": [
+          {
+            "id": "s",
+            "tool": "pen",
+            "color": "ink",
+            "size": 2,
+            "opacity": 1,
+            "author": "user",
+            "layer": "ink",
+            "points": [
+              [
+                1,
+                2,
+                0.45
+              ],
+              [
+                3.5,
+                5,
+                0.6
+              ]
+            ],
+            "bbox": {
+              "minX": -1,
+              "minY": 0,
+              "maxX": 5.5,
+              "maxY": 7
+            }
+          },
+          {
+            "id": "ai",
+            "tool": "pen",
+            "color": "ink",
+            "size": 2,
+            "opacity": 1,
+            "author": "ai",
+            "layer": "grading",
+            "points": [
+              [
+                1,
+                2,
+                0.45
+              ],
+              [
+                3.5,
+                5,
+                0.6
+              ]
+            ],
+            "bbox": {
+              "minX": -1,
+              "minY": 0,
+              "maxX": 5.5,
+              "maxY": 7
+            }
+          }
+        ],
+        "background": {
+          "pattern": "grid"
+        },
+        "updatedAt": 2
+      }
+    },
+    {
+      "delta": {
+        "seq": 3,
+        "updatedAt": 3,
+        "patch": {
+          "removeNodeIds": [
+            "a"
+          ],
+          "background": {
+            "tone": "paper"
+          },
+          "hideGradingLayer": true
+        }
+      },
+      "expected": {
+        "id": "vectors",
+        "title": "Sheet",
+        "source": "ai",
+        "pinned": false,
+        "layout": "free",
+        "nodes": [
+          {
+            "id": "b",
+            "type": "note",
+            "x": 400,
+            "y": 48,
+            "w": 320,
+            "h": 200
+          }
+        ],
+        "edges": [],
+        "strokes": [
+          {
+            "id": "s",
+            "tool": "pen",
+            "color": "ink",
+            "size": 2,
+            "opacity": 1,
+            "author": "user",
+            "layer": "ink",
+            "points": [
+              [
+                1,
+                2,
+                0.45
+              ],
+              [
+                3.5,
+                5,
+                0.6
+              ]
+            ],
+            "bbox": {
+              "minX": -1,
+              "minY": 0,
+              "maxX": 5.5,
+              "maxY": 7
+            }
+          },
+          {
+            "id": "ai",
+            "tool": "pen",
+            "color": "ink",
+            "size": 2,
+            "opacity": 1,
+            "author": "ai",
+            "layer": "grading",
+            "points": [
+              [
+                1,
+                2,
+                0.45
+              ],
+              [
+                3.5,
+                5,
+                0.6
+              ]
+            ],
+            "bbox": {
+              "minX": -1,
+              "minY": 0,
+              "maxX": 5.5,
+              "maxY": 7
+            }
+          }
+        ],
+        "background": {
+          "pattern": "grid",
+          "tone": "paper"
+        },
+        "hideGradingLayer": true,
+        "updatedAt": 3
+      }
+    },
+    {
+      "delta": {
+        "seq": 4,
+        "updatedAt": 4,
+        "patch": {
+          "title": "P1",
+          "upsertPages": [
+            {
+              "id": "p",
+              "index": 0,
+              "preset": "a4-portrait",
+              "x": 21,
+              "y": 50,
+              "w": 240,
+              "h": 325
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "vectors",
+        "title": "P1",
+        "source": "ai",
+        "pinned": false,
+        "layout": "free",
+        "nodes": [
+          {
+            "id": "b",
+            "type": "note",
+            "x": 400,
+            "y": 48,
+            "w": 320,
+            "h": 200
+          }
+        ],
+        "edges": [],
+        "strokes": [
+          {
+            "id": "s",
+            "tool": "pen",
+            "color": "ink",
+            "size": 2,
+            "opacity": 1,
+            "author": "user",
+            "layer": "ink",
+            "points": [
+              [
+                1,
+                2,
+                0.45
+              ],
+              [
+                3.5,
+                5,
+                0.6
+              ]
+            ],
+            "bbox": {
+              "minX": -1,
+              "minY": 0,
+              "maxX": 5.5,
+              "maxY": 7
+            }
+          },
+          {
+            "id": "ai",
+            "tool": "pen",
+            "color": "ink",
+            "size": 2,
+            "opacity": 1,
+            "author": "ai",
+            "layer": "grading",
+            "points": [
+              [
+                1,
+                2,
+                0.45
+              ],
+              [
+                3.5,
+                5,
+                0.6
+              ]
+            ],
+            "bbox": {
+              "minX": -1,
+              "minY": 0,
+              "maxX": 5.5,
+              "maxY": 7
+            }
+          }
+        ],
+        "pages": [
+          {
+            "id": "p",
+            "index": 0,
+            "preset": "a4-portrait",
+            "x": 21,
+            "y": 50,
+            "w": 240,
+            "h": 325
+          }
+        ],
+        "background": {
+          "pattern": "grid",
+          "tone": "paper"
+        },
+        "hideGradingLayer": true,
+        "updatedAt": 4
+      }
+    },
+    {
+      "delta": {
+        "seq": 5,
+        "updatedAt": 5,
+        "patch": {
+          "upsertStrokes": [
+            {
+              "id": "s",
+              "tool": "pen",
+              "color": "ink",
+              "size": 4,
+              "opacity": 1,
+              "author": "user",
+              "layer": "ink",
+              "points": [
+                [
+                  1,
+                  2,
+                  0.45
+                ],
+                [
+                  3.5,
+                  5,
+                  0.6
+                ]
+              ],
+              "bbox": {
+                "minX": -2,
+                "minY": -1,
+                "maxX": 6.5,
+                "maxY": 8
+              }
+            }
+          ],
+          "clearAuthorStrokes": "ai",
+          "expandedNodeId": "b"
+        }
+      },
+      "expected": {
+        "id": "vectors",
+        "title": "P1",
+        "source": "ai",
+        "pinned": false,
+        "layout": "free",
+        "nodes": [
+          {
+            "id": "b",
+            "type": "note",
+            "x": 400,
+            "y": 48,
+            "w": 320,
+            "h": 200
+          }
+        ],
+        "edges": [],
+        "strokes": [
+          {
+            "id": "s",
+            "tool": "pen",
+            "color": "ink",
+            "size": 4,
+            "opacity": 1,
+            "author": "user",
+            "layer": "ink",
+            "points": [
+              [
+                1,
+                2,
+                0.45
+              ],
+              [
+                3.5,
+                5,
+                0.6
+              ]
+            ],
+            "bbox": {
+              "minX": -2,
+              "minY": -1,
+              "maxX": 6.5,
+              "maxY": 8
+            }
+          }
+        ],
+        "pages": [
+          {
+            "id": "p",
+            "index": 0,
+            "preset": "a4-portrait",
+            "x": 21,
+            "y": 50,
+            "w": 240,
+            "h": 325
+          }
+        ],
+        "background": {
+          "pattern": "grid",
+          "tone": "paper"
+        },
+        "hideGradingLayer": true,
+        "expandedNodeId": "b",
+        "updatedAt": 5
+      }
+    },
+    {
+      "delta": {
+        "seq": 6,
+        "updatedAt": 6,
+        "patch": {
+          "removeStrokeIds": [
+            "s"
+          ],
+          "removePageIds": [
+            "p"
+          ],
+          "hideGradingLayer": false
+        }
+      },
+      "expected": {
+        "id": "vectors",
+        "title": "P1",
+        "source": "ai",
+        "pinned": false,
+        "layout": "free",
+        "nodes": [
+          {
+            "id": "b",
+            "type": "note",
+            "x": 400,
+            "y": 48,
+            "w": 320,
+            "h": 200
+          }
+        ],
+        "edges": [],
+        "strokes": [],
+        "background": {
+          "pattern": "grid",
+          "tone": "paper"
+        },
+        "hideGradingLayer": false,
+        "expandedNodeId": "b",
+        "updatedAt": 6
+      }
+    },
+    {
+      "delta": {
+        "seq": 7,
+        "updatedAt": 7,
+        "patch": {
+          "replaceStrokes": [
+            {
+              "id": "arrow",
+              "tool": "arrow",
+              "color": "ink",
+              "size": 2,
+              "opacity": 1,
+              "author": "user",
+              "layer": "ink",
+              "points": [
+                [
+                  1,
+                  2,
+                  0.45
+                ],
+                [
+                  3.5,
+                  5,
+                  0.6
+                ]
+              ],
+              "bbox": {
+                "minX": -7.7,
+                "minY": -6.8,
+                "maxX": 5.5,
+                "maxY": 7
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "id": "vectors",
+        "title": "P1",
+        "source": "ai",
+        "pinned": false,
+        "layout": "free",
+        "nodes": [
+          {
+            "id": "b",
+            "type": "note",
+            "x": 400,
+            "y": 48,
+            "w": 320,
+            "h": 200
+          }
+        ],
+        "edges": [],
+        "strokes": [
+          {
+            "id": "arrow",
+            "tool": "arrow",
+            "color": "ink",
+            "size": 2,
+            "opacity": 1,
+            "author": "user",
+            "layer": "ink",
+            "points": [
+              [
+                1,
+                2,
+                0.45
+              ],
+              [
+                3.5,
+                5,
+                0.6
+              ]
+            ],
+            "bbox": {
+              "minX": -7.7,
+              "minY": -6.8,
+              "maxX": 5.5,
+              "maxY": 7
+            }
+          }
+        ],
+        "background": {
+          "pattern": "grid",
+          "tone": "paper"
+        },
+        "hideGradingLayer": false,
+        "expandedNodeId": "b",
+        "updatedAt": 7
+      }
+    }
+  ]
+}

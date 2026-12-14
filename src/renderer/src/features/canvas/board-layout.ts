@@ -1,4 +1,5 @@
 export {
+  BOARD_TOP_LEVEL_KEYS,
   DEFAULT_NODE_SIZE,
   PAGE_PRESET_SIZE,
   applyBoardPatch,
@@ -6,6 +7,7 @@ export {
   computeBoardSpatialReport,
   computeEdgeGeometry,
   deepMergeRecord,
+  isPlainRecord,
   layoutBoardNodes,
   nodeRect,
   normalizeBoardPayload,

@@ -24,6 +24,23 @@ export function isForcePanPointerEvent(e: PointerLikeEvent, spacePressed: boolea
   return false
 }
 
+function reviewRegion(target: EventTarget | null) {
+  return target instanceof Element ? target.closest('[data-review-tools],[data-review-view]') : null
+}
+
+/** Only static review content can take over navigation. Live pixels have no input target. */
+export function reviewInputRegion(target: EventTarget | null): 'tools' | 'viewport' | null {
+  const region = reviewRegion(target)
+  if (!region) return null
+  return region.hasAttribute('data-review-tools') ? 'tools' : 'viewport'
+}
+
+export function reviewWheelOwner(target: EventTarget | null): 'tools' | 'viewport' | 'board' {
+  const region = reviewRegion(target)
+  if (region?.hasAttribute('data-review-tools')) return 'tools'
+  return region?.getAttribute('data-review-active') === 'true' ? 'viewport' : 'board'
+}
+
 /**
  * Decide whether a wheel event inside a board should scroll a scrollable card body
  * (e.g. a long Markdown note) instead of zooming the entire stage.
@@ -102,7 +119,7 @@ export function useSpacePanKey(active: boolean): boolean {
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
-      if (isEditableElement(e.target)) return
+      if (isEditableElement(e.target) || (e.target instanceof Element && e.target.closest('button,[role="button"]'))) return
       setSpacePressed(true)
     }
     const onKeyUp = (e: KeyboardEvent) => {

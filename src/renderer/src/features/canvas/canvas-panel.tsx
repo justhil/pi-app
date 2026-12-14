@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -13,24 +13,27 @@ import type {
   CanvasBoardPayload,
   CanvasSurface,
 } from '@shared/canvas-types'
+import { canClearSurface, isLocalReviewSurface } from '@shared/canvas-types'
+import type { ReviewPick, ReviewPickResult } from '@shared/canvas-review'
 import { CANVAS_TOOL_DEFS } from '@shared/canvas-tools'
 import {
   Boxes,
   ExternalLink,
+  Eye,
   FileCode2,
   FileText,
   FolderOpen,
   GitFork,
   Image as ImageIcon,
   Layers,
-
+  ListX,
+  Monitor,
   MoreHorizontal,
   Music,
   Plus,
   RefreshCw,
   Smartphone,
   Sparkles,
-  Trash2,
   Upload,
   Wrench,
   X,
@@ -48,6 +51,13 @@ import {
   useCanvasStore,
 } from './canvas-store'
 import { SpatialBoardSurface } from './surfaces/spatial-board-surface'
+import { activateCanvasBoard, useCanvasLibrary } from './canvas-library'
+import { describeWindowView } from './canvas-window-view'
+import { CanvasResumeList } from './canvas-resume-list'
+import { CanvasLibraryDialog } from './canvas-library-dialog'
+import { CanvasHistoryWorkspace, CanvasLibraryButton, CanvasVersionsButton } from './canvas-library-history'
+import { closeCanvasHistory, sameLibraryScope, useCanvasLibraryStore } from './canvas-library-store'
+import './canvas-library.css'
 import { computeBoardBounds, DEFAULT_NODE_SIZE } from './board-layout'
 import { inferMediaKindFromPath } from './media-playback'
 import {
@@ -105,6 +115,7 @@ function SurfaceBody({ surface }: { surface: CanvasSurface }) {
 
 export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean } = {}) {
   const { t } = useTranslation()
+  const stageId = useId()
   const allSurfaces = useCanvasStore((s) => s.surfaces)
   const activeSurfaceId = useCanvasStore((s) => s.activeSurfaceId)
   const showAllSessions = useCanvasStore((s) => s.showAllSessions)
@@ -113,7 +124,7 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
   const mirroredSessionFile = useCanvasStore((s) => s.mirroredSessionFile)
   const presentSurface = useCanvasStore((s) => s.presentSurface)
   const updateSurface = useCanvasStore((s) => s.updateSurface)
-  const selectSurface = useCanvasStore((s) => s.selectSurface)
+  const heldSurfaceId = useCanvasStore(s => s.heldSurfaceId)
   const removeSurface = useCanvasStore((s) => s.removeSurface)
   const togglePinSurface = useCanvasStore((s) => s.togglePinSurface)
   const setShowAllSessions = useCanvasStore((s) => s.setShowAllSessions)
@@ -121,7 +132,11 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
   const clearNonPinned = useCanvasStore((s) => s.clearNonPinned)
 
   const uiSessionFile = useUIStore(selectCanvasSession)
-  const historySessionFile = isPopoutHost || isCanvasPopoutWindowMode() ? mirroredSessionFile : uiSessionFile
+  const popout = isPopoutHost || isCanvasPopoutWindowMode()
+  const historySessionFile = popout ? mirroredSessionFile : uiSessionFile
+  const library = useCanvasLibrary(historySessionFile, popout, popout || !popoutOpen)
+  const { history, directory, unread } = library
+  const transferring = useCanvasLibraryStore(s => s.transferring)
 
   const canvasHeaderMode = useUIStore((s) => s.uiCustomization.shellCanvasHeaderMode)
 
@@ -141,15 +156,81 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
   const [adbScanError, setAdbScanError] = useState<string | null>(null)
   const moreBtnRef = useRef<HTMLButtonElement>(null)
   const moreMenuRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const focusAfterClose = useRef<string>()
+  const hadHistory = useRef(Boolean(history))
+  const openMenuAtEnd = useRef(false)
   useDismissContextMenu(moreMenuOpen, moreMenuRef, () => setMoreMenuOpen(false), moreBtnRef)
   const moreMenuPos = useAnchoredMenuPosition(moreMenuOpen, moreBtnRef, moreMenuRef, { align: 'end', gap: 6 })
 
   const activeSurface = surfaces.find((s) => s.id === activeSurfaceId) ?? surfaces[0] ?? null
+  const displayedId = history
+    ? surfaces.find(surface => surface.library?.itemId === history.itemId)?.id
+    : activeSurface?.id
+  const clearScope = showAllSessions ? 'visible' : 'session'
+  const closableCount = surfaces.filter(board => canClearSurface(board, historySessionFile, clearScope)).length
+  const unreadIds = useMemo(() => new Set(unread), [unread])
+  const recent = useMemo(() => !surfaces.length ? (library.catalog.data?.items ?? [])
+    .filter(item => item.status === 'closed' && !item.latest.unavailable).slice(0, 3) : [],
+  [surfaces.length, library.catalog.data])
   const showCanvasHeader =
     surfaces.length > 0 &&
     (canvasHeaderMode === 'always' ||
       (canvasHeaderMode === 'multi-only' &&
         (surfaces.length > 1 || protocolDrawerOpen || hiddenOtherSessionCount > 0 || showAllSessions)))
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    if (!panel) return
+    const selected = panel.querySelector<HTMLButtonElement>('[data-canvas-tab][aria-selected="true"]')
+    selected?.parentElement?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    const exited = hadHistory.current && !history
+    hadHistory.current = Boolean(history)
+    if (exited || (focusAfterClose.current && !useCanvasStore.getState().surfaces.some(board => board.id === focusAfterClose.current))) {
+      focusAfterClose.current = undefined
+      if (!directory && document.activeElement === document.body) {
+        (selected ?? panel.querySelector<HTMLButtonElement>('[data-testid="canvas-library-trigger"]'))?.focus()
+      }
+    }
+  }, [displayedId, surfaces.length, showCanvasHeader, history])
+
+  useLayoutEffect(() => {
+    if (!moreMenuOpen) return
+    const entries = moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled')
+    if (entries?.length) entries[openMenuAtEnd.current ? entries.length - 1 : 0].focus()
+    openMenuAtEnd.current = false
+  }, [moreMenuOpen])
+
+  const changeSessionFilter = (all: boolean) => {
+    setShowAllSessions(all)
+    useCanvasStore.getState().restoreSessionActiveSurface(historySessionFile)
+  }
+
+  const closeTab = (id: string) => {
+    if (panelRef.current?.contains(document.activeElement) || moreMenuRef.current?.contains(document.activeElement)) {
+      focusAfterClose.current = id
+    }
+    removeSurface(id)
+  }
+  const handleTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === 'Delete') {
+      event.preventDefault()
+      if (!event.repeat) closeTab(surfaces[index].id)
+      return
+    }
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? surfaces.length - 1 :
+      event.key === 'ArrowLeft' ? (index + surfaces.length - 1) % surfaces.length :
+      event.key === 'ArrowRight' ? (index + 1) % surfaces.length : -1
+    if (next < 0) return
+    event.preventDefault()
+    activateCanvasBoard(surfaces[next].id)
+    panelRef.current?.querySelectorAll<HTMLButtonElement>('[data-canvas-tab]')[next]?.focus()
+  }
+
+  const stillInScope = () => sameLibraryScope(library.scope, {
+    sessionFile: getActiveCanvasSessionFile(), workspaceRoot: getActiveCanvasWorkspaceRoot(),
+  }) && useCanvasLibraryStore.getState().history === history
 
   const nextNonOverlappingPosition = (targetBoard: CanvasSurface): { x: number; y: number } => {
     const bp = targetBoard.payload as CanvasBoardPayload
@@ -160,7 +241,7 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
 
   const mountLiveDelegationTree = () => {
     setMoreMenuOpen(false)
-    if (activeSurface?.kind === 'board') {
+    if (!history && activeSurface?.kind === 'board') {
       const bp = activeSurface.payload as CanvasBoardPayload
       const existingNode = (bp.nodes ?? []).find((n) => n.type === 'delegation-tree')
       if (existingNode) {
@@ -182,8 +263,9 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
       updateSurface(activeSurface.id, { upsertNodes: [node], focusNodeId: node.id })
       return
     }
+    closeCanvasHistory()
     presentSurface({
-      id: 'live-delegation-tree',
+      id: 'live-delegation-tree-' + crypto.randomUUID(),
       title: t('canvas:liveDelegationTree'),
       kind: 'delegation-tree',
       payload: { source: 'live', title: t('canvas:liveDelegationTree') },
@@ -194,8 +276,9 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
   }
 
   const createSpatialBoard = () => {
+    closeCanvasHistory()
     presentSurface({
-      id: `board-${Date.now().toString(36)}`,
+      id: 'board-' + crypto.randomUUID(),
       title: t('canvas:panel.spatialBoardTitle'),
       kind: 'board',
       payload: { layout: 'free', nodes: [], edges: [], strokes: [] },
@@ -206,17 +289,41 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
     setMoreMenuOpen(false)
   }
 
+  const pickReview = async (reviewWindow?: ReviewPick['reviewWindow']) => {
+    setMoreMenuOpen(false)
+    try {
+      const panel = moreBtnRef.current?.closest<HTMLElement>('[data-pi-slot="ai-canvas-panel"]')
+      const result: ReviewPickResult = await ipcClient.invoke('canvas.review.pick', {
+        boardId: crypto.randomUUID(), title: reviewWindow === 'app' ? t('canvas:review.live.app') : reviewWindow ? 'Blender' : t('canvas:review.title'), reviewWindow,
+        wide: !!panel && panel.clientWidth >= Math.max(880, panel.clientHeight * 1.15),
+        workspaceRoot: getActiveCanvasWorkspaceRoot(), sessionFile: getActiveCanvasSessionFile(),
+      } satisfies ReviewPick)
+      if (result?.ok) {
+        if (stillInScope()) closeCanvasHistory()
+      }
+      else if (!result?.cancelled) {
+        toast.error(t(result?.error === 'review_size' ? 'canvas:review.tooLarge' : 'canvas:review.invalid'))
+      }
+    } catch {
+      toast.error(t('canvas:review.unavailable'))
+    }
+  }
+
   const pickOpenCanvasBoardFile = async () => {
     setMoreMenuOpen(false)
     try {
       const res = await ipcClient.invoke('canvas.board.pickOpen', {
         workspaceRoot: getActiveCanvasWorkspaceRoot(),
       })
-      if (res?.cancelled) return
+      if (res?.cancelled || !stillInScope()) return
       if (!res?.ok || !res.document) {
-        toast.error(t('canvas:fileReadFailed', { error: String(res?.error || 'open_failed') }))
+        const errCode = String(res?.error || 'open_failed')
+        toast.error(errCode === 'board_document_too_large' || errCode === 'file_too_large'
+          ? t('canvas:fileTooLarge')
+          : t('canvas:fileReadFailed', { error: errCode }))
         return
       }
+      closeCanvasHistory()
       openBoardDocumentInCanvas(res.document as CanvasBoardDocumentV1, { reveal: false })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
@@ -229,8 +336,8 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
     const cs = useCanvasStore.getState()
     const ui = useUIStore.getState()
     try {
-      await ipcClient.invoke('canvas.popout.open', {
-        surfaces: cs.surfaces,
+      const reply = await ipcClient.invoke('canvas.popout.open', {
+        view: describeWindowView(),
         activeSurfaceId: cs.activeSurfaceId,
         showAllSessions: cs.showAllSessions,
         workspaceRoot: getActiveCanvasWorkspaceRoot(),
@@ -240,6 +347,7 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
           updatedAt: Date.now(),
         },
       })
+      if (!reply.ok) toast.message(t('canvas:library.error.busy'))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
     }
@@ -247,7 +355,8 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
 
   const recallFromPopout = async () => {
     try {
-      await ipcClient.invoke('canvas.popout.close', {})
+      const reply = await ipcClient.invoke('canvas.popout.close', {})
+      if (!reply.ok) toast.message(t('canvas:library.error.busy'))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
     }
@@ -303,12 +412,14 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
     }))
     // Unified Board-first model: if the active surface is already a board, append cleanly onto it;
     // otherwise create a single spatial board (1 file auto-fits cleanly; dropping more adds side-by-side).
-    if (activeSurface?.kind === 'board') {
+    if (!stillInScope()) return
+    if (!history && activeSurface?.kind === 'board') {
       updateSurface(activeSurface.id, { upsertNodes: newNodes })
       return
     }
+    closeCanvasHistory()
     presentSurface({
-      id: `board-${Date.now().toString(36)}`,
+      id: 'board-' + crypto.randomUUID(),
       title:
         registered.length === 1
           ? registered[0].fileName
@@ -329,7 +440,7 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
     setMoreMenuOpen(false)
     try {
       const res = await ipcClient.invoke('canvas.media.pick', {})
-      if (!res?.ok || !Array.isArray(res.items) || res.items.length === 0) return
+      if (!stillInScope() || !res?.ok || !Array.isArray(res.items) || res.items.length === 0) return
       const paths = res.items
         .map((it: { absPath?: string }) => it.absPath)
         .filter((p: unknown): p is string => typeof p === 'string' && p.length > 0)
@@ -352,7 +463,7 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
       activeApp: device.activeApp,
       status: 'connecting' as const,
     }
-    if (activeSurface?.kind === 'board') {
+    if (!history && activeSurface?.kind === 'board') {
       const bp = activeSurface.payload as CanvasBoardPayload
       const existingNode = (bp.nodes ?? []).find(
         (n) => n.type === 'device-stream' && n.devicePayload?.serial === device.serial,
@@ -380,8 +491,9 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
       setAdbScanError(null)
       return
     }
+    closeCanvasHistory()
     presentSurface({
-      id: `adb-${device.serial}`,
+      id: 'adb-' + crypto.randomUUID(),
       title: device.model || device.serial,
       subtitle: device.serial,
       kind: 'device-stream',
@@ -401,6 +513,7 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
     setAdbScanError(null)
     try {
       const res = await ipcClient.invoke('canvas.adb.listDevices', {})
+      if (!stillInScope()) return
       if (!res?.ok) {
         const msg =
           res?.error === 'adb_not_found'
@@ -437,7 +550,14 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
         ref={moreBtnRef}
         type="button"
         onClick={() => setMoreMenuOpen((v) => !v)}
+        onKeyDown={event => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          event.preventDefault()
+          openMenuAtEnd.current = event.key === 'ArrowUp'
+          setMoreMenuOpen(true)
+        }}
         aria-expanded={moreMenuOpen}
+        aria-haspopup="menu"
         title={t('canvas:panel.options')}
         aria-label={t('canvas:panel.options')}
         className={cn(
@@ -454,22 +574,47 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
             <div
               ref={moreMenuRef}
               role="menu"
+              aria-label={t('canvas:panel.options')}
               data-browser-overlay=""
               style={moreMenuPos}
               onPointerDown={(e) => e.stopPropagation()}
-              className="electron-no-drag fixed z-[500] w-[206px] overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg border border-border/65 bg-popover p-1 text-[12px] text-popover-foreground shadow-xl"
+              onKeyDown={event => {
+                if (event.key === 'Escape' || event.key === 'Tab') {
+                  if (event.key === 'Escape') event.preventDefault()
+                  event.stopPropagation()
+                  setMoreMenuOpen(false)
+                  moreBtnRef.current?.focus()
+                  return
+                }
+                if (!['Home', 'End', 'ArrowDown', 'ArrowUp'].includes(event.key)) return
+                event.preventDefault()
+                const entries = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled'))
+                const index = entries.findIndex(entry => entry === document.activeElement)
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1 :
+                  (index + entries.length + (event.key === 'ArrowDown' ? 1 : -1)) % entries.length
+                entries[next]?.focus()
+              }}
+              className="canvas-library-menu electron-no-drag fixed z-[500] w-[min(254px,94vw)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg border border-border/65 bg-popover p-1 text-[12px] text-popover-foreground shadow-xl"
             >
-              {surfaces.length === 1 && activeSurface && <>
+              {(surfaces.length === 1 || !showCanvasHeader) && activeSurface && !history && <>
                 <button type="button" role="menuitem" onClick={() => { togglePinSurface(activeSurface.id); setMoreMenuOpen(false) }}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-[var(--bg-hover)]">
-                  <SessionPinGlyph className="size-3" filled={Boolean(activeSurface.pinned)} />
-                  {t(activeSurface.pinned ? 'canvas:panel.unpinNamed' : 'canvas:panel.pinNamed', { title: activeSurface.title })}
+                  <SessionPinGlyph className="size-3 shrink-0" filled={Boolean(activeSurface.pinned)} />
+                  <span className="truncate">{t(activeSurface.pinned ? 'canvas:panel.unpinNamed' : 'canvas:panel.pinNamed', { title: activeSurface.title })}</span>
                 </button>
-                <button type="button" role="menuitem" onClick={() => { removeSurface(activeSurface.id); setMoreMenuOpen(false) }}
+                <button type="button" role="menuitem" onClick={() => { closeTab(activeSurface.id); setMoreMenuOpen(false) }}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-[var(--bg-hover)]">
-                  <X className="size-3" />{t('canvas:panel.closeNamed', { title: activeSurface.title })}
+                  <X className="size-3 shrink-0" /><span className="truncate">{t('canvas:panel.closeNamed', { title: activeSurface.title })}</span>
                 </button>
               </>}
+              {activeSurface && !history && (
+                <button type="button" role="menuitem" data-testid="canvas-follow"
+                  onClick={() => { activateCanvasBoard(activeSurface.id, heldSurfaceId !== activeSurface.id); setMoreMenuOpen(false) }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]">
+                  <Eye className="size-3.5 shrink-0 text-foreground-secondary" />
+                  {t(heldSurfaceId === activeSurface.id ? 'canvas:library.follow' : 'canvas:library.hold')}
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -479,6 +624,28 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
                 <Layers className="h-3.5 w-3.5 text-foreground-secondary" />
                 <span>{t('canvas:panel.newSpatialBoard')}</span>
               </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-open-review=""
+                onClick={() => void pickReview()}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
+              >
+                <Layers className="h-3.5 w-3.5 text-foreground-secondary" />
+                <span>{t('canvas:review.open')}</span>
+              </button>
+              {window.piDesktop?.platform === 'win32' && <button type="button" role="menuitem" data-open-window=""
+                onClick={() => void pickReview('app')}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]">
+                <Monitor className="size-3.5 text-foreground-secondary" />
+                <span>{t('canvas:review.live.app')}</span>
+              </button>}
+              {window.piDesktop?.platform === 'win32' && <button type="button" role="menuitem" data-open-blender=""
+                onClick={() => void pickReview('blender')}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]">
+                <Monitor className="size-3.5 text-foreground-secondary" />
+                <span>{t('canvas:review.live.open')}</span>
+              </button>}
               <button
                 type="button"
                 role="menuitem"
@@ -537,7 +704,7 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    setShowAllSessions(!showAllSessions)
+                    changeSessionFilter(!showAllSessions)
                     setMoreMenuOpen(false)
                   }}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
@@ -562,20 +729,35 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
                 <Wrench className="h-3.5 w-3.5" />
                 <span>{protocolDrawerOpen ? t('canvas:panel.hideProtocol') : t('canvas:panel.showProtocol')}</span>
               </button>
-              {surfaces.length > 0 ? (
+              {closableCount > 0 ? (
                 <button
                   type="button"
                   role="menuitem"
+                  data-testid="canvas-close-unpinned"
                   onClick={() => {
                     setMoreMenuOpen(false)
-                    clearNonPinned(showAllSessions ? undefined : (historySessionFile ?? null))
+                    clearNonPinned(historySessionFile, clearScope)
                   }}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-foreground-secondary hover:bg-[var(--bg-hover)] hover:text-foreground"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{t('canvas:panel.clearTemporary')}</span>
+                  <ListX className="size-3.5 shrink-0" />
+                  <span>{t(showAllSessions ? 'canvas:library.closeVisible' : 'canvas:library.closeSession', { count: closableCount })}</span>
                 </button>
               ) : null}
+              {!showCanvasHeader && surfaces.length > 1 && (
+                <div role="group" aria-label={t('canvas:panel.views')} className="mt-1 border-t border-border/60 pt-1">
+                  {surfaces.map(board => (
+                    <button key={board.id} type="button" role="menuitem" aria-current={displayedId === board.id ? 'true' : undefined}
+                      title={board.title} className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]',
+                        displayedId === board.id && 'bg-foreground/[0.06] font-medium')}
+                      onClick={() => { activateCanvasBoard(board.id); setMoreMenuOpen(false) }}>
+                      <BoardTabGlyph surface={board} className="size-3.5 text-foreground-secondary" />
+                      <span className="truncate">{board.title}</span>
+                      {unreadIds.has(board.id) && <span className="canvas-library-accent ml-auto shrink-0">{t('canvas:library.new')}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>,
             document.body,
           )
@@ -627,8 +809,13 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
 
   return (
     <div
+      ref={panelRef}
       data-pi-slot="ai-canvas-panel"
       onDragOver={(e) => {
+        if (history || directory) {
+          if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+          return
+        }
         if (activeSurface?.kind === 'board') return
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault()
@@ -639,6 +826,11 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
         if (e.currentTarget === e.target) setPanelDragOver(false)
       }}
       onDrop={(e) => {
+        if (history || directory) {
+          e.preventDefault()
+          setPanelDragOver(false)
+          return
+        }
         if (activeSurface?.kind === 'board') return
         const files = Array.from(e.dataTransfer.files ?? [])
         const mediaPaths: string[] = []
@@ -658,165 +850,106 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
           setPanelDragOver(false)
         }
       }}
-      className="group/canvas relative flex h-full min-h-0 flex-col bg-[var(--bg-base)]"
+      className="group/canvas relative flex h-full min-h-0 min-w-0 flex-col bg-[var(--bg-base)]"
     >
-      {/* Lightweight single-plane switcher fused with panel background */}
-      {activeSurface && surfaces.length === 1 && !isPopoutHost && showCanvasHeader ? (
-        <div data-pi-slot="canvas-document" className="flex h-7 shrink-0 items-center gap-1 px-3 text-[12px] text-foreground-secondary">
-          <button type="button" onClick={() => setMoreMenuOpen(v => !v)} aria-expanded={moreMenuOpen}
-            className="min-w-0 flex-1 truncate text-left hover:text-foreground">{activeSurface.title} ▾</button>
-          {hiddenOtherSessionCount > 0 || showAllSessions ? (
-              <button
-                type="button"
-                onClick={() => setShowAllSessions(!showAllSessions)}
-                title={showAllSessions ? t('canvas:panel.onlyCurrentSession') : t('canvas:panel.showOtherSessions', { count: hiddenOtherSessionCount })}
-                className={cn(
-                  'h-6 rounded-md px-1.5 text-[10.5px] tabular-nums transition-colors',
-                  showAllSessions
-                    ? 'bg-foreground/[0.08] font-medium text-foreground'
-                    : 'text-foreground-secondary/75 hover:bg-foreground/[0.05] hover:text-foreground',
-                )}
-              >
-                {showAllSessions ? t('canvas:panel.all') : `+${hiddenOtherSessionCount}`}
-              </button>
-          ) : null}
-          <button type="button" onClick={createSpatialBoard} aria-label={t('canvas:panel.newSpatialBoard')} className="grid size-6 place-items-center"><Plus className="size-3.5" /></button>
-                <button
-                  type="button"
-                  onClick={() => void openPopoutWindow()}
-                  title={t('canvas:panel.popoutWindow', '弹出独立窗口（支持副屏与置顶）')}
-                  aria-label={t('canvas:panel.popoutWindow', '弹出独立窗口')}
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-foreground-secondary/75 transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                </button>
-          {renderOverflowMenu()}
-        </div>
-      ) : showCanvasHeader ? (
+      {directory && <CanvasLibraryDialog route={directory} library={library} />}
+      {showCanvasHeader ? (
         <div
-          data-pi-slot="ai-canvas-tabs"
-          className="flex h-9 shrink-0 items-center gap-1 bg-[var(--bg-base)] px-3"
+          data-pi-slot={surfaces.length === 1 && !isPopoutHost ? 'canvas-document' : 'ai-canvas-tabs'}
+          className="canvas-library-toolbar flex h-9 shrink-0 items-center gap-1 border-b border-border/50 bg-[var(--bg-base)] px-2"
         >
-          <div
-            className="right-panel-tabs-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
-            role="tablist"
-            aria-label={t('canvas:panel.views')}
-          >
-            {surfaces.map((item) => {
-              const active = activeSurface?.id === item.id
+          <CanvasLibraryButton library={library} />
+          <div className="right-panel-tabs-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
+            role="tablist" aria-label={t('canvas:panel.views')}
+            onWheel={event => {
+              if (!event.ctrlKey && !event.deltaX) event.currentTarget.scrollLeft += event.deltaY
+            }}>
+            {surfaces.map((item, index) => {
+              const active = displayedId === item.id
+              const single = surfaces.length === 1 && !isPopoutHost
+              const canFocus = active || (!displayedId && index === 0)
+              const isNew = unreadIds.has(item.id)
+              const closeName = t('canvas:panel.closeNamed', { title: item.title })
               return (
-                <div
-                  key={item.id}
-                  onMouseDown={(e) => {
-                    if (e.button === 1) e.preventDefault()
+                <div key={item.library?.itemId ?? item.id} data-board-id={item.id} data-item-id={item.library?.itemId}
+                  onMouseDown={event => { if (event.button === 1) event.preventDefault() }}
+                  onAuxClick={event => {
+                    if (event.button !== 1) return
+                    event.preventDefault()
+                    closeTab(item.id)
                   }}
-                  onAuxClick={(e) => {
-                    if (e.button !== 1) return
-                    e.preventDefault()
-                    removeSurface(item.id)
-                  }}
-                  className={cn(
-                    'group flex h-6 max-w-[186px] shrink-0 items-center gap-1 rounded-md pl-2 pr-1 text-[11.5px] transition-colors',
-                    active
-                      ? 'bg-foreground/[0.06] font-medium text-foreground'
-                      : 'text-foreground-secondary/80 hover:bg-foreground/[0.04] hover:text-foreground',
-                  )}
-                >
-                  <BoardTabGlyph surface={item} className="h-3 w-3 shrink-0 opacity-70" />
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => selectSurface(item.id)}
-                    title={item.subtitle ? `${item.title} · ${item.subtitle}` : item.title}
-                    className="min-w-0 flex-1 truncate text-left"
-                  >
+                  className={cn('group/tab flex h-7 items-center gap-1 rounded-md pl-1.5 pr-0.5 text-[12px]',
+                    single ? 'min-w-0 flex-1' : 'max-w-[230px] shrink-0',
+                    active ? cn('font-medium text-foreground', !single && 'bg-foreground/[0.07]')
+                      : 'text-foreground-secondary hover:bg-foreground/[0.04] hover:text-foreground')}>
+                  <BoardTabGlyph surface={item} className="size-3.5 shrink-0 text-foreground-secondary" />
+                  <button type="button" role="tab" data-canvas-tab="" aria-selected={active} aria-controls={stageId}
+                    id={stageId + '-tab-' + index}
+                    aria-describedby={isNew ? stageId + '-new-' + index : undefined}
+                    tabIndex={canFocus ? 0 : -1}
+                    onClick={() => activateCanvasBoard(item.id)}
+                    onKeyDown={event => handleTabKey(event, index)}
+                    title={item.subtitle ? item.title + ' · ' + item.subtitle : item.title}
+                    className="h-full min-w-0 flex-1 truncate rounded text-left">
                     {item.title}
                   </button>
-                  {item.source === 'ai' ? (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--brand)]" aria-hidden />
-                  ) : null}
-                  <button
-                    type="button"
-                    aria-label={item.pinned ? t('canvas:panel.unpinNamed', { title: item.title }) : t('canvas:panel.pinNamed', { title: item.title })}
+                  {isNew && <span data-canvas-unread="" id={stageId + '-new-' + index} className="canvas-library-accent shrink-0 text-[11px] font-medium">
+                    {t('canvas:library.new')}
+                  </span>}
+                  <CanvasVersionsButton library={library} surface={item} tabIndex={canFocus ? 0 : -1} />
+                  {!single && <button type="button" tabIndex={canFocus ? 0 : -1}
+                    aria-label={t(item.pinned ? 'canvas:panel.unpinNamed' : 'canvas:panel.pinNamed', { title: item.title })}
                     aria-pressed={Boolean(item.pinned)}
-                    title={item.pinned ? t('canvas:panel.pinnedHint') : t('canvas:panel.pinHint')}
+                    title={isLocalReviewSurface(item)
+                      ? t('canvas:review.pinScope')
+                      : item.pinned ? t('canvas:panel.pinnedHint') : t('canvas:panel.pinHint')}
                     onClick={() => togglePinSurface(item.id)}
-                    className={cn(
-                      'flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity hover:bg-foreground/[0.08]',
-                      item.pinned
-                        ? 'text-[var(--brand)] opacity-90'
-                        : 'opacity-0 group-hover:opacity-55 hover:!opacity-100',
-                    )}
-                  >
-                    <SessionPinGlyph className="h-2.5 w-2.5" filled={Boolean(item.pinned)} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t('canvas:panel.closeNamed', { title: item.title })}
-                    onClick={() => removeSurface(item.id)}
-                    className={cn(
-                      'flex h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-foreground/[0.08]',
-                      active ? 'opacity-45 hover:opacity-100' : 'opacity-0 group-hover:opacity-55 hover:!opacity-100',
-                    )}
-                  >
-                    <X className="h-2.5 w-2.5" />
+                    className={cn('canvas-tab-action grid size-5 shrink-0 place-items-center rounded hover:bg-foreground/[0.08] focus-visible:opacity-100',
+                      item.pinned ? 'text-[var(--brand)]' : 'opacity-0 group-hover/tab:opacity-75 group-focus-within/tab:opacity-75')}>
+                    <SessionPinGlyph className="size-3" filled={Boolean(item.pinned)} />
+                  </button>}
+                  <button type="button" tabIndex={canFocus ? 0 : -1} aria-label={closeName} title={closeName}
+                    onClick={() => closeTab(item.id)}
+                    className={cn('canvas-tab-action grid size-5 shrink-0 place-items-center rounded hover:bg-foreground/[0.08] focus-visible:opacity-100',
+                      active || single ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover/tab:opacity-75 group-focus-within/tab:opacity-75')}>
+                    <X className="size-3" />
                   </button>
                 </div>
               )
             })}
-            <button
-              type="button"
-              onClick={createSpatialBoard}
-              title={t('canvas:panel.newSpatialBoard')}
-              aria-label={t('canvas:panel.newSpatialBoard')}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-foreground-secondary/75 transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
-            >
-              <Plus className="h-3 w-3" />
+          </div>
+          <button type="button" onClick={createSpatialBoard} title={t('canvas:panel.newSpatialBoard')}
+            aria-label={t('canvas:panel.newSpatialBoard')}
+            className="grid size-6 shrink-0 place-items-center rounded-md text-foreground-secondary hover:bg-[var(--bg-hover)] hover:text-foreground">
+            <Plus className="size-3.5" />
+          </button>
+          {hiddenOtherSessionCount > 0 || showAllSessions ? (
+            <button type="button" onClick={() => changeSessionFilter(!showAllSessions)}
+              title={showAllSessions ? t('canvas:panel.onlyCurrentSession') : t('canvas:panel.showOtherSessions', { count: hiddenOtherSessionCount })}
+              aria-label={showAllSessions ? t('canvas:panel.onlyCurrentSession') : t('canvas:panel.showOtherSessions', { count: hiddenOtherSessionCount })}
+              className={cn('canvas-library-session-toggle h-6 shrink-0 rounded-md px-1.5 text-[11px] tabular-nums',
+                showAllSessions ? 'bg-foreground/[0.08] font-medium text-foreground' : 'text-foreground-secondary hover:bg-[var(--bg-hover)]')}>
+              {showAllSessions ? t('canvas:panel.all') : '+' + hiddenOtherSessionCount}
             </button>
-          </div>
-
-          {/* Window and board actions; only the outer dock controls width. */}
-          <div className="flex shrink-0 items-center gap-0.5">
-            {hiddenOtherSessionCount > 0 || showAllSessions ? (
-              <button
-                type="button"
-                onClick={() => setShowAllSessions(!showAllSessions)}
-                title={showAllSessions ? t('canvas:panel.onlyCurrentSession') : t('canvas:panel.showOtherSessions', { count: hiddenOtherSessionCount })}
-                className={cn(
-                  'h-6 rounded-md px-1.5 text-[10.5px] tabular-nums transition-colors',
-                  showAllSessions
-                    ? 'bg-foreground/[0.08] font-medium text-foreground'
-                    : 'text-foreground-secondary/75 hover:bg-foreground/[0.05] hover:text-foreground',
-                )}
-              >
-                {showAllSessions ? t('canvas:panel.all') : `+${hiddenOtherSessionCount}`}
-              </button>
-            ) : null}
-            {!isPopoutHost ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void openPopoutWindow()}
-                  title={t('canvas:panel.popoutWindow', '弹出独立窗口（支持副屏与置顶）')}
-                  aria-label={t('canvas:panel.popoutWindow', '弹出独立窗口')}
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-foreground-secondary/75 transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                </button>
-
-              </>
-            ) : null}
-            {renderOverflowMenu()}
-          </div>
-        </div>
-      ) : surfaces.length > 0 ? (
-        <div
-          className={cn(
-            'absolute right-2.5 top-2 z-20 flex items-center gap-0.5 rounded-lg border border-border/50 bg-background/85 p-0.5 shadow-sm backdrop-blur-sm transition-opacity',
-            moreMenuOpen ? 'opacity-100' : 'opacity-0 group-hover/canvas:opacity-100',
+          ) : null}
+          {!isPopoutHost && (
+            <button type="button" onClick={() => void openPopoutWindow()}
+              title={t('canvas:panel.popoutWindow')} aria-label={t('canvas:panel.popoutWindow')}
+              className="canvas-library-popout grid size-6 shrink-0 place-items-center rounded-md text-foreground-secondary hover:bg-[var(--bg-hover)] hover:text-foreground">
+              <ExternalLink className="size-3" />
+            </button>
           )}
-        >
+          {renderOverflowMenu()}
+        </div>
+      ) : history ? (
+        <div className="flex h-7 shrink-0 items-center justify-between px-2">
+          <CanvasLibraryButton library={library} empty />
+          {renderOverflowMenu()}
+        </div>
+      ) : activeSurface ? (
+        <div className="canvas-library-floating canvas-hide-on-capture absolute right-2 top-2 z-20 flex items-center gap-0.5 rounded-lg border border-border/50 bg-background p-0.5 shadow-sm">
+          <CanvasLibraryButton library={library} />
+          <CanvasVersionsButton library={library} surface={activeSurface} />
           {renderOverflowMenu()}
         </div>
       ) : null}
@@ -886,19 +1019,26 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
       ) : null}
 
       {/* Main Canvas Stage Content */}
-      <div className="relative min-h-0 flex-1 overflow-hidden">
-        {surfaces.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3.5 px-6 text-center">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border/45 bg-[var(--bg-1)] text-foreground-secondary">
-              <Layers className="h-4.5 w-4.5" />
-            </div>
-            <div>
-              <div className="text-[13px] font-medium text-foreground">{t('canvas:panel.emptyTitle')}</div>
-              <p className="mt-1 max-w-[290px] text-[12px] leading-relaxed text-foreground-secondary">
-                {t('canvas:panel.emptyHint')}
+      <div id={stageId} role={showCanvasHeader && displayedId ? 'tabpanel' : undefined}
+        aria-labelledby={showCanvasHeader && displayedId ? stageId + '-tab-' + surfaces.findIndex(board => board.id === displayedId) : undefined}
+        className="relative min-h-0 flex-1 overflow-hidden">
+        {transferring ? (
+          <div role="status" className="grid size-full place-items-center text-xs text-foreground-secondary">
+            {t('canvas:review.loading')}
+          </div>
+        ) : history ? (
+          <CanvasHistoryWorkspace history={history} library={library} />
+        ) : surfaces.length === 0 ? (
+          <div className="canvas-library-empty flex h-full flex-col items-center gap-4 overflow-y-auto px-4 py-4 text-center">
+            <div className="flex max-w-[360px] flex-col items-center gap-1.5">
+              <Layers aria-hidden className="mb-1 size-6 text-foreground-secondary" />
+              <h2 className="text-[15px] font-medium text-foreground">{t(recent.length ? 'canvas:library.resume' : 'canvas:panel.emptyTitle')}</h2>
+              <p className="text-pretty text-[12px] leading-relaxed text-foreground-secondary">
+                {t(recent.length ? 'canvas:library.resumeHint' : 'canvas:panel.emptyHint')}
               </p>
             </div>
-            <div className="flex items-center justify-center gap-1.5">
+            <CanvasResumeList library={library} recent={recent} current={stillInScope} />
+            <div className="canvas-library-start flex max-w-[400px] flex-wrap items-center justify-center gap-1.5">
               <button
                 type="button"
                 onClick={createSpatialBoard}
@@ -915,14 +1055,21 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
                 <Music className="h-3.5 w-3.5 text-foreground-secondary" />
                 <span>{t('canvas:panel.mountLocalMedia')}</span>
               </button>
+              <button type="button" onClick={() => void pickReview()} data-open-review-file=""
+                title={t('canvas:review.open')} aria-label={t('canvas:review.open')}
+                className="inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-border/60 px-2.5 text-xs hover:bg-[var(--bg-hover)]">
+                <FolderOpen className="size-3.5 text-foreground-secondary" />
+                {t('canvas:review.open')}
+              </button>
               <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-border/45 bg-transparent">
                 {renderOverflowMenu()}
               </div>
             </div>
+            <CanvasLibraryButton library={library} empty />
             {hiddenOtherSessionCount > 0 ? (
               <button
                 type="button"
-                onClick={() => setShowAllSessions(true)}
+                onClick={() => changeSessionFilter(true)}
                 className="text-[11.5px] text-foreground-secondary underline-offset-2 hover:text-foreground hover:underline"
               >
                 {t('canvas:panel.viewOtherSessions', { count: hiddenOtherSessionCount })}
@@ -933,9 +1080,10 @@ export function CanvasPanel({ isPopoutHost = false }: { isPopoutHost?: boolean }
             ) : null}
           </div>
         ) : activeSurface ? (
-          <SurfaceBody surface={activeSurface} />
+          <SurfaceBody key={JSON.stringify([activeSurface.id, activeSurface.hub?.epoch, activeSurface.hub?.instance])}
+            surface={activeSurface} />
         ) : null}
-        {panelDragOver ? (
+        {panelDragOver && !history && !directory ? (
           <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-foreground/35 bg-[var(--bg-base)]/88 backdrop-blur-sm">
             <Upload className="h-6 w-6 text-foreground/75" />
             <div className="text-[12.5px] font-medium text-foreground">{t('canvas:panel.dropMediaTitle')}</div>

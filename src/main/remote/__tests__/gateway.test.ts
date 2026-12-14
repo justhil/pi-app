@@ -141,6 +141,35 @@ describe('sessions', () => {
     await expect(c.call('session.watchList', { projectId: '/work/secret' })).rejects.toBeInstanceOf(RemoteRpcError)
   })
 
+  it.each(['switch', 'close'] as const)('a slow history read cannot resubscribe the phone after %s', async action => {
+    const newer = host.addSession('/work/pi-app', 'Second', [])
+    const c = await pairNew()
+    let release!: () => void
+    let signal!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const started = new Promise<void>(resolve => { signal = resolve })
+    const read = host.readHistory.bind(host)
+    host.readHistory = async (project, file) => {
+      if (file === session) {
+        signal()
+        await hold
+      }
+      return read(project, file)
+    }
+
+    const earlier = c.call('session.open', { sessionKey: session })
+    await started
+    try {
+      if (action === 'switch') await c.call('session.open', { sessionKey: newer })
+      else await c.call('session.close', { sessionKey: session })
+    } finally {
+      release()
+    }
+    await earlier
+    expect(gw.hub.subscribersOf(session)).toHaveLength(0)
+    expect(gw.hub.subscribersOf(newer)).toHaveLength(action === 'switch' ? 1 : 0)
+  })
+
   it('opens a snapshot, streams a run, and replays from a cursor after reconnect', async () => {
     const c = await pairNew()
     const open = (await c.call('session.open', { sessionKey: session })) as OpenResult
@@ -472,6 +501,20 @@ describe('settings', () => {
     expect(await c.call('settings.cacheWarming.set', { mode: 'idle' })).toEqual({ mode: 'idle' })
     expect(await c.call('settings.cacheWarming.get', {})).toEqual({ mode: 'idle' })
     expect(host.calls.settingsNotified).toEqual(['capabilities', 'cacheWarming'])
+  })
+
+  it('switches browser modes with a single settings change and preserves the canvas', async () => {
+    const c = await pairNew()
+    host.capabilityCatalog = () => [
+      { id: 'browser', available: true, promptTokens: 1200, tools: 12 },
+      { id: 'chrome', available: true, promptTokens: 1300, tools: 12 },
+      { id: 'canvas', available: true, promptTokens: 1000, tools: 4 },
+    ]
+    host.setSessionCapabilities(session, ['canvas', 'chrome'])
+    expect(await c.call('capability.set', { sessionKey: session, id: 'browser', on: true })).toEqual({ enabled: ['canvas', 'browser'] })
+    expect(host.calls.settingsNotified).toEqual(['capabilities'])
+    expect(await c.call('capability.set', { sessionKey: session, id: 'chrome', on: true })).toEqual({ enabled: ['canvas', 'chrome'] })
+    expect(host.sessionCapabilities(session)).toEqual(['canvas', 'chrome'])
   })
 
   it('desktop setting changes reach connected phones', async () => {

@@ -7,8 +7,9 @@ import { wslPathToWindows } from '@shared/wsl-path'
 import { resolvePathUnderWorkspace } from '../workspace-fs'
 import { getAgentRuntimeConfig } from '../wsl/runtime-config'
 import { getMainWindow } from '../window'
-import { isCanvasAssetUri, readCanvasBoardAsset } from './canvas-assets'
+import { isCanvasAssetUri, MAX_CANVAS_ASSET_BYTES, readCanvasBoardAsset } from './canvas-assets'
 import { wasJustWrittenByCanvas } from './canvas-board-files'
+import { isCanvasMediaProtocolInstalled, registerCanvasMediaPath } from './media-protocol'
 
 type ExtraCanvasWindowGetter = () => Electron.BrowserWindow | null
 let extraCanvasWindowGetter: ExtraCanvasWindowGetter | null = null
@@ -17,8 +18,9 @@ export function registerExtraCanvasWindowGetter(fn: ExtraCanvasWindowGetter): vo
   extraCanvasWindowGetter = fn
 }
 
-const MAX_TEXT_BYTES = 2 * 1024 * 1024
-const MAX_IMAGE_BYTES = 12 * 1024 * 1024
+export const MAX_TEXT_BYTES = 32 * 1024 * 1024
+export const MAX_IMAGE_BYTES = MAX_CANVAS_ASSET_BYTES
+const INLINE_IMAGE_DATA_URL_MAX_BYTES = 2 * 1024 * 1024
 const MAX_WATCHERS = 16
 const WATCH_DEBOUNCE_MS = 150
 
@@ -130,6 +132,25 @@ export async function readCanvasFile(req: {
   mode?: CanvasFileReadMode
 }): Promise<CanvasFileReadResult> {
   if (isCanvasAssetUri(req.filePath)) {
+    if (isCanvasMediaProtocolInstalled()) {
+      const streamed = await registerCanvasMediaPath({
+        filePath: req.filePath,
+        workspaceRoot: req.workspaceRoot ?? null,
+        sessionFile: req.sessionFile ?? null,
+        referencedPaths: req.referencedPaths,
+        allowAnySession: req.allowAnySession,
+      })
+      if (streamed.ok && streamed.url && (streamed.size ?? 0) > INLINE_IMAGE_DATA_URL_MAX_BYTES) {
+        return {
+          ok: true,
+          absPath: streamed.absPath,
+          dataUrl: streamed.url,
+          mimeType: streamed.mimeType,
+          mtimeMs: streamed.mtimeMs,
+          size: streamed.size,
+        }
+      }
+    }
     const loaded = await readCanvasBoardAsset({
       filePath: req.filePath,
       sessionFile: req.sessionFile ?? null,
@@ -160,6 +181,25 @@ export async function readCanvasFile(req: {
 
     if (asImage) {
       if (info.size > MAX_IMAGE_BYTES) return { ok: false, error: 'file_too_large' }
+      if (isCanvasMediaProtocolInstalled() && info.size > INLINE_IMAGE_DATA_URL_MAX_BYTES) {
+        const streamed = await registerCanvasMediaPath({
+          filePath: resolved.abs,
+          workspaceRoot: req.workspaceRoot ?? null,
+          sessionFile: req.sessionFile ?? null,
+          referencedPaths: req.referencedPaths,
+          allowAnySession: req.allowAnySession,
+        })
+        if (streamed.ok && streamed.url) {
+          return {
+            ok: true,
+            absPath: resolved.abs,
+            dataUrl: streamed.url,
+            mimeType: streamed.mimeType || inferredMime || 'image/png',
+            mtimeMs: info.mtimeMs,
+            size: info.size,
+          }
+        }
+      }
       const buf = await readBounded(resolved.abs, MAX_IMAGE_BYTES)
       if (!buf) return { ok: false, error: 'file_too_large' }
       const mimeType = inferredMime || 'image/png'

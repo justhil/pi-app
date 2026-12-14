@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
+import fc from 'fast-check'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '@renderer/lib/i18n'
@@ -354,7 +355,7 @@ describe('AI Canvas spatial board & zero-copy media playback', () => {
     expect(renamed.title).toBe('需求备忘')
   })
 
-  it('pans the board via Ctrl+Left, middle-click, and Space+Left even when starting directly over a card element, while enforcing a 4px drag deadzone', () => {
+  it('pans the board via Ctrl+Left, middle-click, and Space+Left even when starting directly over a card element, while enforcing a 4px drag deadzone', async () => {
     const dispatchPointer = (
       target: Element,
       type: 'pointerdown' | 'pointermove' | 'pointerup',
@@ -405,6 +406,19 @@ describe('AI Canvas spatial board & zero-copy media playback', () => {
     }
     const initial = readPan()!
     expect(initial).not.toBeNull()
+
+    // Drop the final movement and release into one frame. React sees the original pan;
+    // the last imperative paint must not strand the cards on the intermediate frame.
+    await fc.assert(fc.asyncProperty(fc.integer({ min: -110, max: 110 }).filter(n => n !== 0), async dx => {
+      dispatchPointer(noteCard, 'pointerdown', { button: 1, clientX: 120, clientY: 100 })
+      dispatchPointer(stage, 'pointermove', { clientX: 120 + dx, clientY: 100 - dx })
+      await new Promise(requestAnimationFrame)
+      const intermediate = readPan()
+      dispatchPointer(stage, 'pointermove', { clientX: 120, clientY: 100 })
+      dispatchPointer(stage, 'pointerup', { button: 1, clientX: 120, clientY: 100 })
+      expect(intermediate).toEqual({ x: initial.x + dx, y: initial.y - dx })
+      expect(readPan()).toEqual(initial)
+    }), { seed: 0x5702, numRuns: 16, examples: [[-79], [-1], [1], [43]] })
 
     // 1. Ctrl + Left-click drag directly on top of the note card MUST pan the board, NOT move the card
     dispatchPointer(noteCard, 'pointerdown', { button: 0, ctrlKey: true, clientX: 100, clientY: 100 })
@@ -546,7 +560,7 @@ describe('AI Canvas spatial board & zero-copy media playback', () => {
 
       // Empty board text uses high-contrast dark-theme foreground (`#f1f5f9`), never stuck at `#18181b`
       const emptyHintEl = screen.getByText('空白画板').parentElement as HTMLElement
-      expect(emptyHintEl.style.color.toLowerCase()).not.toBe('rgb(24, 24, 27)')
+      expect(emptyHintEl).toHaveStyle({ color: '#f1f5f9' })
 
       // When an actual `canvas_update` tool runs, the compact status pill appears cleanly
       act(() => {

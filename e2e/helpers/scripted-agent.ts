@@ -25,9 +25,12 @@ export type Seen = {
   model: string
   /** Characters of the request's tool definitions and of all its messages (token estimates). */
   toolChars: number
+  /** Declarations may appear inside system messages when a provider can preserve the prefix. */
+  canvasTools: string[]
+  canvasToolChars: number
   messageChars: number
 }
-export type Step = { tool?: { name: string; args: unknown }; text?: string; /** Hold the reply this long (to observe the running state). */ delayMs?: number; /** Fail the request with this HTTP status (and `text` as the error message). */ errorStatus?: number }
+export type Step = { waitFor?: Promise<void>; tool?: { name: string; args: unknown }; text?: string; /** Hold the reply this long (to observe the running state). */ delayMs?: number; /** Fail the request with this HTTP status (and `text` as the error message). */ errorStatus?: number }
 /** Next step given the user's first message and the tool results so far (oldest first). */
 export type Script = (firstUser: string, toolTexts: string[], lastUser: string) => Step
 
@@ -53,12 +56,17 @@ export function startScriptedModel(script: Script, seen: Seen[]): http.Server {
       return
     }
     const request = JSON.parse(body || '{}')
-    const messages: { role: string; content?: unknown }[] = request.messages ?? []
+    type Definition = { function?: { name?: string } }
+    const messages: { role: string; content?: unknown; tools?: Definition[] }[] = request.messages ?? []
     const system = messages.filter((m) => m.role === 'system' || m.role === 'developer').map(contentText).join('\n')
     const firstUser = contentText(messages.find((m) => m.role === 'user') ?? {})
     const toolTexts = messages.filter((m) => m.role === 'tool').map(contentText)
-    const tools = (request.tools ?? []).map((t: { function?: { name?: string } }) => t.function?.name ?? '')
-    seen.push({ system, tools, toolResults: toolTexts.length, firstUser, toolTexts, messages: messages.map((m) => ({ role: m.role, text: contentText(m) })), model: String(request.model ?? ''), toolChars: JSON.stringify(request.tools ?? []).length, messageChars: JSON.stringify(messages).length })
+    const declarations: Definition[] = request.tools ?? []
+    const tools = declarations.map(t => t.function?.name ?? '')
+    const canvasDefs = declarations.concat(messages.flatMap(m => m.tools ?? []))
+      .filter(t => t.function?.name?.startsWith('canvas_'))
+    const canvasTools = canvasDefs.map(t => t.function!.name!)
+    seen.push({ system, tools, canvasTools, toolResults: toolTexts.length, firstUser, toolTexts, messages: messages.map((m) => ({ role: m.role, text: contentText(m) })), model: String(request.model ?? ''), toolChars: JSON.stringify(request.tools ?? []).length, canvasToolChars: canvasDefs.length ? JSON.stringify(canvasDefs).length : 0, messageChars: JSON.stringify(messages).length })
     const lastUser = contentText([...messages].reverse().find((m) => m.role === 'user') ?? {})
     const step = script(firstUser, toolTexts, lastUser)
 
@@ -68,6 +76,7 @@ export function startScriptedModel(script: Script, seen: Seen[]): http.Server {
       return
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
+    if (step.waitFor) await step.waitFor
     if (step.delayMs) await new Promise((r) => setTimeout(r, step.delayMs))
     const send = (delta: unknown, finish: string | null = null) =>
       res.write(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 0, model: request.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
@@ -94,7 +103,7 @@ export interface AgentApp {
 }
 
 /** Launch pi Desktop against the scripted model with the Browser panel enabled. */
-export async function launchAgentApp(modelPort: number, opts: { language?: 'en' | 'zh' | 'ru'; home?: string; keepHome?: boolean; config?: Record<string, unknown> } = {}): Promise<AgentApp> {
+export async function launchAgentApp(modelPort: number, opts: { language?: 'en' | 'zh' | 'ru'; home?: string; keepHome?: boolean; config?: Record<string, unknown>; comparisonBuild?: string } = {}): Promise<AgentApp> {
   const home = opts.home ?? fs.mkdtempSync(path.join(os.tmpdir(), 'pi-e2e-agent-'))
   const agentDir = path.join(home, '.pi', 'agent')
   const project = path.join(home, 'code', 'demo')
@@ -130,7 +139,7 @@ export async function launchAgentApp(modelPort: number, opts: { language?: 'en' 
   }))
 
   const chromiumLang = opts.language === 'ru' ? 'ru-RU' : opts.language === 'zh' ? 'zh-CN' : 'en-US'
-  const env = {
+  const env: Record<string, string> = {
     ...process.env,
     HOME: home,
     USERPROFILE: home,
@@ -144,7 +153,7 @@ export async function launchAgentApp(modelPort: number, opts: { language?: 'en' 
   const app = await electron.launch({
     executablePath: electronExecutable,
     // --user-data-dir: Windows ignores XDG_CONFIG_HOME; this pins userData to the test config on every OS.
-    args: [mainEntry, '--ozone-platform=x11', `--lang=${chromiumLang}`, `--user-data-dir=${configDir}`, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])],
+    args: [opts.comparisonBuild ? path.resolve(opts.comparisonBuild, 'out/main/index.js') : mainEntry, '--ozone-platform=x11', `--lang=${chromiumLang}`, `--user-data-dir=${configDir}`, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])],
     env,
     timeout: 60_000,
   })

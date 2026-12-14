@@ -11,7 +11,7 @@ import { requestTimelineViewEntry } from '@renderer/features/timeline/timeline-v
 import { useImagePreview } from '@renderer/features/timeline/use-image-preview'
 import { freezeWorkspaceFile, quoteOrigin, useCanvasQuoteTarget, type ReferenceAttachment, type ReferenceSource } from './workbench-reference'
 
-async function reveal(source: ReferenceSource) {
+async function reveal(source: ReferenceSource, retained = false) {
   const current = quoteOrigin()
   const ui = useUIStore.getState()
   if (source.type === 'timeline') {
@@ -34,12 +34,8 @@ async function reveal(source: ReferenceSource) {
     showRightPanelTab('browser')
     return true
   }
-  const { useCanvasStore, isSurfaceVisibleInSession, selectCanvasSession } = await import('../canvas/canvas-store')
-  const store = useCanvasStore.getState()
-  const surface = store.surfaces.find(s => s.id === source.surfaceId)
-  if (!surface || !current() || !isSurfaceVisibleInSession(surface, selectCanvasSession(ui))) return false
-  store.selectSurface(surface.id)
-  useCanvasQuoteTarget.setState({ target: source })
+  const { navigateCanvasQuote } = await import('../canvas/canvas-quote-resolver')
+  if (!current() || !await navigateCanvasQuote(source, retained) || !current()) return false
   showRightPanelTab('canvas')
   return true
 }
@@ -57,6 +53,9 @@ function Snapshot({ item, close, replace }: {
   const [documentText, setDocumentText] = useState<string | null>()
   const [busy, setBusy] = useState(false)
   const [stale, setStale] = useState(false)
+  const [retained, setRetained] = useState(false)
+  const [missing, setMissing] = useState(false)
+  const review = source.type === 'canvas' && source.review
   useEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
@@ -67,10 +66,13 @@ function Snapshot({ item, close, replace }: {
       }).catch(() => { if (active) setDocumentText(null) })
     }
     if (source.type === 'canvas') {
-      void import('../canvas/canvas-store').then(({ useCanvasStore }) => {
-        const live = useCanvasStore.getState().surfaces.find(s => s.id === source.surfaceId)
-        if (active && live && live.updatedAt !== source.updatedAt) setStale(true)
-      })
+      void import('../canvas/canvas-quote-resolver').then(async ({ resolveCanvasQuote }) => {
+        const result = await resolveCanvasQuote(source)
+        if (!active) return
+        setMissing(!result)
+        setRetained(result?.route === 'retained')
+        setStale(!result || result.changed || result.route === 'retained')
+      }).catch(() => { if (active) { setMissing(true); setStale(true) } })
     }
     return () => { active = false; dialog.close() }
   }, [format, item.path, source])
@@ -97,7 +99,9 @@ function Snapshot({ item, close, replace }: {
         <button type="button" className="grid size-6 place-items-center rounded hover:bg-[var(--bg-hover)]" aria-label={t('common:close')} onClick={close}><X className="size-4" /></button>
       </div>
       <div className="min-h-0 overflow-auto overscroll-contain p-4">
-        {stale && <p className="mb-3 text-xs text-foreground-secondary">{t('common:workbench.stale')}</p>}
+        {stale && <p role="status" className="mb-3 text-xs text-foreground-secondary">
+          {missing ? t('canvas:library.error.not_found') : <>{review && <>{t('canvas:review.stale')} · </>}{t('common:workbench.stale')}</>}
+        </p>}
         {text && <div className="whitespace-pre-wrap break-words leading-relaxed">{text}</div>}
         {image && <img src={image} alt={item.name} className="mx-auto mt-3 max-w-full" />}
         {documentText != null && <pre className="mt-3 whitespace-pre-wrap break-words text-xs">{documentText}</pre>}
@@ -105,7 +109,19 @@ function Snapshot({ item, close, replace }: {
       </div>
       <div className="flex shrink-0 justify-end gap-2 border-t border-border/60 p-2 text-xs">
         {replace && source.type === 'files' && <button type="button" disabled={busy} className="rounded-md px-2 py-1.5 hover:bg-[var(--bg-hover)]" onClick={update}>{t('common:workbench.update')}</button>}
-        <button type="button" className="flex items-center gap-1 rounded-md px-2 py-1.5 hover:bg-[var(--bg-hover)]" onClick={async () => {
+        {retained && !missing && <button type="button" className="rounded-md px-2 py-1.5 hover:bg-[var(--bg-hover)]" disabled={busy}
+          onClick={async () => {
+            setBusy(true)
+            if (await reveal(source, true).catch(() => false)) close()
+            else { setMissing(true); setBusy(false) }
+          }}>{t('canvas:library.viewRetained')}</button>}
+        <button type="button" disabled={missing || (!!review && (stale || busy))} className="flex items-center gap-1 rounded-md px-2 py-1.5 hover:bg-[var(--bg-hover)] disabled:opacity-50" onClick={async () => {
+          if (review) {
+            setBusy(true)
+            if (await reveal(source).catch(() => false)) close()
+            else { setStale(true); setBusy(false) }
+            return
+          }
           close()
           if (!await reveal(source).catch(() => false)) toast.message(t('common:workbench.unavailable'))
         }}><ExternalLink className="size-3.5" />{t('common:workbench.source')}</button>

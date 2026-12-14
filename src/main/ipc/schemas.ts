@@ -170,7 +170,7 @@ export const promptTextSchema = z.object({
     .optional(),
 })
 
-const CLIPBOARD_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+const CLIPBOARD_IMAGE_MAX_BYTES = 64 * 1024 * 1024
 
 export const clipboardWriteTempImageSchema = z
   .object({
