@@ -114,7 +114,7 @@ object RichText {
     sealed interface PiUiParse {
         data object Incomplete : PiUiParse
         data class Invalid(val message: String) : PiUiParse
-        data class Ok(val component: String, val id: String, val props: JsonObject) : PiUiParse
+        data class Ok(val component: String, val id: String, val props: JsonObject, val source: JsonObject) : PiUiParse
     }
 
     private fun bracketsBalanced(text: String): Boolean {
@@ -139,6 +139,14 @@ object RichText {
     private fun repair(text: String): String =
         text.replace(Regex("(?m)^\\s*//.*$"), "").replace(Regex("/\\*[\\s\\S]*?\\*/"), "").replace(Regex(",\\s*([}\\]])"), "$1")
 
+    private val structure = setOf("component", "id", "version", "state", "computed", "children", "visible", "bind", "props")
+
+    fun blockProps(obj: JsonObject): JsonObject {
+        val flat = obj.filterKeys { it !in structure }
+        val nested = obj["props"] as? JsonObject ?: return JsonObject(flat)
+        return if (flat.isEmpty()) nested else JsonObject(flat + nested)
+    }
+
     fun parsePiUi(raw: String, closed: Boolean): PiUiParse {
         val text = raw.trim()
         if (text.isEmpty() || (!closed && !bracketsBalanced(text))) return PiUiParse.Incomplete
@@ -147,9 +155,13 @@ object RichText {
         val obj = json as? JsonObject ?: return PiUiParse.Invalid("expected a JSON object")
         val component = (obj["component"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
         if (component.isEmpty()) return PiUiParse.Invalid("missing \"component\"")
-        val props = obj["props"] as? JsonObject ?: return PiUiParse.Invalid("\"props\" must be an object")
+        // The desktop's v2 block engine accepts flat and nested fields together. Nested
+        // props take precedence. Structural fields stay on the source for live panels.
+        val nested = obj["props"]
+        if (nested != null && nested !is JsonObject) return PiUiParse.Invalid("\"props\" must be an object")
+        val props = blockProps(obj)
         val idPrim = obj["id"] as? JsonPrimitive
         val id = idPrim?.content?.trim()?.takeIf { it.isNotEmpty() } ?: idPrim?.intOrNull?.toString() ?: component
-        return PiUiParse.Ok(component, id, props)
+        return PiUiParse.Ok(component, id, props, obj)
     }
 }

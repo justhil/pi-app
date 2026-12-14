@@ -15,7 +15,8 @@ data class FileTarget(
             lineStart != null -> "#L$lineStart"
             else -> ""
         }
-        return if (clean.none { it.isWhitespace() }) "@$clean$suffix" else "@\"$clean\"$suffix"
+        return if (clean.none { it.isWhitespace() || it == '"' }) "@$clean$suffix"
+        else "@\"" + clean.replace("\"", "\\\"") + "\"$suffix"
     }
 }
 

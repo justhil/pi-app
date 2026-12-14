@@ -37,6 +37,13 @@ class UiPrefs(private val context: Context) {
         sp.edit().putBoolean("showIntermediateMessages", v).apply()
     }
 
+    private val _outsideNames = MutableStateFlow(sp.getBoolean("outsideNames", true))
+    val outsideNames: StateFlow<Boolean> = _outsideNames
+    fun setOutsideNames(show: Boolean) {
+        _outsideNames.value = show
+        sp.edit().putBoolean("outsideNames", show).apply()
+    }
+
     /** Asked once for POST_NOTIFICATIONS (Android 13+), on the first send. */
     var askedNotifications: Boolean
         get() = sp.getBoolean("askedNotif", false)

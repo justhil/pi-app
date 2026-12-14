@@ -12,11 +12,8 @@ import dev.pi.remote.app.theme.PiTheme
 import dev.pi.remote.app.ui.PiRemoteNav
 import dev.pi.remote.app.ui.PiUriHandler
 import dev.pi.remote.app.ui.canvas.LocalStylusBridge
-import dev.pi.remote.app.data.LocalAttachmentImages
 import dev.pi.remote.app.data.LocalUiPrefs
-import dev.pi.remote.app.data.ShareIntake
 import dev.pi.remote.app.data.RunNotifier
-import kotlinx.coroutines.launch
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.activity.SystemBarStyle
@@ -40,7 +37,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         preferHighestRefreshRate()
-        intent?.let(::intake)
+        // Configuration changes must not re-submit a one-use pairing link or re-import shared files.
+        if (savedInstanceState == null) intent?.let(::intake)
         val graph = (application as PiRemoteApp).graph
         val repo = graph.repository
         setContent {
@@ -62,7 +60,6 @@ class MainActivity : ComponentActivity() {
             PiTheme(dark = dark) {
                 CompositionLocalProvider(
                     LocalUriHandler provides uriHandler,
-                    LocalAttachmentImages provides graph.images,
                     LocalUiPrefs provides graph.prefs,
                     LocalStylusBridge provides graph.stylusBridge,
                 ) {
@@ -91,6 +88,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if ((application as PiRemoteApp).graph.stylusBridge.onActivityKeyEvent(event)) {
             return true
@@ -121,15 +119,14 @@ class MainActivity : ComponentActivity() {
         if (intent.action == RunNotifier.ACTION_OPEN) {
             val host = intent.getStringExtra(RunNotifier.EXTRA_HOST)
             val session = intent.getStringExtra(RunNotifier.EXTRA_SESSION)
-            if (host != null || session != null) {
-                incomingTarget.value = dev.pi.remote.app.ui.OpenTarget(host, session)
-            }
+            incomingTarget.value = dev.pi.remote.app.ui.OpenTarget(
+                host, session, intent.getBooleanExtra(RunNotifier.EXTRA_CANVAS, false),
+            )
             return
         }
         if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
             val graph = (application as PiRemoteApp).graph
-            // Copying is quick for typical shares (a few photos); keep it simple and synchronous-ish on IO.
-            graph.scope.launch(kotlinx.coroutines.Dispatchers.IO) { ShareIntake.read(applicationContext, intent)?.let(graph.repository::share) }
+            graph.repository.shares.receive(applicationContext, intent)
             return
         }
         intent.dataString?.let { incomingLink.value = it }

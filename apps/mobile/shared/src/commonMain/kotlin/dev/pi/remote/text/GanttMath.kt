@@ -59,7 +59,7 @@ object GanttMath {
         return DayParts(y, m - 1, d, weekday)
     }
 
-    private val dayPattern = Regex("^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})")
+    private val dayPattern = Regex("^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})(?=$|T|\\s)")
 
     fun parseDay(value: String?): Int? {
         val m = dayPattern.find(value?.trim() ?: return null) ?: return null
@@ -76,21 +76,26 @@ object GanttMath {
     fun resolveTasks(tasks: List<TaskInput>): List<Task> {
         val used = HashSet<String>()
         val lookup = HashMap<String, String>()
-        val base = tasks.mapIndexed { index, t ->
+        val last = daysFromCivil(10000, 0, 1)
+        val base = tasks.mapIndexedNotNull { index, t ->
+            val start = parseDay(t.start) ?: return@mapIndexedNotNull null
+            val endDay = t.end?.let { parseDay(it) ?: return@mapIndexedNotNull null }
+            if (endDay != null && endDay < start) return@mapIndexedNotNull null
+            if (t.duration != null && (!t.duration.isFinite() || t.duration !in 0.0..(last - start).toDouble())) {
+                return@mapIndexedNotNull null
+            }
             var key = (t.id ?: t.name).trim().ifEmpty { "task-$index" }
-            if (key in used) key = "$key#$index"
+            while (key in used) key = "$key#$index"
             used += key
-            if (t.id != null && t.id !in lookup) lookup[t.id] = key
-            if (t.name !in lookup) lookup[t.name] = key
-            val start = parseDay(t.start) ?: 0
-            val endDay = t.end?.let(::parseDay)
+            if (t.id != null && t.id.trim() !in lookup) lookup[t.id.trim()] = key
+            if (t.name.trim() !in lookup) lookup[t.name.trim()] = key
             var end = when {
                 endDay != null -> endDay + 1
-                t.duration != null && t.duration.isFinite() -> start + maxOf(0, kotlin.math.round(t.duration).toInt())
+                t.duration != null -> start + kotlin.math.floor(t.duration + .5).toInt()
                 else -> if (t.milestone) start else start + 1
             }
             val milestone = t.milestone || end == start
-            if (milestone) end = start else if (end < start) end = start + 1
+            if (milestone) end = start
             val progress = t.progress?.takeIf { it.isFinite() }?.let { (if (it > 1) it / 100 else it).coerceIn(0.0, 1.0) }
             Triple(Task(key, index, t.name, t.group?.trim()?.ifEmpty { null }, start, end, milestone, progress, emptyList()), t, key)
         }
@@ -131,6 +136,21 @@ object GanttMath {
             val last = dayParts(max - 1)
             monthStart(first.year, first.month) to monthStart(last.year, last.month + 1)
         }
+    }
+
+    /** Screen-sized time window. A distant milestone must not allocate a view per
+     * intervening day or a Compose layout as wide as the entire schedule. */
+    class Window(val domain: Pair<Int, Int>, val scale: Scale, val width: Float, dayWidth: Float, anchor: Double) {
+        val ppd = maxOf(dayWidth, width / (domain.second - domain.first).coerceAtLeast(1))
+        val days = width.toDouble() / ppd
+        private val min = domain.first + days / 2
+        private val max = maxOf(min, domain.second - days / 2)
+        val center = anchor.coerceIn(min, max)
+        val left = center - days / 2
+        val right = center + days / 2
+        val range = scaleDomain(kotlin.math.floor(left).toInt(), kotlin.math.ceil(right).toInt(), scale)
+        fun x(day: Int) = ((day - left) * ppd).toFloat()
+        fun pan(deltaPx: Float) = (center - deltaPx / ppd).coerceIn(min, max)
     }
 
     data class Cell(val start: Int, val end: Int, val label: String, val weekend: Boolean = false)
@@ -207,7 +227,7 @@ object GanttMath {
                 weight += span
             }
             val isCollapsed = g in collapsed
-            rows += Row.Group(g, list.minOf { it.start }, list.maxOf { if (it.milestone) it.start else it.end }, if (weight > 0) weighted / weight else null, list.size, isCollapsed)
+            rows += Row.Group(g, list.minOf { it.start }, list.maxOf { if (it.milestone) it.start + 1 else it.end }, if (weight > 0) weighted / weight else null, list.size, isCollapsed)
             if (!isCollapsed) list.forEach { rows += Row.TaskRow(it, true) }
         }
         return rows

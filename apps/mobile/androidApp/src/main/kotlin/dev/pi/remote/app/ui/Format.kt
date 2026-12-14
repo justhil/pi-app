@@ -2,11 +2,12 @@ package dev.pi.remote.app.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalConfiguration
 import dev.pi.remote.R
 import dev.pi.remote.protocol.ActivityCounts
 import dev.pi.remote.text.formatDuration
 import java.text.SimpleDateFormat
-import java.util.Calendar
+import java.util.TimeZone
 import java.util.Date
 import java.util.Locale
 
@@ -15,25 +16,28 @@ import java.util.Locale
 fun formatAgo(ms: Long, now: Long = System.currentTimeMillis()): String {
     if (ms <= 0) return "—"
     val d = now - ms
-    val cal = Calendar.getInstance().apply { timeInMillis = now }
-    val then = Calendar.getInstance().apply { timeInMillis = ms }
+    val zone = TimeZone.getDefault()
+    val days = Math.floorDiv(now + zone.getOffset(now), 86_400_000L) - Math.floorDiv(ms + zone.getOffset(ms), 86_400_000L)
+    val locale = LocalConfiguration.current.locales[0]
     return when {
         d < 60_000 -> stringResource(R.string.ago_now)
         d < 3_600_000 -> stringResource(R.string.ago_min, (d / 60_000).toInt())
-        d < 86_400_000 && cal.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR) -> stringResource(R.string.ago_hour, (d / 3_600_000).toInt())
-        d < 2 * 86_400_000 -> stringResource(R.string.ago_yesterday)
-        else -> SimpleDateFormat(if (Locale.getDefault().language == "zh") "M月d日" else "MMM d", Locale.getDefault()).format(Date(ms))
+        days == 0L -> stringResource(R.string.ago_hour, (d / 3_600_000).toInt())
+        days == 1L -> stringResource(R.string.ago_yesterday)
+        else -> SimpleDateFormat(if (locale.language == "zh") "M月d日" else "MMM d", locale).format(Date(ms))
     }
 }
 
 @Composable
-fun verbFor(category: String): String = when (category) {
-    "read" -> stringResource(R.string.verb_read)
-    "edit" -> stringResource(R.string.verb_edit)
-    "write" -> stringResource(R.string.verb_write)
-    "run" -> stringResource(R.string.verb_run)
-    "search" -> stringResource(R.string.verb_search)
-    else -> stringResource(R.string.verb_other)
+fun verbFor(category: String): String = stringResource(verbResource(category))
+
+internal fun verbResource(category: String): Int = when (category) {
+    "read" -> R.string.verb_read
+    "edit" -> R.string.verb_edit
+    "write" -> R.string.verb_write
+    "run" -> R.string.verb_run
+    "search" -> R.string.verb_search
+    else -> R.string.verb_other
 }
 
 /** "读 5 · 改 3 · 运行 2" (zero categories hidden, thinking not counted as work). */
@@ -57,12 +61,13 @@ fun clockOf(ms: Long): String = SimpleDateFormat("HH:mm", Locale.getDefault()).f
 @Composable
 fun dividerLabel(ms: Long, now: Long = System.currentTimeMillis()): String {
     val day = 86_400_000L
-    val off = java.util.TimeZone.getDefault().getOffset(now).toLong()
-    val today = Math.floorDiv(now + off, day)
-    val that = Math.floorDiv(ms + off, day)
+    val zone = TimeZone.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
+    val today = Math.floorDiv(now + zone.getOffset(now), day)
+    val that = Math.floorDiv(ms + zone.getOffset(ms), day)
     return when (that) {
         today -> stringResource(R.string.divider_today, clockOf(ms))
         today - 1 -> stringResource(R.string.divider_yesterday, clockOf(ms))
-        else -> SimpleDateFormat(if (Locale.getDefault().language == "zh") "M月d日 HH:mm" else "MMM d HH:mm", Locale.getDefault()).format(Date(ms))
+        else -> SimpleDateFormat(if (locale.language == "zh") "M月d日 HH:mm" else "MMM d HH:mm", locale).format(Date(ms))
     }
 }

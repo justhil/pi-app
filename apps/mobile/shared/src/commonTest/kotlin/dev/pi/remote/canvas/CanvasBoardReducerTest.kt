@@ -15,6 +15,85 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CanvasBoardReducerTest {
+    @Test
+    fun canvasQuestionCostIsIndependentOfUnrelatedCardsAndPaths() {
+        val board = CanvasBoardSnapshot(
+            id = "board-23", title = "Private title", source = "ai", pinned = false, version = 2,
+            layout = "free", filePath = "/private/file.pdf",
+            nodes = (0..249).map { CanvasNodeWire("card-$it", "note", 0, it * 150, 200, 120, title = "Unrelated $it") },
+            edges = emptyList(), strokes = emptyList(), updatedAt = 20,
+        )
+        val question = "Only explain this part."
+        val text = CanvasBoardReducer.buildAiBoardContextPrompt(board, focusNodeIds = listOf("card-240"), instruction = question)
+        assertTrue(text.startsWith(question))
+        assertTrue(text.contains("card-240") && text.contains("v2"))
+        assertTrue(text.contains("canvas_update") && text.contains("omit new card coordinates"))
+        assertTrue(!text.contains("Unrelated") && !text.contains("private/") && !text.contains("card-1"))
+        assertTrue(text.length < 220, "A focused question grew to ${text.length} characters")
+        assertEquals(text, CanvasBoardReducer.buildAiBoardContextPrompt(board.copy(nodes = listOf(board.nodes[240])),
+            focusNodeIds = listOf("card-240"), instruction = question))
+    }
+
+    @Test
+    fun onlyAnExactCanvasHeaderCanBecomeANavigableQuote() {
+        val board = CanvasBoardSnapshot("assembly / β \"v1\"\\ref%2F", "title", source = "ai", pinned = false,
+            layout = "free", nodes = emptyList(), edges = emptyList(), strokes = emptyList(), version = 3, updatedAt = 50)
+        val area = dev.pi.remote.protocol.CanvasStrokeBBox(-20.0, 4.0, 311.0, 200.0)
+        val instruction = "Please check.\n\nPreserve [Canvas] in my message."
+        val message = CanvasBoardReducer.buildAiBoardContextPrompt(board, area, listOf("a\"b", "卡片🌏"),
+            instruction = instruction)
+        val (body, link) = CanvasQuote.split(message)
+        assertEquals(instruction, body)
+        val quote = assertNotNull(link)
+        assertEquals(quote, CanvasQuote.parse(quote.header))
+        assertEquals(listOf("a\"b", "卡片🌏"), quote.cards)
+        assertEquals(area, quote.region)
+        assertTrue(quote.matches(board.id, 3))
+        assertTrue(!quote.matches(board.id, 4))
+        assertTrue(!quote.matches("other", 3))
+        val v1 = CanvasBoardReducer.buildAiBoardContextPrompt(board.copy(version = null), instruction = "hi")
+        assertTrue(assertNotNull(CanvasQuote.split(v1).second).matches(board.id, null))
+        for (other in listOf(message + " extra", message.replace(" v3", " v-1"), message.replace(" v3", " extra"),
+            message.replace(" v3", "\nMore user text"), message.replace(" v3", "a".repeat(5000)))) {
+            assertEquals(other to null, CanvasQuote.split(other))
+        }
+    }
+
+    @Test
+    fun longStrokeAndArrowHaveNoBlindSpots() {
+        val line = CanvasStroke("long", "pen", "ink", 2.0,
+            points = listOf(listOf(0.0, 0.0, 0.4, 9.0, 2.0), listOf(2048.0, 0.0, 0.7, -8.0, 5.0)))
+        for (i in 900..1099) {
+            val x = i.toDouble()
+            val pieces = CanvasStrokeEngine.partialEraseAlongSegment(listOf(line), x, 0.0, x, 0.0, 6.0, idSeed = "s").addedFragments
+            assertEquals(2, pieces.size)
+            assertTrue(pieces[0].points.last()[0] <= x - 6 && pieces[1].points.first()[0] >= x + 6)
+            assertEquals(5, pieces[0].points.last().size)
+        }
+        val arrow = line.copy(tool = "arrow", size = 1.5)
+        for (y in listOf(-4.65, 4.65)) {
+            assertTrue(CanvasStrokeEngine.strokeTouchesSegment(arrow, 2039.15, y, 2039.15, y, 1.0))
+        }
+    }
+
+    @Test
+    fun fragmentIdsStayDistinctAndFitTheWireAfterRepeatedCuts() {
+        for (length in listOf(1, 253, 256)) {
+            val original = CanvasStroke("a".repeat(length), "pen", "ink", 2.0,
+                points = listOf(listOf(0.0, 0.0, 0.5), listOf(1024.0, 0.0, 0.5)))
+            val other = original.copy(id = if (length == 1) "a-fs_1" else "other",
+                points = listOf(listOf(0.0, 40.0, 0.5)))
+            var live = listOf(original, other)
+            for (step in 1..40) {
+                val x = step * 20.0
+                val diff = CanvasStrokeEngine.partialEraseAlongSegment(live, x, 0.0, x, 0.0, 3.0, idSeed = "s")
+                assertEquals(2, diff.addedFragments.size)
+                assertTrue(diff.addedFragments.all { it.id.length in 1..256 && live.none { s -> s.id == it.id } })
+                live = live.minus(diff.removedStrokes.toSet()) + diff.addedFragments
+                assertEquals(live.size, live.distinctBy { it.id }.size)
+            }
+        }
+    }
 
     @Test
     fun mergesConcurrentUserAndAiGradingStrokesAndClearsByAuthor() {

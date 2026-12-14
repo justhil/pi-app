@@ -1,14 +1,13 @@
 package dev.pi.remote.app.ui.session
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,19 +18,25 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.stateDescription
+import dev.pi.remote.app.ui.PiSheet
+import dev.pi.remote.app.ui.IconAction
+import dev.pi.remote.app.ui.QuietButton
+import dev.pi.remote.app.ui.copyText
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
@@ -53,61 +58,93 @@ import dev.pi.remote.app.ui.Hairline
 import dev.pi.remote.protocol.TodoItem
 import dev.pi.remote.protocol.TodoState
 
-/**
- * Todo summary above the composer (desktop `ComposerAdapterWidgetHost`): names the item being worked
- * on, with a progress ring; tap to unfold the list, which floats over the timeline ([TodoList]) so
- * opening it does not push the conversation around.
- */
-@Composable
-fun TodoTray(todo: TodoState, open: Boolean, onToggle: () -> Unit) {
-    if (todo.items.isEmpty()) return
-    val done = todo.items.count { it.status == "completed" }
-    val allDone = todo.items.none { it.status == "in_progress" || it.status == "pending" }
-    val current = todo.items.firstOrNull { it.status == "in_progress" }
-    val next = todo.items.firstOrNull { it.status == "pending" }
-    val focus = when {
-        allDone -> stringResource(R.string.todo_complete)
-        current != null -> current.text
-        next != null -> stringResource(R.string.todo_next, next.text)
-        else -> ""
-    }
-    val angle by animateFloatAsState(if (open) 180f else 0f, label = "todo")
-    val desc = "${todo.title} $done/${todo.items.size} $focus"
-    Column(Modifier.fillMaxWidth().background(Pi.c.bg)) {
-        Hairline()
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 38.dp).clickable(role = Role.Button, onClick = onToggle).padding(horizontal = 16.dp).semantics { contentDescription = desc },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (allDone) PiIcon(PiIcons.Check, Pi.c.ok, 14.dp) else ProgressRing(done, todo.items.size)
-            Spacer(Modifier.width(7.dp))
-            Text(todo.title, style = Pi.t.meta.copy(color = Pi.c.fg2, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
-            Spacer(Modifier.width(5.dp))
-            Text("$done/${todo.items.size}", style = Pi.t.meta.copy(color = Pi.c.fg3))
-            if (focus.isNotEmpty()) {
-                Text("  ·  ", style = Pi.t.meta.copy(color = Pi.c.fg3.copy(alpha = 0.5f)))
-                Text(focus, style = Pi.t.meta.copy(color = if (allDone) Pi.c.fg3 else Pi.c.fg), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            } else Spacer(Modifier.weight(1f))
-            PiIcon(PiIcons.ChevronDown, Pi.c.fg3, 12.dp, Modifier.rotate(angle))
+/** Cancelled work is distinct from a completed item. Only actionable work belongs in the denominator. */
+internal class TodoProgress(val items: List<TodoItem>) {
+    val done = items.count { it.status == "completed" }
+    val cancelled = items.count { it.status == "cancelled" }
+    val total = items.size - cancelled
+    val active = items.filter { it.status == "in_progress" || it.status == "pending" }
+    val current = active.firstOrNull { it.status == "in_progress" } ?: active.firstOrNull()
+
+    fun text(title: String) = (listOf(title) + items.map { item ->
+        when (item.status) {
+            "cancelled" -> "- ~~${item.text}~~"
+            "completed" -> "- [x] ${item.text}"
+            else -> "- [ ] ${item.text}"
         }
+    }).joinToString("\n")
+}
+
+@Composable
+internal fun TodoTray(todo: TodoState, onOpen: () -> Unit) {
+    val progress = remember(todo) { TodoProgress(todo.items) }
+    val current = progress.current
+    val title = todo.title.ifBlank { stringResource(R.string.todo_fallback) }
+    val focus = when {
+        progress.total == 0 -> stringResource(R.string.todo_cancelled)
+        current == null -> stringResource(R.string.todo_complete)
+        current.status == "pending" -> stringResource(R.string.todo_next, current.text)
+        else -> current.text
+    }
+    val count = if (progress.total > 0) "${progress.done}/${progress.total}" else ""
+    val desc = "$title $count $focus"
+    Hairline()
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Pi.c.bg)
+            .clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 16.dp, vertical = 6.dp)
+            .semantics { contentDescription = desc },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        when {
+            progress.total == 0 -> StatusMark("cancelled")
+            current == null -> PiIcon(PiIcons.Check, Pi.c.ok, 16.dp)
+            else -> ProgressRing(progress.done, progress.total)
+        }
+        if (count.isNotEmpty()) Text(count, style = Pi.t.monoSmall, color = Pi.c.fg2)
+        Text(focus, style = Pi.t.secondary, color = Pi.c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f))
+        PiIcon(PiIcons.ChevronDown, Pi.c.fg2, 16.dp)
     }
 }
 
-/** The unfolded todo list, drawn over the bottom of the timeline, right above the summary. */
 @Composable
-fun TodoList(todo: TodoState, open: Boolean, modifier: Modifier = Modifier) {
-    AnimatedVisibility(open && todo.items.isNotEmpty(), modifier = modifier, enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(), exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()) {
-        Column(
-            Modifier.fillMaxWidth()
-                .shadow(12.dp, RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp), clip = false, ambientColor = Pi.c.fg.copy(alpha = 0.12f), spotColor = Pi.c.fg.copy(alpha = 0.12f))
-                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
-                .background(Pi.c.bg)
-                .heightIn(max = 300.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            todo.items.forEach { TodoRow(it) }
+internal fun TodoList(todo: TodoState, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val progress = remember(todo) { TodoProgress(todo.items) }
+    val title = todo.title.ifBlank { stringResource(R.string.todo_fallback) }
+    val long = todo.items.size > 7
+    var remaining by rememberSaveable { mutableStateOf(false) }
+    val filter = remaining && progress.active.isNotEmpty()
+    val rows = if (filter) progress.active else todo.items
+    val current = progress.current?.let { rows.indexOf(it) } ?: -1
+    val summary = listOfNotNull(
+        stringResource(R.string.todo_finished, progress.done),
+        if (progress.active.isNotEmpty()) stringResource(R.string.todo_left, progress.active.size) else null,
+        if (progress.cancelled != 0) stringResource(R.string.todo_excluded, progress.cancelled) else null,
+    ).joinToString(" · ")
+    PiSheet(onDismiss) {
+        val scope = rememberCoroutineScope()
+        val list = rememberLazyListState(initialFirstVisibleItemIndex = (current - 1).coerceAtLeast(0))
+        Column((if (long) Modifier.fillMaxHeight() else Modifier).fillMaxWidth().padding(bottom = 14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                ReaderTitle(title, summary, Modifier.weight(1f))
+                IconAction(PiIcons.Copy, stringResource(R.string.todo_copy), { context.copyText(progress.text(title)) })
+            }
+            if (long && current >= 0) Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                QuietButton(stringResource(if (filter) R.string.inbox_all else R.string.todo_actionable), {
+                    remaining = !filter
+                    scope.launch { list.scrollToItem(0) }
+                }, color = Pi.c.blue)
+                QuietButton(stringResource(R.string.todo_current), { scope.launch { list.scrollToItem(current) } }, icon = PiIcons.Pointer)
+            }
+            Hairline()
+            SelectionContainer(Modifier.weight(1f, fill = false)) {
+                LazyColumn(Modifier.fillMaxWidth(), state = list) {
+                    items(rows.size) { i -> TodoRow(rows[i]) }
+                }
+            }
         }
     }
 }
@@ -120,12 +157,20 @@ private fun TodoRow(item: TodoItem) {
         "pending" -> Pi.c.fg2
         else -> Pi.c.fg3
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
+    val label = stringResource(when (item.status) {
+        "completed" -> R.string.todo_done
+        "cancelled" -> R.string.todo_cancelled
+        "in_progress" -> R.string.todo_in_progress
+        else -> R.string.todo_pending
+    })
+    Row(Modifier.fillMaxWidth().background(if (current) Pi.c.blue.copy(alpha = .07f) else Pi.c.bg)
+        .heightIn(min = 48.dp).semantics(mergeDescendants = true) { stateDescription = label }
+        .padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 2.dp).size(13.dp), contentAlignment = Alignment.Center) { StatusMark(item.status) }
         Spacer(Modifier.width(8.dp))
         Text(
             item.text,
-            style = Pi.t.secondary.copy(
+            style = Pi.t.body.copy(
                 color = color,
                 fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
                 textDecoration = if (item.status == "cancelled") TextDecoration.LineThrough else null,
@@ -181,7 +226,8 @@ private fun StatusMark(status: String) {
 private fun ProgressRing(done: Int, total: Int) {
     val track = Pi.c.fg.copy(alpha = 0.12f)
     val value = Pi.c.blue
-    val ratio by animateFloatAsState(if (total > 0) done / total.toFloat() else 0f, label = "ring")
+    val fraction = if (total > 0) done / total.toFloat() else 0f
+    val ratio = if (dev.pi.remote.app.ui.reducedMotion()) fraction else animateFloatAsState(fraction, label = "ring").value
     Canvas(Modifier.size(14.dp)) {
         val sw = 1.8.dp.toPx()
         val inset = sw / 2 + 1.dp.toPx()

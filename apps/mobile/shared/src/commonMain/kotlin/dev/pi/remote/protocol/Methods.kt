@@ -86,7 +86,10 @@ data class OpenResult(
 @Serializable data class ToolDetailParams(val sessionKey: String, val toolCallId: String)
 @Serializable data class ToolDetailResult(val node: RenderNode, val output: String? = null)
 @Serializable data class PurgeSend(val enabled: Boolean, val personaId: String? = null, val mode: String? = null)
-@Serializable data class SendParams(val sessionKey: String, val text: String, val mode: String, val clientMessageId: String, val agentPurge: PurgeSend? = null)
+@Serializable data class SendParams(
+    val sessionKey: String, val text: String, val mode: String, val clientMessageId: String,
+    val agentPurge: PurgeSend? = null, val canvasBoardId: String? = null,
+)
 @Serializable data class SendResult(val accepted: Boolean, val duplicate: Boolean? = null)
 @Serializable data class AbortResult(val aborted: Boolean, val restored: List<String>? = null)
 @Serializable data class DequeueParams(val sessionKey: String, val index: Int? = null)

@@ -1,19 +1,7 @@
 package dev.pi.remote.app.ui.session
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,246 +13,285 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.pi.remote.R
 import dev.pi.remote.app.theme.Pi
 import dev.pi.remote.app.theme.PiIcons
+import dev.pi.remote.app.ui.Banner
 import dev.pi.remote.app.ui.Hairline
 import dev.pi.remote.app.ui.IconAction
-import dev.pi.remote.app.ui.QuietButton
+import dev.pi.remote.app.ui.SearchInput
 import dev.pi.remote.app.ui.Spinner
+import dev.pi.remote.app.ui.copyText
 import dev.pi.remote.app.ui.rich.FileTarget
 import dev.pi.remote.app.ui.rich.highlight
 import dev.pi.remote.protocol.FileReadResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
-private const val PREVIEW_CHAR_DP = 7.3f
+internal class SourcePosition {
+    var selection by mutableStateOf<ReviewSelection?>(null)
+    var wrap by mutableStateOf(true)
+    var searching by mutableStateOf(false)
+    var pattern by mutableStateOf("")
+    var hit by mutableStateOf(0)
 
-@OptIn(ExperimentalFoundationApi::class)
+    fun endSearch() {
+        searching = false
+        pattern = ""
+        hit = 0
+    }
+
+    companion object {
+        val Saver = listSaver<SourcePosition, Any>(
+            save = {
+                listOf(it.selection?.anchor ?: -1, it.selection?.cursor ?: -1, it.wrap, it.searching,
+                    it.pattern.take(1024), it.hit)
+            },
+            restore = { saved ->
+                SourcePosition().apply {
+                    if (saved[0] as Int >= 0) selection = ReviewSelection(saved[0] as Int, saved[1] as Int)
+                    wrap = saved[2] as Boolean
+                    searching = saved[3] as Boolean
+                    pattern = saved[4] as String
+                    hit = saved[5] as Int
+                }
+            },
+        )
+    }
+}
+
+/** The same searchable, numbered reader as project files, without a file path or an RPC. */
 @Composable
-fun FilePreviewScreen(
-    target: FileTarget,
+internal fun CodePreview(language: String, value: String, onClose: () -> Unit) {
+    val position = rememberSaveable(value, saver = SourcePosition.Saver) { SourcePosition() }
+    var text by remember(value) { mutableStateOf<SourceText?>(null) }
+    LaunchedEffect(value) { text = withContext(Dispatchers.Default) { SourceText(value) } }
+    SourceReader(position, language.ifBlank { "text" }, language, value, text, onClose)
+}
+
+@Composable
+internal fun FilePreviewScreen(
+    book: ProjectFiles,
     canWrite: Boolean,
+    connected: Boolean,
     load: suspend (String) -> Result<FileReadResult>,
-    onInsert: (String) -> Unit,
-    onDismiss: () -> Unit,
+    onInsert: (String) -> Boolean,
 ) {
-    var result by remember(target.path) { mutableStateOf<Result<FileReadResult>?>(null) }
-    var selFrom by remember(target) { mutableStateOf(target.lineStart?.minus(1)?.coerceAtLeast(0)) }
-    var selTo by remember(target) { mutableStateOf((target.lineEnd ?: target.lineStart)?.minus(1)?.coerceAtLeast(0)) }
-    var commenting by remember { mutableStateOf(false) }
-    var commentDraft by remember { mutableStateOf("") }
-    val clipboard = LocalClipboardManager.current
-    val haptic = LocalHapticFeedback.current
-    val listState = rememberLazyListState()
-    val tokens = Pi.c
+    val target = book.preview ?: return
+    val revision = book.readRevision
+    LaunchedEffect(revision, connected) { book.read(revision, load) }
+    val name = target.path.substringAfterLast('/')
+    SourceReader(book.reading, name, name.substringAfterLast('.', "").lowercase(), book.document?.content, book.text,
+        { book.show(null) }, book, onInsert.takeIf { canWrite })
+}
 
-    LaunchedEffect(target.path) { result = load(target.path) }
-
-    val loaded = result?.getOrNull()
-    val lines = remember(loaded?.content) { loaded?.content?.lines().orEmpty() }
-    val lang = remember(target.path) { target.path.substringAfterLast('.', "").lowercase() }
-
-    LaunchedEffect(lines.size, target.lineStart) {
-        if (lines.isNotEmpty() && target.lineStart != null) {
-            val idx = (target.lineStart - 1).coerceIn(0, lines.lastIndex)
-            selFrom = idx
-            selTo = ((target.lineEnd ?: target.lineStart) - 1).coerceIn(idx, lines.lastIndex)
-            listState.scrollToItem((idx - 4).coerceAtLeast(0))
+@Composable
+private fun SourceReader(
+    reading: SourcePosition, name: String, lang: String, value: String?, source: SourceText?, onClose: () -> Unit,
+    book: ProjectFiles? = null, onInsert: ((String) -> Boolean)? = null,
+) {
+    val target = book?.preview
+    val result = book?.document
+    val range = reading.selection?.range
+    val list = rememberLazyListState()
+    val canWrite = book != null && onInsert != null
+    var jumped by rememberSaveable(book?.readRevision) { mutableStateOf(book == null) }
+    LaunchedEffect(source, target) {
+        if (source != null && !jumped) {
+            if (range != null) list.scrollToItem((source.rowFor(range.first) - 2).coerceAtLeast(0))
+            jumped = true
         }
     }
 
-    fun clearSelection() {
-        selFrom = null
-        selTo = null
-        commenting = false
-        commentDraft = ""
-    }
-
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        BackHandler {
-            if (commenting) commenting = false
-            else if (selFrom != null && target.lineStart == null) clearSelection()
-            else onDismiss()
+    fun back() {
+        when {
+            reading.searching -> reading.endSearch()
+            range != null && target?.lineStart == null -> reading.selection = null
+            else -> onClose()
         }
-        Column(Modifier.fillMaxSize().background(Pi.c.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconAction(PiIcons.X, stringResource(R.string.close), onDismiss)
-                Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                    Text(target.path.substringAfterLast('/'), style = Pi.t.bodyMedium.copy(color = Pi.c.fg), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val meta = buildList {
-                        val dir = target.path.substringBeforeLast('/', "")
-                        if (dir.isNotEmpty()) add(dir)
-                        loaded?.takeIf { it.binary != true }?.let { add(formatSize(it.size)) }
-                    }.joinToString(" · ")
-                    if (meta.isNotEmpty()) Text(meta, style = Pi.t.meta.copy(color = Pi.c.fg3), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (loaded != null && loaded.binary != true && loaded.content.isNotEmpty()) {
-                    IconAction(PiIcons.Copy, stringResource(R.string.copy), { clipboard.setText(AnnotatedString(loaded.content)) })
-                }
+    }
+    ReaderDialog(::back) {
+        val context = LocalContext.current
+        val haptic = LocalHapticFeedback.current
+        val focus = LocalFocusManager.current
+        val tokens = Pi.c
+        val path = target?.path ?: name
+        val query = reading.pattern.trim()
+        val pan = rememberCodePan(reading.wrap, source)
+        var hits by remember(source, query) { mutableStateOf<List<Int>?>(null) }
+        val active = hits?.getOrNull(reading.hit)
+        LaunchedEffect(source, query) {
+            if (source != null && query.isNotBlank()) {
+                delay(140)
+                hits = withContext(Dispatchers.Default) { source.search(query) }
             }
-            Hairline()
-
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    result == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(Pi.c.fg3, 16.dp) }
-                    loaded == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(result?.exceptionOrNull()?.message ?: stringResource(R.string.file_preview_failed), style = Pi.t.secondary.copy(color = Pi.c.fg3))
+        }
+        LaunchedEffect(active, query) {
+            if (active != null) {
+                pan.reset()
+                list.scrollToItem(active)
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            val small = maxHeight < 245.dp
+            Column(Modifier.widthIn(max = 1120.dp).fillMaxWidth().fillMaxHeight()) {
+                if (!reading.searching) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconAction(PiIcons.X, stringResource(R.string.close), onClose)
+                        val meta = listOfNotNull(
+                            if (book == null && source != null) androidx.compose.ui.res.pluralStringResource(
+                                R.plurals.review_lines_count, source.lineCount, source.lineCount,
+                            ) else null,
+                            path.substringBeforeLast('/', "").ifEmpty { null },
+                            result?.takeUnless { it.binary == true }?.let { formatSize(it.size) },
+                        ).joinToString(" · ")
+                        ReaderTitle(name, meta, Modifier.weight(1f))
+                        if (source != null && source.rowCount > 0) {
+                            IconAction(PiIcons.Search, stringResource(R.string.reader_find), { reading.searching = true })
+                            WrapAction(reading.wrap) { reading.wrap = it }
+                            if (value != null) IconAction(PiIcons.Copy,
+                                stringResource(when {
+                                    book == null -> R.string.copy
+                                    result?.truncated == true -> R.string.reader_copy_preview
+                                    else -> R.string.reader_copy_all
+                                }),
+                                { context.copyText(value) })
+                        }
                     }
-                    loaded.binary == true -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(stringResource(R.string.review_binary), style = Pi.t.secondary.copy(color = Pi.c.fg3))
+                } else {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconAction(PiIcons.ChevronLeft, stringResource(R.string.back), reading::endSearch)
+                        SearchInput(reading.pattern, { reading.pattern = it; reading.hit = 0 }, stringResource(R.string.reader_jump),
+                            Modifier.weight(1f), focus = true)
+                        if (query.isNotEmpty()) MatchCounter(hits, reading.hit) { index ->
+                            focus.clearFocus()
+                            reading.hit = index
+                        }
                     }
-                    lines.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(stringResource(R.string.files_empty), style = Pi.t.secondary.copy(color = Pi.c.fg3))
-                    }
-                    else -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val gutterChars = remember(lines.size) { lines.size.toString().length.coerceAtLeast(2) }
-                        val maxCols = remember(lines) { lines.maxOfOrNull { it.length } ?: 0 }
-                        val rowWidth = maxOf(maxWidth.value, (gutterChars + 3 + maxCols) * PREVIEW_CHAR_DP + 24f).dp
-                        val a = selFrom?.let { f -> minOf(f, selTo ?: f) }
-                        val b = selFrom?.let { f -> maxOf(f, selTo ?: f) }
-                        Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState())) {
-                            LazyColumn(state = listState, modifier = Modifier.width(rowWidth).fillMaxHeight()) {
-                                itemsIndexed(lines, key = { i, _ -> i }) { i, line ->
-                                    val selected = a != null && b != null && i in a..b
-                                    val styled = remember(line, lang, tokens) {
-                                        if (line.length <= 400) highlight(line, lang, tokens) else AnnotatedString(line)
+                }
+                Hairline()
+                if (book?.missingLine == true) {
+                    Banner(stringResource(R.string.reader_target_missing), stringResource(R.string.close)) { book.missingLine = false }
+                } else if (result?.truncated == true && !small) Banner(stringResource(R.string.reader_partial))
+                Box(Modifier.weight(1f)) {
+                    when {
+                        book?.unavailable == true -> ReaderState(R.string.file_preview_failed) { book.show(target) }
+                        result?.binary == true -> ReaderState(R.string.review_binary)
+                        source == null -> ReaderState(null)
+                        source.rowCount == 0 -> ReaderState(R.string.reader_empty_file)
+                        else -> {
+                            val digits = source.lineCount.toString().length.coerceAtLeast(2)
+                            LazyColumn(Modifier.fillMaxSize().codeGestures(pan), state = list) {
+                                items(source.rowCount) { index ->
+                                    val row = remember(source, index) { source.row(index) }
+                                    val selected = range?.contains(row.number) == true
+                                    val matched = active == index
+                                    val styled = remember(row, lang, tokens) {
+                                        if (!row.continuation && row.text.length <= 400) highlight(row.text, lang, tokens)
+                                        else AnnotatedString(row.text)
                                     }
+                                    val color = when {
+                                        matched -> Pi.c.warn.copy(alpha = .14f)
+                                        selected -> Pi.c.blue.copy(alpha = .12f)
+                                        else -> Pi.c.bg
+                                    }
+                                    fun pick(restart: Boolean) {
+                                        focus.clearFocus()
+                                        reading.selection = if (restart) ReviewSelection(row.number)
+                                        else reading.selection?.copy(cursor = row.number) ?: ReviewSelection(row.number)
+                                    }
+                                    val label = stringResource(R.string.reader_selection)
                                     Row(
-                                        Modifier.fillMaxWidth()
-                                            .background(if (selected) Pi.c.blue.copy(alpha = 0.14f) else Pi.c.bg)
-                                            .combinedClickable(
-                                                onClick = { if (selFrom != null && !commenting) selTo = i },
+                                        Modifier.fillMaxWidth().background(color)
+                                            .combinedClickable(onClickLabel = label, onLongClickLabel = label,
+                                                onClick = { pick(false) },
                                                 onLongClick = {
-                                                    if (!canWrite) return@combinedClickable
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    selFrom = i
-                                                    selTo = i
-                                                    commenting = false
-                                                },
-                                            )
-                                            .padding(start = 8.dp, end = 14.dp)
-                                            .heightIn(min = 21.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
+                                                    pick(true)
+                                                })
+                                            .heightIn(min = 29.dp).padding(top = 4.dp, bottom = 4.dp, end = 14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Box(Modifier.width(3.dp).height(17.dp).background(if (selected) Pi.c.blue else Pi.c.bg.copy(alpha = 0f)))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text((i + 1).toString().padStart(gutterChars), style = Pi.t.mono.copy(color = if (selected) Pi.c.fg else Pi.c.fg3, fontSize = 11.sp), maxLines = 1, softWrap = false)
-                                        Spacer(Modifier.width(12.dp))
-                                        Text(styled, style = Pi.t.mono.copy(color = Pi.c.fg, fontSize = 12.sp), maxLines = 1, softWrap = false)
+                                        Spacer(Modifier.width(3.dp).height(20.dp).background(when {
+                                            matched -> Pi.c.warn
+                                            selected -> Pi.c.blue
+                                            else -> color
+                                        }))
+                                        Text((if (row.continuation) "·" else row.number.toString()).padStart(digits),
+                                            style = Pi.t.mono.copy(fontSize = 12.sp, lineHeight = 20.sp),
+                                            color = if (selected) Pi.c.blue else Pi.c.fg2, softWrap = false)
+                                        CodeText(styled, pan, Modifier.weight(1f))
                                     }
                                 }
-                                if (loaded.truncated) {
-                                    item("trunc") {
-                                        Text(stringResource(R.string.review_truncated), style = Pi.t.meta.copy(color = Pi.c.fg3), modifier = Modifier.padding(16.dp))
-                                    }
-                                }
-                                item("bottom") { Spacer(Modifier.height(24.dp)) }
+                                item { Spacer(Modifier.height(24.dp)) }
                             }
                         }
                     }
                 }
-            }
-
-            val from = selFrom
-            val to = selTo
-            AnimatedVisibility(
-                visible = canWrite && loaded != null && loaded.binary != true && from != null && to != null && lines.isNotEmpty(),
-                enter = fadeIn(tween(120)) + slideInVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) { it },
-                exit = fadeOut(tween(100)) + slideOutVertically(tween(120)) { it },
-            ) {
-                if (from != null && to != null && lines.isNotEmpty()) {
-                    val startLine = minOf(from, to).coerceIn(0, lines.lastIndex) + 1
-                    val endLine = maxOf(from, to).coerceIn(0, lines.lastIndex) + 1
-                    val rangeLabel = if (startLine == endLine) "$startLine" else "$startLine-$endLine"
-                    val refTarget = FileTarget(loaded!!.path, startLine, endLine)
-                    val focus = remember { FocusRequester() }
-                    LaunchedEffect(commenting) { if (commenting) runCatching { focus.requestFocus() } }
-
-                    Column {
-                        Hairline()
-                        if (!commenting) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(stringResource(R.string.review_lines, rangeLabel), style = Pi.t.secondary.copy(color = Pi.c.fg2))
-                                    Text(stringResource(R.string.review_extend_hint), style = Pi.t.meta.copy(color = Pi.c.fg3))
-                                }
-                                QuietButton(stringResource(R.string.cancel), color = Pi.c.fg3, onClick = ::clearSelection)
-                                QuietButton(stringResource(R.string.file_preview_cite), color = Pi.c.fg, onClick = {
-                                    onInsert(refTarget.mentionRef())
-                                    onDismiss()
-                                })
-                                QuietButton(stringResource(R.string.review_comment), color = Pi.c.blue, onClick = { commenting = true })
-                            }
-                        } else {
-                            Column(
-                                Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text("${loaded.path}:$rangeLabel", style = Pi.t.meta.copy(color = Pi.c.fg3), modifier = Modifier.padding(start = 4.dp))
-                                Box(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).background(Pi.c.surface).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                    if (commentDraft.isEmpty()) Text(stringResource(R.string.review_comment_hint), style = Pi.t.secondary.copy(color = Pi.c.fg3))
-                                    BasicTextField(
-                                        value = commentDraft,
-                                        onValueChange = { commentDraft = it },
-                                        textStyle = Pi.t.secondary.copy(color = Pi.c.fg),
-                                        cursorBrush = SolidColor(Pi.c.fg),
-                                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                                    )
-                                }
-                                Row(Modifier.align(Alignment.End)) {
-                                    QuietButton(stringResource(R.string.cancel), color = Pi.c.fg3, onClick = { commenting = false })
-                                    QuietButton(
-                                        stringResource(R.string.review_insert),
-                                        color = Pi.c.fg,
-                                        enabled = commentDraft.isNotBlank(),
-                                        onClick = {
-                                            val quoted = lines.subList(startLine - 1, endLine).take(12).joinToString("") { "\n  > $it" }
-                                            onInsert("- ${loaded.path}:$rangeLabel: ${commentDraft.trim()}$quoted")
-                                            onDismiss()
-                                        },
-                                    )
-                                }
-                            }
-                        }
+                if (range != null && source != null) {
+                    val start = range.first
+                    val end = range.last
+                    val label = if (start == end) "$start" else "$start-$end"
+                    if (!(small && reading.searching)) {
+                        ReaderSelectionBar(stringResource(R.string.review_lines, label),
+                            clear = { reading.selection = null },
+                            comment = if (canWrite) ({ book.commenting = true }) else null,
+                            cite = if (canWrite) ({ book.cite(FileTarget(path, start, end).mentionRef(), onInsert) }) else null,
+                            copy = { context.copyText(source.text(range)) })
+                    }
+                    if (canWrite && book.commenting) {
+                        val quote = remember(source, range) { source.quote(range) }
+                        LineNoteEditor("$name:$label", quote, "", book.draft, { book.draft = it },
+                            { book.commenting = false; book.draft = "" }, {
+                                val note = LineComment(path, start, end, label, quote, book.draft)
+                                book.cite(formatLineComments(listOf(note)), onInsert)
+                            }, R.string.reader_draft, canWrite)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MatchCounter(hits: List<Int>?, active: Int, go: (Int) -> Unit) {
+    if (hits == null) {
+        Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) { Spinner() }
+        return
+    }
+    val count = minOf(SourceText.MAX_HITS, hits.size)
+    val more = if (hits.size > count) "+" else ""
+    val label = if (count == 0) stringResource(R.string.reader_not_found) else "${active + 1}/$count$more"
+    Text(label, style = Pi.t.meta, color = Pi.c.fg2, modifier = Modifier.padding(horizontal = 8.dp), maxLines = 1)
+    if (count > 1) {
+        IconAction(PiIcons.ArrowUp, stringResource(R.string.reader_match_prev), { go((active + count - 1) % count) }, size = 17.dp)
+        IconAction(PiIcons.ArrowDown, stringResource(R.string.reader_match_next), { go((active + 1) % count) }, size = 17.dp)
     }
 }

@@ -43,7 +43,11 @@ class AppGraph(context: Context) {
     val prefs = UiPrefs(context.applicationContext)
     val stylusPrefs = StylusPrefs(context.applicationContext)
     val stylusBridge = StylusHardwareBridge(context.applicationContext, stylusPrefs)
-    val notifier = RunNotifier(context.applicationContext).also { repository.notifier = it }
-    val images = AttachmentStore(context.applicationContext, File(context.cacheDir, "attachments")) { path -> repository.downloadAttachment(path) }
-        .also { repository.attachmentStore = it }
+    val notifier = RunNotifier(context.applicationContext, scope, prefs).also { repository.notifier = it }
+    init {
+        repository.attachmentStore = AttachmentStore(
+            context.applicationContext, File(context.cacheDir, "attachments"),
+            active = { repository.active.value?.hostId }, fetch = repository::downloadAttachment,
+        )
+    }
 }

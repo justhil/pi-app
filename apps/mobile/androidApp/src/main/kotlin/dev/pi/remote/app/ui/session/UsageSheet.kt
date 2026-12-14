@@ -1,16 +1,17 @@
 package dev.pi.remote.app.ui.session
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -18,132 +19,105 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.pi.remote.R
 import dev.pi.remote.app.theme.Pi
+import dev.pi.remote.app.theme.PiIcons
+import dev.pi.remote.app.ui.Banner
 import dev.pi.remote.app.ui.Hairline
+import dev.pi.remote.app.ui.IconAction
 import dev.pi.remote.app.ui.PiSheet
+import dev.pi.remote.app.ui.QuietButton
 import dev.pi.remote.app.ui.Segmented
 import dev.pi.remote.app.ui.Spinner
+import dev.pi.remote.protocol.UsageDayRow
 import dev.pi.remote.protocol.UsageSummaryResult
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
+import kotlin.math.roundToInt
 
-private fun compactTokens(n: Long): String = when {
-    n >= 1_000_000L -> "%.1fM".format(n / 1_000_000.0)
-    n >= 1_000L -> "%.1fk".format(n / 1_000.0)
-    else -> n.toString()
+/** A different time range must never inherit the previous period's totals, even for one frame. */
+internal class UsagePeriods(initial: UsageSummaryResult?) {
+    private val periods = mutableStateMapOf<Int, UsageSummaryResult>()
+    init { if (initial?.days == 30) periods[30] = initial }
+
+    operator fun get(days: Int) = periods[days]
+    suspend fun request(days: Int, load: suspend (Int) -> Result<UsageSummaryResult>): Boolean {
+        val res = load(days).getOrNull()
+        coroutineContext.ensureActive()
+        if (res == null || res.days != days) return false
+        periods[days] = res
+        return true
+    }
 }
 
 @Composable
 fun UsageSheet(
+    host: String?,
+    connected: Boolean,
     load: suspend (Int) -> Result<UsageSummaryResult>,
     cached30d: UsageSummaryResult? = null,
     onDismiss: () -> Unit,
 ) {
-    var days by remember { mutableIntStateOf(30) }
-    var data by remember { mutableStateOf(cached30d) }
-    var loading by remember { mutableStateOf(cached30d == null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val maxH = (LocalConfiguration.current.screenHeightDp * 0.82f).dp
-
-    LaunchedEffect(days) {
-        loading = true
-        error = null
-        load(days)
-            .onSuccess { data = it }
-            .onFailure { error = it.message }
-        loading = false
+    var days by rememberSaveable(host) { mutableIntStateOf(30) }
+    var refresh by remember { mutableIntStateOf(0) }
+    val periods = remember(host) { UsagePeriods(cached30d) }
+    var loading by remember(host, days, refresh, connected) { mutableStateOf(connected) }
+    var failed by remember(host, days, refresh, connected) { mutableStateOf(!connected) }
+    LaunchedEffect(host, days, refresh, connected) {
+        if (connected) {
+            failed = !periods.request(days, load)
+            loading = false
+        }
     }
-
     PiSheet(onDismiss) {
-        Column(Modifier.padding(bottom = 18.dp).heightIn(max = maxH).verticalScroll(rememberScrollState())) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.usage_sheet_title), style = Pi.t.bodyMedium.copy(color = Pi.c.fg), modifier = Modifier.weight(1f))
-                if (loading) Spinner(Pi.c.fg3, 14.dp)
+        // Keep the range picker stationary while the next period is loading or empty.
+        Column(Modifier.fillMaxWidth().fillMaxHeight().padding(bottom = 14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp).heightIn(min = 48.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.usage_sheet_title), style = Pi.t.title, color = Pi.c.fg, modifier = Modifier.weight(1f))
+                if (loading) Spinner()
+                IconAction(PiIcons.Refresh, stringResource(R.string.reader_refresh), { refresh++ },
+                    enabled = connected && !loading, size = 18.dp)
             }
-            Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                Segmented(
-                    options = listOf(
-                        "7" to stringResource(R.string.usage_range_7d),
-                        "30" to stringResource(R.string.usage_range_30d),
-                        "0" to stringResource(R.string.usage_range_all),
-                    ),
-                    selected = days.toString(),
-                    onSelect = { days = it.toIntOrNull() ?: 30 },
-                    fill = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            val u = data
-            when {
-                u == null && loading -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { Spinner(Pi.c.fg3, 16.dp) }
-                u == null -> Text(error ?: stringResource(R.string.panel_context_none), style = Pi.t.secondary.copy(color = Pi.c.fg3), modifier = Modifier.padding(20.dp))
-                u.calls == 0 -> Text(stringResource(R.string.usage_empty), style = Pi.t.secondary.copy(color = Pi.c.fg3), modifier = Modifier.padding(20.dp))
-                else -> {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatCard(stringResource(R.string.panel_cost), "$${"%.2f".format(u.cost)}", "${u.calls} calls · ${u.sessions} chats", Modifier.weight(1f))
-                        val hitPct = u.cacheHitRate?.let { "${(it * 100).toInt()}%" } ?: "—"
-                        val perf = listOfNotNull(
-                            u.avgTtftMs?.let { "${"%.1f".format(it / 1000.0)}s TTFT" },
-                            u.genTps?.let { "${it.toInt()} tok/s" },
-                        ).joinToString(" · ").ifEmpty { "${compactTokens(u.cacheRead)} cached" }
-                        StatCard(stringResource(R.string.usage_cache_hit), hitPct, perf, Modifier.weight(1f))
-                    }
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatCard(stringResource(R.string.usage_tokens_in), compactTokens(u.input + u.cacheWrite), "cache +${compactTokens(u.cacheRead)}", Modifier.weight(1f))
-                        StatCard(stringResource(R.string.usage_tokens_out), compactTokens(u.output), "", Modifier.weight(1f))
-                    }
-
-                    if (u.byDay.size > 1) {
-                        val bars = u.byDay.takeLast(14)
-                        val maxCost = (bars.maxOfOrNull { it.cost } ?: 0.0).coerceAtLeast(0.0001)
-                        Text(stringResource(R.string.usage_daily), style = Pi.t.meta.copy(color = Pi.c.fg3), modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 6.dp))
-                        Row(
-                            Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.Bottom,
-                        ) {
-                            for (d in bars) {
-                                val ratio = (d.cost / maxCost).toFloat().coerceIn(0.06f, 1f)
-                                Box(
-                                    Modifier.weight(1f).height((48f * ratio).dp).clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                                        .background(if (d == bars.last()) Pi.c.blue else Pi.c.fg3.copy(alpha = 0.35f)),
-                                )
-                            }
+            Segmented(
+                listOf("7" to stringResource(R.string.usage_range_7d), "30" to stringResource(R.string.usage_range_30d),
+                    "0" to stringResource(R.string.usage_range_all)),
+                days.toString(), { days = it.toInt() },
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), fill = true,
+            )
+            key(days) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    val u = periods[days]
+                    if (failed) {
+                        val message = when {
+                            u != null -> R.string.usage_saved
+                            !connected -> R.string.usage_offline
+                            else -> R.string.usage_refresh_failed
                         }
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-                            Text(bars.first().day.takeLast(5), style = Pi.t.small.copy(color = Pi.c.fg3))
-                            Spacer(Modifier.weight(1f))
-                            Text(bars.last().day.takeLast(5), style = Pi.t.small.copy(color = Pi.c.fg3))
-                        }
+                        Banner(stringResource(message), if (connected) stringResource(R.string.conn_retry) else null) { refresh++ }
                     }
-
-                    if (u.byModel.isNotEmpty()) {
-                        Hairline(Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-                        Text(stringResource(R.string.usage_by_model), style = Pi.t.meta.copy(color = Pi.c.fg3), modifier = Modifier.padding(start = 20.dp, bottom = 6.dp))
-                        for (m in u.byModel.take(8)) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(m.model.substringAfter('/'), style = Pi.t.secondary.copy(color = Pi.c.fg), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${m.calls} calls · in ${compactTokens(m.input)} · out ${compactTokens(m.output)}", style = Pi.t.small.copy(color = Pi.c.fg3))
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Text("$${"%.2f".format(m.cost)}", style = Pi.t.mono.copy(color = Pi.c.fg))
-                            }
-                        }
+                    when {
+                        u == null -> Unit
+                        u.calls == 0 -> Text(stringResource(R.string.usage_empty), style = Pi.t.body,
+                            color = Pi.c.fg2, modifier = Modifier.padding(20.dp))
+                        else -> UsageDetails(u)
                     }
                 }
             }
@@ -152,13 +126,132 @@ fun UsageSheet(
 }
 
 @Composable
-private fun StatCard(label: String, value: String, sub: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier.clip(RoundedCornerShape(12.dp)).background(Pi.c.surface).padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(label, style = Pi.t.meta.copy(color = Pi.c.fg3))
-        Text(value, style = Pi.t.title.copy(color = Pi.c.fg), maxLines = 1)
-        if (sub.isNotEmpty()) Text(sub, style = Pi.t.small.copy(color = Pi.c.fg3), maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun UsageDetails(u: UsageSummaryResult) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            @Composable
+            fun Cost() {
+                Text(stringResource(R.string.panel_cost), style = Pi.t.secondary, color = Pi.c.fg2)
+                Text(formatCost(u.cost), style = Pi.t.title.copy(fontSize = 27.sp, lineHeight = 35.sp), color = Pi.c.fg)
+                Text(stringResource(R.string.usage_summary, u.calls, u.sessions), style = Pi.t.meta, color = Pi.c.fg2)
+            }
+            val percent = u.cacheHitRate?.let { "${(it * 100).roundToInt()}%" } ?: "—"
+            if (maxWidth.value < 270f * androidx.compose.ui.platform.LocalDensity.current.fontScale) {
+                Column { Cost(); StatLine(R.string.usage_cache_hit, percent) }
+            } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1.32f)) { Cost() }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Text(stringResource(R.string.usage_cache_hit), style = Pi.t.secondary, color = Pi.c.fg2)
+                    Text(percent, style = Pi.t.title.copy(fontSize = 23.sp, lineHeight = 32.sp), color = Pi.c.fg)
+                    Box(Modifier.fillMaxWidth(.7f).padding(vertical = 6.dp).height(5.dp)
+                        .clip(RoundedCornerShape(4.dp)).background(Pi.c.surface)) {
+                        Box(Modifier.fillMaxWidth(u.cacheHitRate?.toFloat()?.coerceIn(0f, 1f) ?: 0f)
+                            .height(5.dp).background(Pi.c.blue))
+                    }
+                }
+            }
+        }
+        if (u.byDay.isNotEmpty()) {
+            Hairline()
+            UsageDays(u.days, u.byDay)
+        }
+        Hairline()
+        Text(stringResource(R.string.usage_performance), style = Pi.t.bodyMedium, color = Pi.c.fg)
+        Column {
+            StatLine(R.string.usage_tokens_in, formatTokens(u.input))
+            StatLine(R.string.usage_tokens_out, formatTokens(u.output))
+            StatLine(R.string.usage_reads, formatTokens(u.cacheRead))
+            StatLine(R.string.usage_writes, formatTokens(u.cacheWrite))
+            u.avgTtftMs?.let { StatLine(R.string.usage_first, stringResource(R.string.usage_duration, "%.2f".format(it / 1000.0))) }
+            u.genTps?.let { StatLine(R.string.usage_throughput, stringResource(R.string.usage_speed, "%.1f".format(it))) }
+        }
+        if (u.byModel.isNotEmpty()) {
+            Hairline()
+            Text(stringResource(R.string.usage_by_model), style = Pi.t.bodyMedium, color = Pi.c.fg)
+            var expanded by rememberSaveable { mutableStateOf(false) }
+            val max = u.byModel.maxOf { it.cost }
+            for (model in if (expanded) u.byModel else u.byModel.take(5)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(model.model, style = Pi.t.secondary, color = Pi.c.fg, modifier = Modifier.weight(1f))
+                        Text(formatCost(model.cost), style = Pi.t.secondary, color = Pi.c.fg)
+                    }
+                    Text(stringResource(R.string.usage_models, model.calls, formatTokens(model.input), formatTokens(model.output)),
+                        style = Pi.t.meta, color = Pi.c.fg2)
+                    if (max > 0) Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(3.dp)).background(Pi.c.surface)) {
+                        Box(Modifier.fillMaxWidth((model.cost / max).toFloat().coerceIn(0f, 1f)).height(4.dp)
+                            .background(Pi.c.blue.copy(alpha = .78f)))
+                    }
+                }
+            }
+            if (u.byModel.size > 5) QuietButton(
+                if (expanded) stringResource(R.string.usage_less_models)
+                else stringResource(R.string.usage_all_models, u.byModel.size), { expanded = !expanded }, color = Pi.c.blue,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatLine(title: Int, value: String) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(title), style = Pi.t.secondary, color = Pi.c.fg2, modifier = Modifier.weight(1f))
+        Text(value, style = Pi.t.secondary, color = Pi.c.fg, textAlign = TextAlign.End)
+    }
+}
+
+@Composable
+private fun UsageDays(period: Int, rows: List<UsageDayRow>) {
+    val bars = remember(rows) { rows.sortedBy { it.day }.takeLast(31) }
+    var chosen by rememberSaveable(period) { mutableStateOf<String?>(null) }
+    val index = bars.indexOfFirst { it.day == chosen }.takeIf { it >= 0 } ?: bars.lastIndex
+    val current = bars[index]
+    val label = stringResource(R.string.usage_meter, current.day, formatCost(current.cost), current.calls)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.usage_daily), style = Pi.t.bodyMedium, color = Pi.c.fg, modifier = Modifier.weight(1f))
+            if ((period == 0 || period > bars.size) && bars.size > 1) {
+                Text(stringResource(R.string.usage_latest_days, bars.size), style = Pi.t.meta, color = Pi.c.fg2)
+            }
+        }
+        if (bars.size > 1) {
+            val max = bars.maxOf { it.cost }.coerceAtLeast(.000001)
+            Row(
+                Modifier.fillMaxWidth().height(72.dp).semantics { contentDescription = label }.pointerInput(bars) {
+                    detectTapGestures { tap ->
+                        val i = (tap.x / size.width.coerceAtLeast(1) * bars.size).toInt().coerceIn(bars.indices)
+                        chosen = bars[i].day
+                    }
+                }, verticalAlignment = Alignment.Bottom,
+            ) {
+                for ((i, day) in bars.withIndex()) {
+                    val ratio = (day.cost / max).coerceIn(0.0, 1.0).toFloat()
+                    val fill = if (i == index) Pi.c.blue else Pi.c.blue.copy(alpha = .31f)
+                    val h = (68f * ratio).coerceAtLeast(if (i == index) 4f else if (day.cost > 0) 2f else 1f)
+                    Box(Modifier.weight(1f).padding(horizontal = if (bars.size > 14) 1.dp else 3.dp).height(h.dp)
+                        .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)).background(fill))
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(bars.first().day.takeLast(5), style = Pi.t.meta, color = Pi.c.fg2)
+                Text(bars.last().day.takeLast(5), style = Pi.t.meta, color = Pi.c.fg2)
+            }
+        }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Pi.c.surface).padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (bars.size > 1) IconAction(PiIcons.ChevronLeft, stringResource(R.string.usage_previous),
+                { bars.getOrNull(index - 1)?.let { chosen = it.day } }, enabled = index > 0)
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("${current.day}   ${formatCost(current.cost)}", textAlign = TextAlign.Center, style = Pi.t.secondary, color = Pi.c.fg)
+                Text(stringResource(R.string.usage_calls, current.calls, formatTokens(current.tokens)),
+                    textAlign = TextAlign.Center,
+                    style = Pi.t.meta, color = Pi.c.fg2)
+            }
+            if (bars.size > 1) IconAction(PiIcons.ChevronRight, stringResource(R.string.usage_next),
+                { bars.getOrNull(index + 1)?.let { chosen = it.day } }, enabled = index < bars.lastIndex)
+        }
     }
 }

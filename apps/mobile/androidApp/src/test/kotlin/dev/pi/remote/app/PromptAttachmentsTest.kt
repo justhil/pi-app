@@ -19,6 +19,13 @@ class PromptAttachmentsTest {
         assertEquals(listOf(PromptAttachments.Ref("image.png", true, "C:\\u\\pi-clipboard-0d9f4c2e-1b2a-4c3d-9e8f-001122334455.png")), refs)
     }
 
+    @Test fun filenamesMentionedInProseAndRemoteUrlsRemainText() {
+        for (text in listOf("  解释 pi-clipboard-photo.jpg 的作用。\n", "https://example.com/pi-clipboard-note.md",
+            "查看 `/d/pi-clipboard-deadbeef-data.pdf`", "a".repeat(90000) + " pi-clipboard-image.png")) {
+            assertEquals(text to emptyList<PromptAttachments.Ref>(), PromptAttachments.split(text))
+        }
+    }
+
     @Test fun plainTextUntouched() {
         assertEquals("no refs" to emptyList<PromptAttachments.Ref>(), PromptAttachments.split("no refs"))
     }

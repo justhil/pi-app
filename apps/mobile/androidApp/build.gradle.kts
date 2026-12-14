@@ -25,6 +25,7 @@ android {
         applicationId = "dev.pi.remote"
         minSdk = 28
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = appVersionCode
         versionName = appVersion
         // Release ships arm64 only; `-Ppi.abis=x86_64` builds an emulator-testable variant.
@@ -112,6 +113,9 @@ dependencies {
         exclude(group = "com.github.jitpack")
     }
     debugImplementation(libs.compose.ui.tooling)
+
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

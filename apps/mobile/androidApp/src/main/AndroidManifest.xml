@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -23,7 +24,7 @@
         android:theme="@style/Theme.PiRemote">
         <!-- Keeps the connection while runs finish in the background (see RunNotifier). -->
         <service android:name=".app.data.KeepAliveService" android:exported="false" android:foregroundServiceType="dataSync" />
-        <receiver android:name=".app.widget.PiRemoteWidget" android:exported="true" android:label="@string/widget_title">
+        <receiver android:name=".app.widget.PiRemoteWidget" android:exported="false" android:label="@string/widget_title">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

@@ -1,5 +1,10 @@
 package dev.pi.remote.net
 
+import dev.pi.remote.canvas.CanvasBoardReducer
+import dev.pi.remote.protocol.CanvasBoardBg
+import dev.pi.remote.protocol.CanvasBoardSnapshot
+import dev.pi.remote.protocol.CanvasEdgeWire
+import dev.pi.remote.protocol.CanvasNodeWire
 import dev.pi.remote.protocol.CanvasPatchBody
 import dev.pi.remote.protocol.CanvasStroke
 import kotlin.test.Test
@@ -43,6 +48,50 @@ class LinkQualityEngineTest {
         assertEquals(LinkTier.TURBO, engine.snapshot.tier)
         assertTrue(engine.snapshot.tier.allowEphemeral)
         assertEquals(256 * 1024, engine.snapshot.tier.chunkBytes)
+    }
+
+    @Test
+    fun batchingKeepsReinsertedInkInPaintOrder() {
+        val random = kotlin.random.Random(0x5702)
+        val ink = (0..7).map { i -> CanvasStroke("s$i", "pen", "ink", 3.0,
+            author = if (i % 3 == 0) "ai" else "user", points = listOf(listOf(i.toDouble(), 0.0, 0.5))) }
+        val base = CanvasBoardSnapshot("b", "B", source = "user", pinned = false, layout = "free",
+            nodes = emptyList(), edges = emptyList(), strokes = ink.take(3), updatedAt = 1L)
+        repeat(200) { i ->
+            val commands = if (i == 0) listOf(CanvasPatchBody(removeStrokeIds = listOf("s0")),
+                CanvasPatchBody(upsertStrokes = listOf(ink.first()))) else List(random.nextInt(2, 65)) {
+                val s = ink.random(random)
+                when (random.nextInt(10)) {
+                    0 -> CanvasPatchBody(clearAuthorStrokes = listOf("ai", "user", "all").random(random))
+                    1 -> CanvasPatchBody(replaceStrokes = ink.shuffled(random).take(random.nextInt(6)))
+                    in 2..4 -> CanvasPatchBody(removeStrokeIds = listOf(s.id))
+                    else -> CanvasPatchBody(upsertStrokes = listOf(s.copy(size = random.nextDouble(1.0, 18.0))))
+                }
+            }
+            val expected = commands.fold(base) { board, p -> CanvasBoardReducer.applyPatch(board, p) }
+            val batched = CanvasBoardReducer.applyPatch(base, assertNotNull(CanvasPatchCoalescer.merge(commands)))
+            assertEquals(expected.strokes.map { it.id }, batched.strokes.map { it.id }, "case $i")
+            assertEquals(expected, batched, "case $i")
+        }
+    }
+
+    @Test
+    fun batchingPreservesNodeRemovalSideEffectsAndPartialBackgroundEdits() {
+        val a = CanvasNodeWire("a", "note", 0, 0, 80, 80)
+        val b = a.copy(id = "b")
+        val edge = CanvasEdgeWire("e", a.id, b.id)
+        val base = CanvasBoardSnapshot("b", "B", source = "user", pinned = false, layout = "free",
+            nodes = listOf(a, b), edges = listOf(edge), strokes = emptyList(), updatedAt = 1L)
+        for (node in base.nodes) {
+            val commands = listOf(
+                CanvasPatchBody(upsertEdges = listOf(edge.copy(id = "new"))),
+                CanvasPatchBody(removeNodeIds = listOf(node.id), background = CanvasBoardBg(pattern = "grid")),
+                CanvasPatchBody(upsertNodes = listOf(node), background = CanvasBoardBg(tone = "paper")),
+            )
+            val batch = assertNotNull(CanvasPatchCoalescer.merge(commands))
+            val expected = commands.fold(base) { board, p -> CanvasBoardReducer.applyPatch(board, p) }
+            assertEquals(expected, CanvasBoardReducer.applyPatch(base, batch))
+        }
     }
 
     @Test

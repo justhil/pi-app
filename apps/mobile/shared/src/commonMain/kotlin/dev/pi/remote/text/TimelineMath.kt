@@ -78,6 +78,7 @@ private object Math {
 fun formatDuration(ms: Long): String {
     val s = max(0L, ms / 1000)
     return when {
+        ms in 1L..999L -> "<1s"
         s < 60 -> "${s}s"
         s < 3600 -> "${s / 60}m ${(s % 60).toString().padStart(2, '0')}s"
         else -> "${s / 3600}h ${((s % 3600) / 60).toString().padStart(2, '0')}m"

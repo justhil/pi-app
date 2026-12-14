@@ -5,9 +5,9 @@ import android.icu.text.NumberFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -30,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -58,13 +62,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.pi.remote.R
 import dev.pi.remote.app.theme.Pi
+import dev.pi.remote.app.theme.PiIcons
+import dev.pi.remote.app.ui.IconAction
 import dev.pi.remote.app.ui.BlockCard
-import dev.pi.remote.app.ui.Hairline
-import dev.pi.remote.app.ui.Segmented
 import dev.pi.remote.text.ChartMath
 import kotlinx.serialization.json.JsonObject
 import java.util.Locale
@@ -85,12 +90,12 @@ import kotlin.math.sin
  * pixels are used as dp; hover becomes tap or horizontal drag.
  */
 
-private val LIGHT = listOf(0xFF5B6FD8, 0xFF14A085, 0xFFEC8A3A, 0xFFD8547B, 0xFF8A6BD4, 0xFF2F9DD6, 0xFFB3981F, 0xFF6C7A90)
-private val DARK = listOf(0xFF8B9CF4, 0xFF3CC9A7, 0xFFF3A35F, 0xFFEE7B9B, 0xFFAB93EE, 0xFF5CBCEC, 0xFFD6BD4F, 0xFF98A6BB)
+private val LIGHT = listOf(0xFF5B6FD8, 0xFF14A085, 0xFFEC8A3A, 0xFFD8547B, 0xFF8A6BD4, 0xFF2F9DD6, 0xFFB3981F, 0xFF6C7A90, 0xFF408753, 0xFFB15132, 0xFFA352BA, 0xFF267C95)
+private val DARK = listOf(0xFF8B9CF4, 0xFF3CC9A7, 0xFFF3A35F, 0xFFEE7B9B, 0xFFAB93EE, 0xFF5CBCEC, 0xFFD6BD4F, 0xFF98A6BB, 0xFF93D277, 0xFFFC856A, 0xFFDE91EB, 0xFF70DDE8)
 
-/** Desktop `--uib-c1…8` (light / dark). */
+/** Desktop `--uib-c1…8` plus distinct colours through the 12th series. */
 @Composable
-fun uibColor(i: Int): Color = Color((if (Pi.c.dark) DARK else LIGHT)[((i % 8) + 8) % 8])
+fun uibColor(i: Int): Color = Color((if (Pi.c.dark) DARK else LIGHT)[((i % LIGHT.size) + LIGHT.size) % LIGHT.size])
 
 private val compact: CompactDecimalFormat by lazy {
     CompactDecimalFormat.getInstance(Locale.getDefault(), CompactDecimalFormat.CompactStyle.SHORT).apply { maximumFractionDigits = 1 }
@@ -110,345 +115,346 @@ fun formatFull(v: Double, unit: String?): String {
     }
 }
 
-private class ChartSeries(val name: String, val data: List<Double?>, val type: String?, val right: Boolean, val index: Int)
-
-private fun seriesType(s: ChartSeries, chartType: String) = s.type ?: if (chartType == "bar" || chartType == "area") chartType else "line"
-
 private const val CHAR_W = 6.4f
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChartBlock(props: JsonObject) {
-    val type = props.str("type") ?: "bar"
-    val x = props.strings("x").take(500)
-    val series = remember(props) {
-        props.objs("series").take(12).mapIndexed { i, s ->
-            ChartSeries(s.str("name").orEmpty(), s.arr("data").take(500).map { it.asNumber() }, s.str("type")?.takeIf { it in setOf("line", "bar", "area") }, s.str("axis") == "right", i)
-        }
+    val report = remember(props) { ReportChart(props) }
+    val type = report.kind
+    val series = report.series
+    if (props.arr("x").size > 500 || props.arr("series").size > 12 ||
+        props.objs("series").any { it.arr("data").size > 500 }) {
+        Fallback(stringResource(R.string.report_limit), props.toString())
+        return
     }
-    if (series.isEmpty()) return
-    var view by remember { mutableStateOf("chart") }
-    var hidden by remember(props) { mutableStateOf(setOf<String>()) }
-    val unit = props.str("unit")
-    val rightUnit = props.str("rightUnit")
+    if (series.isEmpty() || report.length == 0) {
+        Fallback(stringResource(R.string.piui_invalid), props.toString())
+        return
+    }
+    var hidden by rememberSaveable(props) { mutableStateOf(0) }
+    val visible = remember(report, hidden) { report.visible(hidden) }
     val pie = type == "pie" || type == "donut"
-    val visible = series.filter { it.name !in hidden }.ifEmpty { series }
+    val stages = type == "funnel" || type == "radial"
     BlockCard {
         Column {
-            BlockHeader(props.str("title")) {
-                Segmented(listOf("chart" to stringResource(R.string.piui_chart), "data" to stringResource(R.string.piui_data)), view, { view = it })
-            }
-            if (view == "data") {
-                ChartTable(x, series, unit)
-                return@Column
-            }
-            if (!pie && series.size > 1) {
-                FlowRow(Modifier.padding(start = 6.dp, end = 12.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            ReportGrid(remember(report) { report.table() },
+                props.str("title") ?: stringResource(R.string.piui_chart), fromChart = true)
+            if (!pie && !stages && (series.size > 1 || !series.first().unit.isNullOrBlank())) {
+                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     series.forEach { s ->
-                        val off = s.name in hidden
+                        val on = s in visible
+                        val toggle = if (series.size == 1) Modifier else Modifier.toggleable(
+                            value = on, enabled = !on || visible.size > 1, role = Role.Checkbox,
+                        ) { hidden = report.toggle(hidden, s.index) }
                         Row(
-                            Modifier.heightIn(min = 30.dp).clip(RoundedCornerShape(6.dp)).clickable(role = Role.Checkbox) {
-                                hidden = if (off) hidden - s.name else hidden + s.name
-                            }.padding(horizontal = 7.dp).alpha(if (off) 0.45f else 1f),
+                            Modifier.heightIn(min = if (series.size == 1) 32.dp else 48.dp)
+                                .clip(RoundedCornerShape(8.dp)).then(toggle).padding(horizontal = 7.dp).alpha(if (on) 1f else 0.55f),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(if (off) 6.dp else 8.dp).clip(RoundedCornerShape(2.5.dp)).background(uibColor(s.index)))
+                            Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(if (on) uibColor(s.index) else Pi.c.fg3))
                             Spacer(Modifier.width(6.dp))
-                            Text(s.name, style = Pi.t.meta.copy(color = Pi.c.fg))
+                            val name = if (series.any { it.right } && series.any { !it.right }) {
+                                if (s.right) "${s.label()} →" else "← ${s.label()}"
+                            } else s.label()
+                            Text(name, style = Pi.t.meta, color = Pi.c.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
-            val desc = series.joinToString("; ") { s -> "${s.name}: " + s.data.mapIndexed { i, v -> "${x.getOrNull(i) ?: i + 1} ${v?.let { formatFull(it, if (s.right) rightUnit ?: unit else unit) } ?: "-"}" }.joinToString(", ") }
-            Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp).semantics { contentDescription = desc }) {
+            val desc = stringResource(R.string.report_chart_summary, visible.size, report.length)
+            Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp)
+                .semantics { contentDescription = desc }) {
                 when {
-                    pie -> PieChart(type == "donut", x, series, unit)
-                    type == "horizontal-bar" -> HorizontalBarChart(x, visible, props.bool("stacked") == true, unit)
-                    else -> CartesianChart(type, x, visible, props.bool("stacked") == true, unit, rightUnit, (props.num("height") ?: 220.0).roundToInt().coerceIn(160, 420))
+                    pie -> PieChart(type == "donut", report.x, series, report.unit)
+                    stages -> StagesChart(report, type == "radial")
+                    type == "radar" -> RadarChart(report, visible)
+                    type == "horizontal-bar" -> HorizontalBars(report.x, visible, report.stacked)
+                    type == "scatter" || type == "bar" || type == "area" || type == "line" -> CartesianChart(type, report.x, visible, report.stacked,
+                        (props.num("height") ?: 220.0).roundToInt().coerceIn(160, 420))
+                    else -> Text(stringResource(R.string.piui_unsupported, type), style = Pi.t.secondary, color = Pi.c.fg2)
                 }
             }
         }
     }
 }
 
-@Composable
-private fun ChartTable(x: List<String>, series: List<ChartSeries>, unit: String?) {
-    val n = max(x.size, series.maxOf { it.data.size })
-    Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Row(Modifier.padding(vertical = 6.dp)) {
-            Text("", modifier = Modifier.width(72.dp))
-            series.forEach { Text(it.name, style = Pi.t.meta.copy(color = Pi.c.fg3), textAlign = TextAlign.End, modifier = Modifier.width(96.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        }
-        Hairline()
-        for (i in 0 until n) {
-            Row(Modifier.padding(vertical = 7.dp)) {
-                Text(x.getOrNull(i) ?: "${i + 1}", style = Pi.t.secondary.copy(color = Pi.c.fg), modifier = Modifier.width(72.dp), maxLines = 1)
-                series.forEach { s -> Text(s.data.getOrNull(i)?.let { formatFull(it, unit) } ?: "–", style = Pi.t.secondary.copy(color = Pi.c.fg), textAlign = TextAlign.End, modifier = Modifier.width(96.dp)) }
-            }
-            Hairline()
-        }
-    }
-}
-
-private fun DrawScope.text(tm: TextMeasurer, s: String, x: Float, y: Float, style: TextStyle, align: TextAlign = TextAlign.Start) {
-    val l = tm.measure(s, style)
+internal fun DrawScope.text(
+    tm: TextMeasurer, s: String, x: Float, y: Float, style: TextStyle, align: TextAlign = TextAlign.Start,
+    limit: Float = size.width,
+) {
+    val layout = tm.measure(s.take(160), style, overflow = TextOverflow.Ellipsis, maxLines = 1, softWrap = false,
+        constraints = Constraints(maxWidth = limit.toInt().coerceIn(1, 8192)))
     val dx = when (align) {
-        TextAlign.Center -> -l.size.width / 2f
-        TextAlign.End -> -l.size.width.toFloat()
+        TextAlign.Center -> -layout.size.width / 2f
+        TextAlign.End -> -layout.size.width.toFloat()
         else -> 0f
     }
-    drawText(l, topLeft = Offset(x + dx, y - l.size.height / 2f))
+    drawText(layout, topLeft = Offset((x + dx).coerceIn(0f, (size.width - layout.size.width).coerceAtLeast(0f)),
+        (y - layout.size.height / 2f).coerceIn(0f, (size.height - layout.size.height).coerceAtLeast(0f))))
 }
 
 private val gridDash = PathEffect.dashPathEffect(floatArrayOf(2f * 2.6f, 3f * 2.6f))
 
-/** Tooltip box: head line + one row per series (colour dot, name, value). */
-private fun DrawScope.tooltip(tm: TextMeasurer, anchorX: Float, top: Float, maxX: Float, head: String, rows: List<Triple<Color, String, String>>, bg: Color, line: Color, fg: Color, fg2: Color) {
-    val headL = tm.measure(head, TextStyle(fontSize = 11.sp, color = fg2))
-    val rowLs = rows.map { (_, l, v) -> tm.measure(l, TextStyle(fontSize = 11.5.sp, color = fg2)) to tm.measure(v, TextStyle(fontSize = 11.5.sp, color = fg, fontWeight = FontWeight.Medium)) }
-    val pad = 8.dp.toPx()
-    val dot = 7.dp.toPx()
-    val gap = 6.dp.toPx()
-    val rowH = rowLs.maxOfOrNull { max(it.first.size.height, it.second.size.height) }?.toFloat() ?: 0f
-    val w = max(headL.size.width.toFloat(), rowLs.maxOfOrNull { dot + gap + it.first.size.width + 14.dp.toPx() + it.second.size.width } ?: 0f) + pad * 2
-    val h = headL.size.height + rowH * rowLs.size + pad * 2 + 2.dp.toPx()
-    val flip = anchorX + 12.dp.toPx() + w > maxX
-    val bx = if (flip) anchorX - 12.dp.toPx() - w else anchorX + 12.dp.toPx()
-    drawRoundRect(bg, Offset(bx, top), Size(w, h), CornerRadius(8.dp.toPx()))
-    drawRoundRect(line, Offset(bx, top), Size(w, h), CornerRadius(8.dp.toPx()), style = Stroke(1.dp.toPx()))
-    drawText(headL, topLeft = Offset(bx + pad, top + pad))
-    var y = top + pad + headL.size.height + 2.dp.toPx()
-    rows.forEachIndexed { i, (c, _, _) ->
-        val (l, v) = rowLs[i]
-        drawCircle(c, dot / 2, Offset(bx + pad + dot / 2, y + rowH / 2))
-        drawText(l, topLeft = Offset(bx + pad + dot + gap, y + (rowH - l.size.height) / 2))
-        drawText(v, topLeft = Offset(bx + w - pad - v.size.width, y + (rowH - v.size.height) / 2))
-        y += rowH
+/** A stable readout below the plot keeps values visible under a finger, even with large fonts. */
+@Composable
+internal fun ChartReadout(label: String, row: Int, visible: List<ChartSeries>) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = Pi.t.meta, color = Pi.c.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 156.dp))
+        visible.forEach { series ->
+            val value = series.value(row).ifEmpty { "–" }
+            val color = uibColor(series.index)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.semantics { contentDescription = "${series.name} $value" }) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+                Text(value, style = Pi.t.secondary, color = Pi.c.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 210.dp))
+            }
+        }
     }
 }
 
-// ── line / area / bar / scatter (+ mixed, stacked, dual axis) ──
-
 @Composable
-private fun CartesianChart(chartType: String, x: List<String>, visible: List<ChartSeries>, stacked: Boolean, unit: String?, rightUnit: String?, heightDp: Int) {
+private fun CartesianChart(chartType: String, x: List<String>, visible: List<ChartSeries>, stacked: Boolean, heightDp: Int) {
     val tm = rememberTextMeasurer()
     val c = Pi.c
+    val font = LocalDensity.current.fontScale.coerceIn(1f, 2f)
     val axis = TextStyle(fontSize = 10.5.sp, color = c.fg2)
     val colors = (0 until 12).map { uibColor(it) }
-    var hover by remember(visible, x) { mutableStateOf<Int?>(null) }
-    val scatter = chartType == "scatter"
     val count = max(1, max(x.size, visible.maxOf { it.data.size }))
-    val labels = List(count) { x.getOrNull(it) ?: "${it + 1}" }
-    val typeOf = { s: ChartSeries -> seriesType(s, chartType) }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val widthDp = maxWidth.value
-        val L = remember(visible, stacked, chartType, widthDp, heightDp, labels) {
-            fun groupScale(group: List<ChartSeries>): ChartMath.NiceScale? {
-                if (group.isEmpty()) return null
-                val includeZero = group.any { typeOf(it) != "line" }
-                val stackable = stacked && group.any { typeOf(it) != "line" }
-                val st = group.filter { stackable && typeOf(it) != "line" }
-                val loose = group.filter { it !in st }
-                val (a0, a1) = if (st.isNotEmpty()) ChartMath.seriesExtent(st.map { it.data }, true, true) else Double.POSITIVE_INFINITY to Double.NEGATIVE_INFINITY
-                val (b0, b1) = if (loose.isNotEmpty()) ChartMath.seriesExtent(loose.map { it.data }, false, includeZero) else Double.POSITIVE_INFINITY to Double.NEGATIVE_INFINITY
-                return ChartMath.niceScale(min(a0, b0), max(a1, b1), max(3, (heightDp / 48.0).roundToInt()))
-            }
-            val leftScale = groupScale(visible.filter { !it.right }) ?: ChartMath.niceScale(0.0, 1.0)
-            val rightScale = groupScale(visible.filter { it.right })
-            fun tickW(t: List<Double>) = t.maxOf { formatCompact(it).length } * CHAR_W + 12
-            val ml = max(30f, tickW(leftScale.ticks))
-            val mr = rightScale?.let { max(30f, tickW(it.ticks)) } ?: 14f
-            val plotW = max(40f, widthDp - ml - mr)
-            object {
-                val leftScale = leftScale
-                val rightScale = rightScale
-                val ml = ml
-                val mr = mr
-                val plotW = plotW
-                val scatterX = if (scatter) labels.mapIndexed { i, l -> l.toDoubleOrNull() ?: i.toDouble() } else emptyList()
-                val xs = if (scatter) ChartMath.niceScale(scatterX.min(), scatterX.max(), max(3, (plotW / 90).roundToInt())) else null
-                val step = if (scatter) 1 else ChartMath.labelStep(labels, plotW.toDouble())
-            }
-        }
-        val hasBars = visible.any { typeOf(it) == "bar" }
-        Canvas(
-            Modifier.fillMaxWidth().height(heightDp.dp)
-                .pointerInput(L, hasBars, count) {
-                    fun index(px: Float): Int {
-                        val off = px / density - L.ml
-                        val band = L.plotW / count
-                        val i = if (hasBars || count == 1) (off / band).toInt() else ((off - 6) / max(1f, L.plotW - 12) * (count - 1)).roundToInt()
-                        return i.coerceIn(0, count - 1)
+    val labels = remember(count, x) { List(count) { x.getOrNull(it) ?: "${it + 1}" } }
+    val layout = remember(visible, chartType, stacked) { SeriesLayout(chartType, visible, stacked) }
+    val scatter = chartType == "scatter"
+    var selected by rememberSaveable(visible, x) { mutableStateOf<Int?>(null) }
+    val hover = selected?.takeIf { it in labels.indices }
+    val hasBars = layout.bars.isNotEmpty()
+    Column(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = maxWidth.value
+            val geometry = remember(layout, width, heightDp, labels, font) {
+                val ticks = max(2, (heightDp / (46f * font)).roundToInt())
+                val right = layout.scale(true, ticks)
+                val left = layout.scale(false, ticks) ?: right ?: ChartMath.niceScale(0.0, 1.0)
+                val secondary = right?.takeUnless { it === left }
+                fun tickW(t: List<Double>) = (t.maxOf { formatCompact(it).length } * CHAR_W * font + 10)
+                    .coerceIn(25f, max(25f, width * .29f))
+                val ml = tickW(left.ticks)
+                val mr = secondary?.let { tickW(it.ticks) } ?: 10f
+                val plotW = max(1f, width - ml - mr)
+                val top = 11f * font
+                val bottom = max(top + 1f, heightDp - 24f * font)
+                val yLeft = ChartMath.linear(left.min, left.max, bottom.toDouble(), top.toDouble())
+                val yRight = secondary?.let { ChartMath.linear(it.min, it.max, bottom.toDouble(), top.toDouble()) } ?: yLeft
+                val scatterX = if (scatter) labels.mapIndexed { i, label ->
+                    label.toDoubleOrNull()?.takeIf { it.isFinite() } ?: i.toDouble()
+                } else emptyList()
+                val xs = if (scatter) ChartMath.niceScale(scatterX.min(), scatterX.max(), max(2, (plotW / (80 * font)).toInt())) else null
+                val sx = xs?.let { ChartMath.linear(it.min, it.max, ml.toDouble(), (ml + plotW).toDouble()) }
+                val band = plotW / count
+                val step = ChartMath.labelStep(labels, plotW.toDouble(), CHAR_W * font.toDouble())
+                object {
+                    val l = left
+                    val r = secondary
+                    val scatterScale = xs
+                    val labelStep = step
+                    val start = ml
+                    val end = ml + plotW
+                    val bandWidth = band
+                    val y0 = top
+                    val y1 = bottom
+                    fun scatterPos(v: Double) = sx?.invoke(v)?.toFloat() ?: 0f
+                    fun x(i: Int) = when {
+                        scatter -> scatterPos(scatterX[i])
+                        hasBars || count == 1 -> ml + band * (i + .5f)
+                        else -> ml + 6 + (plotW - 12) * i / (count - 1)
                     }
-                    detectTapGestures { p -> if (!scatter) hover = index(p.x).let { if (it == hover) null else it } }
+                    fun y(right: Boolean, v: Double) = (if (right) yRight else yLeft)(v).toFloat()
+                    fun nearest(px: Float, py: Float): Int {
+                        if (!scatter) {
+                            val idx = if (hasBars || count == 1) ((px - ml) / band).toInt()
+                            else ((px - ml - 6) / max(1f, plotW - 12) * (count - 1)).roundToInt()
+                            return idx.coerceIn(0, count - 1)
+                        }
+                        var best = Float.POSITIVE_INFINITY
+                        var index = 0
+                        for (s in visible) for (i in s.data.indices) {
+                            val v = s.data[i] ?: continue
+                            val dx = px - x(i)
+                            val dy = py - y(s.right, v)
+                            val d = dx * dx + dy * dy
+                            if (d < best) { best = d; index = i }
+                        }
+                        return index
+                    }
                 }
-                .pointerInput(L, hasBars, count) {
-                    detectHorizontalDragGestures(onDragEnd = {}) { change, _ ->
-                        if (scatter) return@detectHorizontalDragGestures
-                        val off = change.position.x / density - L.ml
-                        val band = L.plotW / count
-                        val i = if (hasBars || count == 1) (off / band).toInt() else ((off - 6) / max(1f, L.plotW - 12) * (count - 1)).roundToInt()
-                        hover = i.coerceIn(0, count - 1)
+            }
+            Canvas(Modifier.fillMaxWidth().height(heightDp.dp)
+                .pointerInput(geometry) {
+                    detectTapGestures { p ->
+                        selected = geometry.nearest(p.x / density, p.y / density).takeUnless { it == selected }
+                    }
+                }
+                .pointerInput(geometry) {
+                    detectHorizontalDragGestures { change, _ ->
+                        selected = geometry.nearest(change.position.x / density, change.position.y / density)
                         change.consume()
                     }
-                },
-        ) {
-            val u = density
-            val top = 10f * u
-            val plotH = size.height - (10f + 24f) * u
-            val ml = L.ml * u
-            val plotW = L.plotW * u
-            val band = plotW / count
-            val yLeft = ChartMath.linear(L.leftScale.min, L.leftScale.max, (top + plotH).toDouble(), top.toDouble())
-            val yRight = L.rightScale?.let { ChartMath.linear(it.min, it.max, (top + plotH).toDouble(), top.toDouble()) } ?: yLeft
-            val xOf: (Int) -> Float = when {
-                scatter -> { i -> ChartMath.linear(L.xs!!.min, L.xs.max, ml.toDouble(), (ml + plotW).toDouble())(L.scatterX[i]).toFloat() }
-                hasBars || count == 1 -> { i -> ml + band * (i + 0.5f) }
-                else -> { i -> ml + 6 * u + (plotW - 12 * u) * i / (count - 1) }
-            }
-            val yFor = { s: ChartSeries -> if (s.right) yRight else yLeft }
-
-            for (t in L.leftScale.ticks) {
-                val y = yLeft(t).toFloat()
-                drawLine(c.line.copy(alpha = 0.8f), Offset(ml, y), Offset(ml + plotW, y), 1f, pathEffect = gridDash)
-                text(tm, formatCompact(t), ml - 6 * u, y, axis, TextAlign.End)
-            }
-            L.rightScale?.ticks?.forEach { t -> text(tm, formatCompact(t), ml + plotW + 6 * u, yRight(t).toFloat(), axis) }
-            if (L.leftScale.min < 0 && L.leftScale.max > 0) {
-                val zy = yLeft(0.0).toFloat()
-                drawLine(c.fg2.copy(alpha = 0.4f), Offset(ml, zy), Offset(ml + plotW, zy), 1f)
-            }
-            if (scatter) {
-                for (t in L.xs!!.ticks) text(tm, formatCompact(t), ChartMath.linear(L.xs.min, L.xs.max, ml.toDouble(), (ml + plotW).toDouble())(t).toFloat(), size.height - 10 * u, axis, TextAlign.Center)
-            } else {
-                for (i in 0 until count step L.step) text(tm, labels[i], xOf(i), size.height - 10 * u, axis, TextAlign.Center)
-            }
-
-            val bars = visible.filter { typeOf(it) == "bar" }
-            val areas = visible.filter { typeOf(it) == "area" }
-            val lines = visible.filter { typeOf(it) == "line" }
-            val barStacks = if (stacked) ChartMath.stackSeries(bars.map { it.data }) else null
-            val areaStacks = if (stacked) ChartMath.stackSeries(areas.map { it.data }) else null
-
-            areas.forEachIndexed { si, s ->
-                val y = yFor(s)
-                val tops = ArrayList<Offset>()
-                val bases = ArrayList<Offset>()
-                s.data.forEachIndexed { i, v ->
-                    if (v == null) return@forEachIndexed
-                    val span = areaStacks?.getOrNull(si)?.getOrNull(i) ?: (0.0 to v)
-                    tops += Offset(xOf(i), y(span.second).toFloat())
-                    bases += Offset(xOf(i), y(span.first).toFloat())
+                }) {
+                val u = density
+                val g = geometry
+                val ml = g.start * u
+                val end = g.end * u
+                fun px(i: Int) = g.x(i) * u
+                fun py(series: ChartSeries, v: Double) = g.y(series.right, v) * u
+                for (tick in g.l.ticks) {
+                    val y = g.y(false, tick) * u
+                    drawLine(c.line, Offset(ml, y), Offset(end, y), 1f, pathEffect = gridDash)
+                    text(tm, formatCompact(tick), ml - 5 * u, y, axis, TextAlign.End, ml - 4 * u)
                 }
-                if (tops.size < 2) return@forEachIndexed
-                val fill = Path().apply {
-                    moveTo(tops[0].x, tops[0].y)
-                    tops.drop(1).forEach { lineTo(it.x, it.y) }
-                    bases.asReversed().forEach { lineTo(it.x, it.y) }
-                    close()
+                g.r?.ticks?.forEach { tick ->
+                    text(tm, formatCompact(tick), end + 5 * u, g.y(true, tick) * u, axis, limit = size.width - end - 4 * u)
                 }
-                drawPath(fill, colors[s.index].copy(alpha = 0.14f))
-                drawPath(Path().apply { moveTo(tops[0].x, tops[0].y); tops.drop(1).forEach { lineTo(it.x, it.y) } }, colors[s.index], style = Stroke(2 * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
-
-            val groupW = band * 0.72f
-            val barW = if (stacked) min(groupW, 44 * u) else min(30 * u, groupW / max(1, bars.size))
-            bars.forEachIndexed { si, s ->
-                val y = yFor(s)
-                s.data.forEachIndexed { i, v ->
-                    if (v == null) return@forEachIndexed
-                    val span = barStacks?.getOrNull(si)?.getOrNull(i) ?: (0.0 to v)
-                    val y0 = y(span.first).toFloat()
-                    val y1 = y(span.second).toFloat()
-                    val bx = if (stacked) xOf(i) - barW / 2 else xOf(i) - barW * bars.size / 2 + si * barW
-                    val dim = hover != null && hover != i
-                    drawRoundRect(
-                        colors[s.index].copy(alpha = if (dim) 0.42f else 1f),
-                        Offset(bx + 0.5f * u, min(y0, y1)), Size(max(1f, barW - 1 * u), max(1f, abs(y1 - y0))),
-                        CornerRadius(min(3 * u, barW / 4)),
-                    )
+                if (g.l.min < 0 && g.l.max > 0) {
+                    val y = g.y(false, 0.0) * u
+                    drawLine(c.fg2.copy(alpha = .45f), Offset(ml, y), Offset(end, y), 1f)
                 }
-            }
-
-            lines.forEach { s ->
-                val y = yFor(s)
-                val col = colors[s.index]
+                val labelY = size.height - 10 * u * font
                 if (scatter) {
-                    s.data.forEachIndexed { i, v ->
-                        if (v == null) return@forEachIndexed
-                        val p = Offset(xOf(i), y(v).toFloat())
-                        drawCircle(col.copy(alpha = 0.88f), 3.5f * u, p)
-                        drawCircle(c.bg, 3.5f * u, p, style = Stroke(1 * u))
+                    g.scatterScale?.ticks?.forEach {
+                        text(tm, formatCompact(it), g.scatterPos(it) * u, labelY, axis, TextAlign.Center)
                     }
-                    return@forEach
+                } else {
+                    val maxLabel = max(32 * u, g.labelStep * g.bandWidth * u - 3 * u)
+                    for (i in 0 until count step g.labelStep) {
+                        text(tm, labels[i], px(i), labelY, axis, TextAlign.Center, maxLabel)
+                    }
                 }
-                val path = Path()
-                var open = false
-                s.data.forEachIndexed { i, v ->
-                    if (v == null) { open = false; return@forEachIndexed }
-                    val px = xOf(i)
-                    val py = y(v).toFloat()
-                    if (open) path.lineTo(px, py) else path.moveTo(px, py)
-                    open = true
+                val groupW = g.bandWidth * .72f * u
+                val barW = min(36 * u, groupW / max(1, layout.barGroups.size))
+                layout.barGroups.forEachIndexed { group, bars ->
+                    for (s in bars) for (i in s.data.indices) {
+                        val (a, b) = layout.span(s, i) ?: continue
+                        if (a == b) continue
+                        val y0 = py(s, a)
+                        val y1 = py(s, b)
+                        val bx = px(i) - barW * layout.barGroups.size / 2 + group * barW
+                        drawRoundRect(colors[s.index].copy(alpha = if (hover != null && hover != i) .44f else 1f),
+                            Offset(bx + min(.5f * u, barW * .05f), min(y0, y1)),
+                            Size(max(.5f, barW - min(u, barW * .1f)), max(1f, abs(y1 - y0))),
+                            CornerRadius(if (stacked) 0f else min(3 * u, barW / 4)))
+                    }
                 }
-                drawPath(path, col, style = Stroke(2 * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                if (count <= 24) s.data.forEachIndexed { i, v ->
-                    if (v == null) return@forEachIndexed
-                    val p = Offset(xOf(i), y(v).toFloat())
-                    drawCircle(c.bg, 2.4f * u, p)
-                    drawCircle(col, 2.4f * u, p, style = Stroke(1.5f * u))
+                (layout.areas + layout.lines).forEach { s ->
+                    val color = colors[s.index]
+                    val area = s in layout.areas
+                    val line = Path()
+                    var open = false
+                    var start = 0
+                    for (i in 0..s.data.size) {
+                        val span = layout.span(s, i)
+                        if (span == null) {
+                            if (open && area && i - start > 1) {
+                                val fill = Path().apply {
+                                    moveTo(px(start), py(s, layout.span(s, start)!!.second))
+                                    for (j in start + 1 until i) lineTo(px(j), py(s, layout.span(s, j)!!.second))
+                                    for (j in i - 1 downTo start) lineTo(px(j), py(s, layout.span(s, j)!!.first))
+                                    close()
+                                }
+                                drawPath(fill, color.copy(alpha = .14f))
+                            }
+                            open = false
+                            continue
+                        }
+                        val point = Offset(px(i), py(s, span.second))
+                        if (open) line.lineTo(point.x, point.y) else { line.moveTo(point.x, point.y); start = i }
+                        open = true
+                        if (scatter || count <= 24 || (!area && s.data.getOrNull(i - 1) == null && s.data.getOrNull(i + 1) == null)) {
+                            drawCircle(color, (if (scatter) 3.5f else 2.5f) * u, point)
+                        }
+                    }
+                    if (!scatter) {
+                        if (hasBars) drawPath(line, c.card.copy(alpha = .56f),
+                            style = Stroke(4 * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                        drawPath(line, color, style = Stroke(2 * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    }
                 }
-            }
-
-            val h = hover
-            if (h != null && !scatter) {
-                val hx = xOf(h)
-                drawLine(c.fg2.copy(alpha = 0.55f), Offset(hx, top), Offset(hx, top + plotH), 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3 * u, 3 * u)))
-                (lines + areas).forEach { s ->
-                    val v = s.data.getOrNull(h) ?: return@forEach
-                    val stackTop = if (typeOf(s) == "area") areaStacks?.getOrNull(areas.indexOf(s))?.getOrNull(h)?.second else null
-                    val p = Offset(hx, yFor(s)(stackTop ?: v).toFloat())
-                    drawCircle(colors[s.index], 4 * u, p)
-                    drawCircle(c.bg, 4 * u, p, style = Stroke(2 * u))
+                if (hover != null) {
+                    val hx = px(hover)
+                    drawLine(c.fg2.copy(alpha = .6f), Offset(hx, g.y0 * u), Offset(hx, g.y1 * u), u, pathEffect = gridDash)
+                    (layout.lines + layout.areas).forEach { s ->
+                        val value = layout.span(s, hover)?.second ?: return@forEach
+                        val p = Offset(hx, py(s, value))
+                        drawCircle(colors[s.index], 4 * u, p)
+                        drawCircle(c.bg, 4 * u, p, style = Stroke(2 * u))
+                    }
                 }
-                val rows = visible.mapNotNull { s -> s.data.getOrNull(h)?.let { Triple(colors[s.index], s.name, formatFull(it, if (s.right) rightUnit ?: unit else unit)) } }
-                tooltip(tm, hx, top + 4 * u, size.width, labels[h], rows, c.bg, c.line, c.fg, c.fg2)
             }
         }
+        val focus = hover ?: labels.lastIndex
+        ChartReadout(labels[focus], focus, visible)
     }
 }
 
 // ── horizontal bars ──
 
 @Composable
-private fun HorizontalBarChart(x: List<String>, visible: List<ChartSeries>, stacked: Boolean, unit: String?) {
+private fun HorizontalBars(x: List<String>, visible: List<ChartSeries>, stacked: Boolean) {
+    val count = max(1, max(x.size, visible.maxOf { it.data.size }))
+    val perPage = (360 / (if (stacked) 36 else max(36, visible.size * 11 + 12))).coerceIn(2, 10)
+    val labels = remember(x, count) { List(count) { x.getOrNull(it) ?: "${it + 1}" } }
+    var page by rememberSaveable(visible, x) { mutableStateOf(0) }
+    val first = (page.coerceIn(0, (count - 1) / perPage)) * perPage
+    val last = minOf(count, first + perPage)
+    Column {
+        HorizontalBarChart(labels.subList(first, last), remember(visible, first, last) {
+            visible.map { it.copy(data = it.data.drop(first).take(perPage)) }
+        }, stacked, remember(visible, stacked) { ChartMath.seriesExtent(visible.map { it.data }, stacked, true) })
+        ChartPager(first, last, count) { page = first / perPage + it }
+    }
+}
+
+@Composable
+internal fun ChartPager(first: Int, end: Int, total: Int, move: (Int) -> Unit) {
+    if (first == 0 && end == total) return
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.report_range, first + 1, end, total), style = Pi.t.meta,
+            color = Pi.c.fg2, modifier = Modifier.weight(1f))
+        IconAction(PiIcons.ChevronLeft, stringResource(R.string.detail_prev), { move(-1) }, enabled = first > 0)
+        IconAction(PiIcons.ChevronRight, stringResource(R.string.detail_next), { move(1) }, enabled = end < total)
+    }
+}
+
+@Composable
+private fun HorizontalBarChart(x: List<String>, visible: List<ChartSeries>, stacked: Boolean, extent: Pair<Double, Double>) {
     val tm = rememberTextMeasurer()
     val c = Pi.c
     val axis = TextStyle(fontSize = 10.5.sp, color = c.fg2)
     val strong = TextStyle(fontSize = 11.5.sp, color = c.fg)
     val colors = (0 until 12).map { uibColor(it) }
-    var hover by remember(visible, x) { mutableStateOf<Int?>(null) }
-    val count = max(1, max(x.size, visible.maxOf { it.data.size }))
-    val labels = List(count) { x.getOrNull(it) ?: "${it + 1}" }
-    val rowH = if (visible.size > 1 && !stacked) max(26, visible.size * 10 + 10) else 26
-    val labelW = (labels.maxOf { it.length } * CHAR_W + 14).coerceIn(56f, 170f)
+    var selected by rememberSaveable(visible, x) { mutableStateOf<Int?>(null) }
+    val hover = selected?.takeIf { it in x.indices }
+    val count = x.size
+    val labels = x
+    val rowH = if (visible.size > 1 && !stacked) max(36, visible.size * 11 + 12) else 36
     val mTop = 4
-    val mBottom = 22
-    val mRight = if (visible.size == 1) 52 else 16
+    val mBottom = 24
+    val mRight = if (visible.size == 1) 46 else 12
     val heightDp = mTop + count * rowH + mBottom
+    val stacks = remember(visible, stacked) { if (stacked) ChartMath.stackSeries(visible.map { it.data }) else null }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val widthDp = maxWidth.value
-        val plotW = max(40f, widthDp - labelW - mRight)
-        val stacks = if (stacked) ChartMath.stackSeries(visible.map { it.data }) else null
-        val (e0, e1) = ChartMath.seriesExtent(visible.map { it.data }, stacked, true)
-        val scale = ChartMath.niceScale(e0, e1, max(3, (plotW / 90).roundToInt()))
+        val labelW = (labels.maxOf { it.length } * CHAR_W + 14).coerceIn(38f, max(38f, widthDp * .37f))
+        val plotW = max(1f, widthDp - labelW - mRight)
+        val (e0, e1) = extent
+        val scale = ChartMath.niceScale(e0, e1, max(2, (plotW / 90).roundToInt()))
         val thickness = if (stacked) min(18, rowH - 8).toFloat() else min(16f, (rowH - 8f) / max(1, visible.size))
-        val maxChars = ((labelW - 12) / CHAR_W).toInt()
         Canvas(
             Modifier.fillMaxWidth().height(heightDp.dp).pointerInput(count, rowH) {
                 detectTapGestures { p ->
                     val row = ((p.y / density - mTop) / rowH).toInt().coerceIn(0, count - 1)
-                    hover = if (hover == row) null else row
+                    selected = row.takeUnless { it == selected }
                 }
             },
         ) {
@@ -463,8 +469,8 @@ private fun HorizontalBarChart(x: List<String>, visible: List<ChartSeries>, stac
             labels.forEachIndexed { row, label ->
                 val cy = (mTop + row * rowH + rowH / 2f) * u
                 val dim = hover != null && hover != row
-                val shown = if (label.length > maxChars) label.take(max(1, maxChars - 1)) + "…" else label
-                text(tm, shown, ml - 8 * u, cy, strong.copy(color = if (dim) c.fg.copy(alpha = 0.42f) else c.fg), TextAlign.End)
+                text(tm, label, ml - 8 * u, cy, strong.copy(color = if (dim) c.fg.copy(alpha = 0.42f) else c.fg),
+                    TextAlign.End, ml - 8 * u)
                 visible.forEachIndexed { si, s ->
                     val v = s.data.getOrNull(row) ?: return@forEachIndexed
                     val span = stacks?.getOrNull(si)?.getOrNull(row) ?: (0.0 to v)
@@ -476,13 +482,10 @@ private fun HorizontalBarChart(x: List<String>, visible: List<ChartSeries>, stac
                     if (visible.size == 1) text(tm, formatCompact(v), x0 + w + 6 * u, cy, axis)
                 }
             }
-            val h = hover
-            if (h != null && visible.size > 1) {
-                val rows = visible.mapNotNull { s -> s.data.getOrNull(h)?.let { Triple(colors[s.index], s.name, formatFull(it, unit)) } }
-                tooltip(tm, ml - 4 * u, (mTop + h * rowH + rowH) * u, size.width, labels[h], rows, c.bg, c.line, c.fg, c.fg2)
-            }
         }
     }
+    val active = hover ?: 0
+    ChartReadout(labels[active], active, visible)
 }
 
 // ── pie / donut ──
@@ -492,11 +495,18 @@ private fun HorizontalBarChart(x: List<String>, visible: List<ChartSeries>, stac
 private fun PieChart(donut: Boolean, x: List<String>, series: List<ChartSeries>, unit: String?) {
     val tm = rememberTextMeasurer()
     val c = Pi.c
-    var hover by remember(series, x) { mutableStateOf<Int?>(null) }
     val perSeries = series.size > 1 && series.all { it.data.size <= 1 }
     val raw = if (perSeries) series.map { it.name to (it.data.firstOrNull() ?: 0.0) } else series[0].data.mapIndexed { i, v -> (x.getOrNull(i) ?: "${i + 1}") to (v ?: 0.0) }
     val slices = raw.mapIndexed { i, (l, v) -> Triple(l, v, uibColor(i)) }.filter { it.second > 0 }
-    if (slices.isEmpty()) return
+    if (slices.isEmpty()) {
+        Text(stringResource(R.string.report_empty), style = Pi.t.secondary, color = c.fg2)
+        return
+    }
+    var selected by rememberSaveable(series, x) { mutableStateOf<Int?>(null) }
+    val hover = selected?.takeIf { it in slices.indices }
+    var page by rememberSaveable(series, x) { mutableStateOf(0) }
+    val first = page.coerceIn(0, slices.lastIndex / 6) * 6
+    val end = minOf(first + 6, slices.size)
     val total = slices.sumOf { it.second }.takeIf { it > 0 } ?: 1.0
     val totalLabel = stringResource(R.string.piui_total)
     val bigStyle = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = c.fg)
@@ -511,12 +521,13 @@ private fun PieChart(donut: Boolean, x: List<String>, series: List<ChartSeries>,
                         val cy = size.height / 2f
                         val r = hypot(p.x - cx, p.y - cy)
                         val outer = size.width / 2f - 6 * density
-                        if (r > outer + 6 * density || (donut && r < outer * 0.62f)) { hover = null; return@detectTapGestures }
+                        if (r > outer + 6 * density || (donut && r < outer * 0.62f)) { selected = null; return@detectTapGestures }
                         // 0 = 12 o'clock, clockwise, like the desktop's arcPath.
                         val ang = ((atan2((p.x - cx).toDouble(), -(p.y - cy).toDouble()) + 2 * PI) % (2 * PI))
                         var acc = 0.0
                         val hit = slices.indexOfFirst { acc += it.second / total * 2 * PI; ang <= acc }
-                        hover = if (hit == hover) null else hit
+                        selected = hit.takeIf { it >= 0 && it != selected }
+                        if (hit >= 0) page = hit / 6
                     }
                 },
             ) {
@@ -544,27 +555,30 @@ private fun PieChart(donut: Boolean, x: List<String>, series: List<ChartSeries>,
                 }
                 if (donut) {
                     val h = hover
-                    text(tm, formatCompact(if (h != null) slices[h].second else total), ctr.x, ctr.y - 6 * u, bigStyle, TextAlign.Center)
-                    text(tm, if (h != null) slices[h].first else totalLabel, ctr.x, ctr.y + 14 * u, axis, TextAlign.Center)
+                    text(tm, formatCompact(if (h != null) slices[h].second else total), ctr.x, ctr.y - 8 * u, bigStyle, TextAlign.Center, inner * 1.8f)
+                    text(tm, if (h != null) slices[h].first else totalLabel, ctr.x, ctr.y + 14 * u, axis, TextAlign.Center, inner * 1.7f)
                 }
             }
         }
         val legend = @Composable { mod: Modifier ->
             Column(mod, verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                slices.forEachIndexed { i, (l, v, col) ->
+                for (i in first until end) {
+                    val (l, v, col) = slices[i]
                     val dim = hover != null && hover != i
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 28.dp).clip(RoundedCornerShape(6.dp)).clickable { hover = if (hover == i) null else i }.padding(horizontal = 6.dp).alpha(if (dim) 0.42f else 1f),
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(6.dp)).clickable { selected = if (selected == i) null else i }.padding(horizontal = 6.dp).alpha(if (dim) 0.42f else 1f),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(col))
                         Spacer(Modifier.width(8.dp))
                         Text(l, style = Pi.t.meta.copy(color = Pi.c.fg), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         Spacer(Modifier.width(8.dp))
-                        Text(formatFull(v, unit), style = Pi.t.meta.copy(color = Pi.c.fg))
+                        Text(formatFull(v, unit), style = Pi.t.meta, color = Pi.c.fg, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 112.dp))
                         Text("${"%.${if (v / total < 0.1) 1 else 0}f".format(v / total * 100)}%", style = Pi.t.meta.copy(color = Pi.c.fg3), textAlign = TextAlign.End, modifier = Modifier.width(44.dp))
                     }
                 }
+                ChartPager(first, end, slices.size) { selected = null; page = first / 6 + it }
             }
         }
         // Desktop: pie and legend side by side, wrapping below when narrower than pie + 24 + 180.

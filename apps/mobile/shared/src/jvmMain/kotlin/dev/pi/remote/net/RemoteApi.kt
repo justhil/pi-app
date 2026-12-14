@@ -101,8 +101,11 @@ class RemoteApi(private val c: HostConnection) {
     suspend fun close(sessionKey: String) = c.typedCall("session.close", SessionKeyParams.serializer(), SessionKeyParams(sessionKey), Empty.serializer())
     suspend fun page(sessionKey: String, before: String, limit: Int = 20) = c.typedCall("turn.page", PageParams.serializer(), PageParams(sessionKey, before, limit), PageResult.serializer())
     suspend fun toolDetail(sessionKey: String, toolCallId: String) = c.typedCall("turn.toolDetail", ToolDetailParams.serializer(), ToolDetailParams(sessionKey, toolCallId), ToolDetailResult.serializer())
-    suspend fun send(sessionKey: String, text: String, mode: String, clientMessageId: String, agentPurge: PurgeSend? = null) =
-        c.typedCall("turn.send", SendParams.serializer(), SendParams(sessionKey, text, mode, clientMessageId, agentPurge), SendResult.serializer())
+    suspend fun send(
+        sessionKey: String, text: String, mode: String, clientMessageId: String, agentPurge: PurgeSend? = null,
+        canvasBoardId: String? = null,
+    ) = c.typedCall("turn.send", SendParams.serializer(),
+        SendParams(sessionKey, text, mode, clientMessageId, agentPurge, canvasBoardId), SendResult.serializer())
     suspend fun abort(sessionKey: String) = c.typedCall("turn.abort", SessionKeyParams.serializer(), SessionKeyParams(sessionKey), AbortResult.serializer())
     suspend fun commands(sessionKey: String) = c.typedCall("command.list", SessionKeyParams.serializer(), SessionKeyParams(sessionKey), CommandListResult.serializer()).commands
     suspend fun listFiles(sessionKey: String, path: String, dotfiles: Boolean = false) =
@@ -160,10 +163,11 @@ class RemoteApi(private val c: HostConnection) {
         nodes: List<CanvasNodeWire>? = null,
         pages: List<CanvasPageFrame>? = null,
         strokes: List<CanvasStroke>? = null,
+        watch: Boolean? = null,
     ) = c.typedCall(
         "canvas.create",
         CanvasCreateParams.serializer(),
-        CanvasCreateParams(sessionKey, boardId, title, subtitle, pinned, background, nodes, pages, strokes),
+        CanvasCreateParams(sessionKey, boardId, title, subtitle, pinned, background, nodes, pages, strokes, watch),
         CanvasCreateResult.serializer(),
     )
     suspend fun canvasPatch(sessionKey: String, boardId: String, patch: CanvasPatchBody) =

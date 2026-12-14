@@ -37,23 +37,31 @@ object ChartMath {
     /** Round a [min, max] extent out to readable tick values (≈ `count` ticks). */
     fun niceScale(min0: Double, max0: Double, count: Int = 5): NiceScale {
         if (!min0.isFinite() || !max0.isFinite()) return NiceScale(0.0, 1.0, listOf(0.0, 1.0))
-        var min = min0
-        var max = max0
-        if (min == max) {
-            val pad = if (abs(min) > 0) abs(min) * 0.5 else 1.0
-            min -= pad
-            max += pad
+        val low = kotlin.math.min(min0, max0)
+        val high = max(min0, max0)
+        val pad = when {
+            low != high -> 0.0
+            low == 0.0 -> 1.0
+            else -> (abs(low) * 0.5).coerceAtLeast(Double.MIN_VALUE)
         }
-        val step = niceStep((max - min) / max(1, count))
+        val min = (low - pad).coerceAtLeast(-Double.MAX_VALUE)
+        val max = (high + pad).coerceAtMost(Double.MAX_VALUE)
+        val endpoints = NiceScale(min, max, listOf(min, max))
+        val step = niceStep((max - min) / count.coerceIn(1, 100))
+        if (step <= 0 || !step.isFinite() || min + step == min || max - step == max) return endpoints
         val niceMin = floor(min / step) * step
         val niceMax = ceil(max / step) * step
+        if (!niceMin.isFinite() || !niceMax.isFinite() || niceMax <= niceMin) return endpoints
+        // A step smaller than the local floating-point resolution must never stall a draw.
         val ticks = ArrayList<Double>()
-        var v = niceMin
-        while (v <= niceMax + step * 1e-9) {
-            ticks += if (abs(v) < step * 1e-9) 0.0 else clean(v)
-            v += step
+        for (i in 0..103) {
+            val v = niceMin + step * i
+            if (!v.isFinite() || v > niceMax + step * 1e-9) break
+            val next = if (abs(v) < step * 1e-9) 0.0 else clean(v)
+            if (ticks.isNotEmpty() && next <= ticks.last()) return endpoints
+            ticks += next
         }
-        return NiceScale(niceMin, niceMax, ticks)
+        return if (ticks.size >= 2) NiceScale(niceMin, niceMax, ticks) else endpoints
     }
 
     /** Extent of a set of series, optionally stacked (positive and negative parts stack apart). */
@@ -117,6 +125,7 @@ object ChartMath {
 
     fun linear(d0: Double, d1: Double, r0: Double, r1: Double): (Double) -> Double {
         val span = (d1 - d0).takeIf { it != 0.0 } ?: 1.0
-        return { v -> r0 + (v - d0) / span * (r1 - r0) }
+        if (span.isFinite()) return { v -> r0 + (v - d0) / span * (r1 - r0) }
+        return { v -> r0 + (v / 2 - d0 / 2) / (d1 / 2 - d0 / 2) * (r1 - r0) }
     }
 }

@@ -8,24 +8,37 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import dev.pi.remote.app.ui.IconAction
+import dev.pi.remote.app.ui.OptionAction
+import dev.pi.remote.app.ui.PiSheet
+import dev.pi.remote.app.ui.SheetTitle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -36,18 +49,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
 import dev.pi.remote.R
 import dev.pi.remote.app.data.Attachment
-import dev.pi.remote.app.data.ImageSource
 import dev.pi.remote.app.data.OutboxEntry
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,15 +64,20 @@ import androidx.compose.runtime.setValue
 import dev.pi.remote.app.theme.Pi
 import dev.pi.remote.app.theme.PiIcon
 import dev.pi.remote.app.theme.PiIcons
-import dev.pi.remote.app.ui.Dot
-import dev.pi.remote.app.ui.Hairline
 import dev.pi.remote.app.ui.Spinner
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import dev.pi.remote.protocol.PromptQueue
+
+@Composable
+internal fun composerTouchReady(focused: Boolean): Boolean {
+    var ready by remember(focused) { mutableStateOf(false) }
+    LaunchedEffect(focused) {
+        if (focused) {
+            kotlinx.coroutines.delay(android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 80L)
+            ready = true
+        }
+    }
+    return ready
+}
 
 /**
  * Bottom composer. Idle: send = new prompt. Running: send steers the run, long-press queues a
@@ -106,7 +119,7 @@ fun Composer(
     onRetryAttachment: (String) -> Unit = {},
     /** Images pasted or inserted from the keyboard (GIF/sticker keyboards, clipboard). */
     onReceiveUris: (List<android.net.Uri>) -> Unit = {},
-    /** First-turn persona controls (shown only on an empty draft chat before its first send). */
+    /** Active persona has an explicit shortcut. Inactive personas remain in the add menu. */
     purgeDraft: Boolean = false,
     purgeLabel: String? = null,
     onTogglePurge: (() -> Unit)? = null,
@@ -116,338 +129,236 @@ fun Composer(
     outbox: List<OutboxEntry> = emptyList(),
     onEditOutbox: ((String) -> Unit)? = null,
     onCancelOutbox: ((String) -> Unit)? = null,
-    /** Allow pressing Send while offline so text-only messages queue into the persistent Outbox. */
+    onRetryOutbox: ((String) -> Unit)? = null,
+    sendingId: String? = null,
+    /** Drafts with completed uploads can queue too: they already have a host path. */
     canQueueOffline: Boolean = false,
 ) {
+    // Sheets can place an "Add to draft" action right over Send. Ignore the second
+    // tap of the same gesture after this window regains focus, including Stop.
+    val touchReady = composerTouchReady(LocalWindowInfo.current.isWindowFocused)
+    var focused by remember { mutableStateOf(false) }
+    var later by rememberSaveable(running) { mutableStateOf(false) }
+    var timing by remember { mutableStateOf(false) }
+    var showFiles by rememberSaveable { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
-    Column(Modifier.fillMaxWidth().background(Pi.c.bg)) {
-        Hairline()
-        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (outbox.isNotEmpty()) {
-                OutboxRows(outbox, editable, onEditOutbox, onCancelOutbox)
+    val uploading = attachments.count { it.status == Attachment.Status.Uploading }
+    val failed = attachments.any { it.status == Attachment.Status.Failed }
+    val offline = !enabled && canQueueOffline && editable && attachments.all { it.stored() != null }
+    val canSend = (enabled || offline) && editable && !stopping && !failed && uploading == 0 &&
+        (text.text.isNotBlank() || attachments.isNotEmpty())
+    val mode = when {
+        !running -> "prompt"
+        later -> "followUp"
+        else -> "steer"
+    }
+    val sendDesc = stringResource(when {
+        offline -> R.string.chat_offline
+        !running -> R.string.send
+        later -> R.string.chat_follow_up
+        else -> R.string.send_steer
+    })
+    val alternative = stringResource(if (later) R.string.chat_steer else R.string.chat_follow_up)
+    fun send(alternate: Boolean = false) {
+        if (!canSend) return
+        haptic.performHapticFeedback(if (alternate) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove)
+        onSend(if (!alternate) mode else if (later) "steer" else "followUp")
+        later = false
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth().background(Pi.c.bg).padding(horizontal = 12.dp)) {
+        val short = maxHeight < 215.dp
+        val wide = maxWidth >= 500.dp
+        val availableHeight = maxHeight
+        val availableWidth = maxWidth
+        Column(Modifier.fillMaxWidth().padding(vertical = if (maxHeight < 68.dp) 2.dp else 6.dp)) {
+            val token = if (focused) slashToken(text) else null
+            val suggestions = remember(token, text.text, slashItems) {
+                token?.let { filterSlash(slashItems, text.text.substring(it.first, text.selection.end)) }.orEmpty()
             }
-            val queued = queue?.let { it.steering + it.followUp }.orEmpty()
-            if (queued.isNotEmpty()) QueuedRows(queued, enabled, onDequeue, onEditQueued, onRemoveQueued)
-            if (onTogglePurge != null && onOpenPurge != null) {
-                PurgeDraftStrip(
-                    active = purgeDraft,
-                    label = purgeLabel,
-                    enabled = editable,
-                    onToggle = onTogglePurge,
-                    onOpen = onOpenPurge,
-                )
+            // Give the editor and the send button first claim on height, including a landscape IME.
+            Column(Modifier.weight(1f, fill = false).heightIn(max = if (short) 64.dp else 240.dp)) {
+                if (token != null && suggestions.isNotEmpty()) {
+                    SlashSuggestions(editable, suggestions, onSlashPick)
+                } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    MessageQueue(outbox, queue, sendingId, editable, enabled, onEditOutbox, onCancelOutbox, onRetryOutbox,
+                        onDequeue, onEditQueued, onRemoveQueued)
+                    if (!short && attachments.isNotEmpty()) Box(Modifier.padding(bottom = 8.dp)) {
+                        ComposerFiles(attachments, onRemoveAttachment, onRetryAttachment)
+                    }
+                    if (purgeDraft && onOpenPurge != null && onTogglePurge != null && !short) {
+                        Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = editable, role = Role.Button,
+                                onClick = onOpenPurge), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PiIcon(PiIcons.User, Pi.c.blue, 16.dp)
+                                Text(purgeLabel ?: stringResource(R.string.chat_persona), style = Pi.t.secondary,
+                                    color = Pi.c.blue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconAction(PiIcons.X, stringResource(R.string.chat_disable_persona), onTogglePurge,
+                                size = 16.dp, enabled = editable)
+                        }
+                    }
+                }
             }
-            val token = slashToken(text)
-            val suggestions = remember(token, text.text, slashItems) { token?.let { filterSlash(slashItems, text.text.substring(it)) }.orEmpty() }
-            SlashSuggestions(editable && token != null, suggestions, onSlashPick)
-            if (attachments.isNotEmpty()) AttachmentRow(attachments, onRemoveAttachment, onRetryAttachment)
+
+            val shape = RoundedCornerShape(22.dp)
+            val surface = Modifier.fillMaxWidth().clip(shape).background(Pi.c.card)
+                .border(1.dp, if (focused) Pi.c.blue.copy(alpha = .6f) else Pi.c.line, shape)
             val label = stringResource(R.string.composer_label)
-            Box(Modifier.fillMaxWidth().heightIn(min = 44.dp, max = 160.dp).clip(RoundedCornerShape(20.dp)).background(Pi.c.surface).padding(horizontal = 15.dp, vertical = 11.dp)) {
-                if (text.text.isEmpty()) Text(stringResource(if (running) R.string.composer_hint_running else R.string.composer_hint_idle), style = Pi.t.body.copy(color = Pi.c.fg3))
+            val hint = stringResource(when {
+                offline -> R.string.chat_offline_hint
+                running && later -> R.string.chat_follow_hint
+                running -> R.string.chat_running_hint
+                else -> R.string.chat_empty_prompt
+            })
+            val editorHeight = minOf(if (short) 64.dp else 148.dp,
+                (availableHeight - if (short) 12.dp else 116.dp).coerceAtLeast(48.dp))
+            @Composable
+            fun Editor(modifier: Modifier) {
                 BasicTextField(
-                    text, onText, enabled = editable, textStyle = Pi.t.body.copy(color = Pi.c.fg), cursorBrush = SolidColor(Pi.c.fg),
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }.contentReceiver { content ->
-                        if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
-                        val uris = mutableListOf<android.net.Uri>()
-                        val rest = content.consume { item -> item.uri?.also { uris += it } != null }
-                        if (uris.isNotEmpty()) onReceiveUris(uris)
-                        rest
+                    text, onText, enabled = editable, textStyle = Pi.t.body.copy(color = Pi.c.fg),
+                    cursorBrush = SolidColor(Pi.c.blue),
+                    modifier = modifier.heightIn(min = 48.dp, max = editorHeight)
+                        .semantics { contentDescription = label }.onFocusChanged { focused = it.isFocused }
+                        .onPreviewKeyEvent {
+                            if (it.key == Key.Enter && (it.isCtrlPressed || it.isMetaPressed)) {
+                                if (it.type == KeyEventType.KeyUp) send()
+                                true
+                            } else false
+                        }
+                        .contentReceiver { content ->
+                            if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
+                            val uris = mutableListOf<android.net.Uri>()
+                            val rest = content.consume { item -> item.uri?.also { uris += it } != null }
+                            if (uris.isNotEmpty()) onReceiveUris(uris)
+                            rest
+                        }.padding(horizontal = if (short) 4.dp else 16.dp, vertical = 12.dp),
+                    decorationBox = { field ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (text.text.isEmpty()) Text(hint, style = Pi.t.body, color = Pi.c.fg3,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            field()
+                        }
                     },
                 )
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // Left group takes what stop / send leave. Narrow: thinking shows only its icon; the model
-                // name gives way next (ellipsis), and the group clips as a last resort.
-                BoxWithConstraints(Modifier.weight(1f)) {
-                    val compact = maxWidth < 320.dp
-                    Row(Modifier.clipToBounds(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(36.dp).clip(CircleShape).clickable(enabled = editable, role = Role.Button, onClick = onAttach),
-                            contentAlignment = Alignment.Center,
-                        ) { PiIcon(PiIcons.Plus, Pi.c.fg2, 18.dp, contentDescription = stringResource(R.string.attach)) }
-                        Box(
-                            Modifier.size(36.dp).clip(CircleShape).clickable(enabled = editable, role = Role.Button, onClick = onCommands),
-                            contentAlignment = Alignment.Center,
-                        ) { PiIcon(PiIcons.Slash, Pi.c.fg2, 17.dp, contentDescription = stringResource(R.string.slash_open)) }
-                        Box(
-                            Modifier.size(36.dp).clip(CircleShape).clickable(enabled = editable, role = Role.Button, onClick = onFiles),
-                            contentAlignment = Alignment.Center,
-                        ) { PiIcon(PiIcons.At, Pi.c.fg2, 17.dp, contentDescription = stringResource(R.string.files_open)) }
-                        Row(Modifier.weight(1f, fill = false).heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onModel).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(modelLabel, style = Pi.t.secondary.copy(color = Pi.c.fg2), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            Spacer(Modifier.width(4.dp))
-                            PiIcon(PiIcons.ChevronDown, Pi.c.fg3, 12.dp)
-                        }
-                        if (thinkingLabel != null) {
-                            Row(
-                                Modifier.widthIn(max = 96.dp).heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onThinking)
-                                    .semantics { contentDescription = thinkingLabel }.padding(horizontal = 6.dp),
+            @Composable
+            fun AddButton() {
+                IconAction(PiIcons.Plus, stringResource(R.string.chat_more), onAttach,
+                    size = 22.dp, enabled = editable)
+            }
+            @Composable
+            fun SendButtons() {
+                if (running) {
+                    val stopDesc = stringResource(if (stopping) R.string.stopping else R.string.stop)
+                    Box(Modifier.size(48.dp).clip(CircleShape)
+                        .clickable(enabled = touchReady && enabled && !stopping, role = Role.Button) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onStop()
+                        }.semantics { contentDescription = stopDesc }
+                        .padding(5.dp).border(1.dp, Pi.c.line, CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        if (stopping) Spinner() else PiIcon(PiIcons.Stop, Pi.c.fg, 15.dp)
+                    }
+                }
+                val uploadDesc = if (uploading != 0) stringResource(R.string.chat_upload, uploading) else sendDesc
+                Box(Modifier.size(48.dp).clip(CircleShape)
+                    .combinedClickable(enabled = touchReady && canSend, role = Role.Button, onClick = { send() },
+                        onLongClickLabel = if (running) alternative else null,
+                        onLongClick = if (running) ({ send(alternate = true) }) else null)
+                    .semantics { contentDescription = uploadDesc }.padding(5.dp)
+                    .clip(CircleShape).background(if (canSend && touchReady) Pi.c.fg else Pi.c.line),
+                    contentAlignment = Alignment.Center) {
+                    if (uploading > 0) Spinner(Pi.c.fg2, 17.dp)
+                    else PiIcon(if (offline || (later && running)) PiIcons.Queue else PiIcons.ArrowUp,
+                        if (canSend && touchReady) Pi.c.bg else Pi.c.fg3, 20.dp)
+                }
+            }
+
+            Column(surface.padding(bottom = if (short) 0.dp else 5.dp)) {
+                // Preserve the input connection when the keyboard changes the available height.
+                Row(Modifier.fillMaxWidth().padding(horizontal = if (short) 4.dp else 0.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (short) {
+                        AddButton()
+                        if (attachments.isNotEmpty()) {
+                            val label = stringResource(R.string.chat_chip_files, attachments.size)
+                            Row(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Button) { showFiles = true }
+                                .semantics { contentDescription = label },
                                 verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                PiIcon(PiIcons.Bulb, Pi.c.fg3, 14.dp)
-                                if (!compact) {
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(thinkingLabel, style = Pi.t.secondary.copy(color = Pi.c.fg2), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                        val toolsDesc = stringResource(R.string.tools_count, toolsOn)
-                        Row(
-                            Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onTools).semantics { contentDescription = toolsDesc }.padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            PiIcon(PiIcons.Sparkles, Pi.c.fg2, 16.dp)
-                            if (toolsOn > 0) {
-                                Spacer(Modifier.width(3.dp))
-                                Text("$toolsOn", style = Pi.t.meta.copy(color = Pi.c.fg2), maxLines = 1)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
+                                PiIcon(if (failed) PiIcons.Alert else PiIcons.Paperclip, if (failed) Pi.c.bad else Pi.c.blue, 16.dp)
+                                Text(attachments.size.toString(), style = Pi.t.bodyMedium, color = if (failed) Pi.c.bad else Pi.c.blue)
                             }
                         }
                     }
+                    Editor(Modifier.weight(1f))
+                    if (short) SendButtons()
                 }
-                Spacer(Modifier.width(8.dp))
-                AnimatedVisibility(running, enter = fadeIn() + scaleIn(initialScale = 0.7f), exit = fadeOut() + scaleOut(targetScale = 0.7f)) {
-                    Row {
-                        val stopDesc = stringResource(if (stopping) R.string.stopping else R.string.stop)
-                        Box(
-                            Modifier.size(36.dp).clip(CircleShape).border(1.dp, Pi.c.line, CircleShape)
-                                .clickable(enabled = enabled && !stopping, role = Role.Button) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onStop()
-                                }
-                                .semantics { contentDescription = stopDesc },
-                            contentAlignment = Alignment.Center,
-                        ) { if (stopping) Spinner(Pi.c.fg2, 14.dp) else PiIcon(PiIcons.Stop, Pi.c.fg, 13.dp) }
-                        Spacer(Modifier.width(8.dp))
+                if (!short) Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AddButton()
+                    if (wide) {
+                        IconAction(PiIcons.Slash, stringResource(R.string.slash_open), onCommands, size = 18.dp)
+                        IconAction(PiIcons.At, stringResource(R.string.files_open), onFiles, size = 18.dp, enabled = enabled)
                     }
-                }
-                val canSend = (enabled || (canQueueOffline && editable && attachments.isEmpty())) &&
-                    (text.text.isNotBlank() || attachments.any { it.status == Attachment.Status.Ready }) &&
-                    attachments.none { it.status == Attachment.Status.Failed }
-                val sendDesc = stringResource(if (running) R.string.send_steer else R.string.send)
-                Box(
-                    Modifier.size(36.dp).clip(CircleShape).background(Pi.c.fg.copy(alpha = if (canSend) 1f else 0.35f))
-                        .combinedClickable(
-                            enabled = canSend,
-                            role = Role.Button,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSend(if (running) "steer" else "prompt")
-                            },
-                            onLongClick = {
-                                if (running) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onSend("followUp")
-                                }
-                            },
-                        ).semantics { contentDescription = sendDesc },
-                    contentAlignment = Alignment.Center,
-                ) { PiIcon(PiIcons.ArrowUp, Pi.c.bg, 17.dp) }
-            }
-        }
-    }
-}
-
-/** Persona selector pill shown above the composer: tap the pill to pick/switch persona, × to turn off. */
-@Composable
-private fun PurgeDraftStrip(active: Boolean, label: String?, enabled: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
-    val haptic = LocalHapticFeedback.current
-    val shape = RoundedCornerShape(9.dp)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f, fill = false).heightIn(min = 30.dp).clip(shape)
-                .background(if (active) Pi.c.surface else androidx.compose.ui.graphics.Color.Transparent)
-                .border(1.dp, if (active) Pi.c.fg3.copy(alpha = 0.35f) else Pi.c.line, shape)
-                .clickable(enabled = enabled, role = Role.Button) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onOpen()
-                }.padding(start = 10.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (active) {
-                Dot(Pi.c.blue, 6.dp)
-                Spacer(Modifier.width(6.dp))
-            } else {
-                PiIcon(PiIcons.User, Pi.c.fg3, 13.dp)
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(
-                if (active && !label.isNullOrBlank()) label else stringResource(R.string.purge_short_off),
-                style = Pi.t.meta.copy(color = if (active) Pi.c.fg else Pi.c.fg3),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Spacer(Modifier.width(5.dp))
-            PiIcon(PiIcons.ChevronDown, if (active) Pi.c.fg2 else Pi.c.fg3, 12.dp)
-        }
-        if (active) {
-            Spacer(Modifier.width(4.dp))
-            Box(
-                Modifier.size(28.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggle()
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                PiIcon(PiIcons.X, Pi.c.fg3, 12.dp, contentDescription = stringResource(R.string.cancel))
-            }
-        }
-    }
-}
-
-/** Offline-queued messages waiting for the encrypted link to come back. */
-@Composable
-private fun OutboxRows(
-    items: List<OutboxEntry>,
-    editable: Boolean,
-    onEdit: ((String) -> Unit)?,
-    onCancel: ((String) -> Unit)?,
-) {
-    val haptic = LocalHapticFeedback.current
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Pi.c.surface).padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(stringResource(R.string.outbox_waiting), style = Pi.t.small.copy(color = Pi.c.warn))
-        for (entry in items) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-                PiIcon(PiIcons.Queue, Pi.c.warn, 13.dp)
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    entry.text.lineSequence().firstOrNull().orEmpty(),
-                    style = Pi.t.meta.copy(color = Pi.c.fg),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).clickable(enabled = editable && onEdit != null, role = Role.Button) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onEdit?.invoke(entry.id)
-                    },
-                )
-                if (onEdit != null) {
-                    Text(
-                        stringResource(R.string.outbox_edit),
-                        style = Pi.t.small.copy(color = Pi.c.fg2),
-                        modifier = Modifier.clip(RoundedCornerShape(5.dp)).clickable(enabled = editable, role = Role.Button) { onEdit(entry.id) }.padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
-                }
-                if (onCancel != null) {
-                    Box(Modifier.size(24.dp).clip(CircleShape).clickable(enabled = editable, role = Role.Button) { onCancel(entry.id) }, contentAlignment = Alignment.Center) {
-                        PiIcon(PiIcons.X, Pi.c.fg3, 11.dp, contentDescription = stringResource(R.string.cancel))
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f, fill = false).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button, onClick = onModel).padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(modelLabel, style = Pi.t.secondary, color = Pi.c.fg2, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            PiIcon(PiIcons.ChevronDown, Pi.c.fg3, 13.dp)
+                        }
+                        if (thinkingLabel != null && (!running || availableWidth >= 420.dp)) {
+                            val desc = stringResource(R.string.chat_thinking, thinkingLabel)
+                            Row(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp, max = if (wide) 106.dp else 85.dp)
+                                .clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onThinking)
+                                .semantics { contentDescription = desc }.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
+                                PiIcon(PiIcons.Bulb, Pi.c.fg2, 16.dp)
+                                if (availableWidth >= 324.dp) Text(thinkingLabel, style = Pi.t.secondary, color = Pi.c.fg2,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (wide) IconAction(PiIcons.Sliders, stringResource(R.string.tools_count, toolsOn), onTools, size = 18.dp)
                     }
+                    if (running) {
+                        val desc = stringResource(R.string.chat_mode)
+                        Row(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp, max = 80.dp)
+                            .clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { timing = true }
+                            .semantics { contentDescription = desc }.padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(stringResource(if (later) R.string.chat_later else R.string.chat_now),
+                                style = Pi.t.secondary, color = Pi.c.blue, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false))
+                            PiIcon(PiIcons.ChevronDown, Pi.c.blue, 12.dp)
+                        }
+                    }
+                    SendButtons()
                 }
             }
         }
     }
-}
-
-/** Queued steer / follow-up messages: tap any row to edit it back in composer, × to drop one, or pull all back. */
-@Composable
-private fun QueuedRows(
-    queued: List<String>,
-    enabled: Boolean,
-    onDequeue: () -> Unit,
-    onEditOne: ((Int) -> Unit)? = null,
-    onRemoveOne: ((Int) -> Unit)? = null,
-) {
-    val haptic = LocalHapticFeedback.current
-    Column(Modifier.fillMaxWidth().padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        val startIdx = (queued.size - 3).coerceAtLeast(0)
-        if (startIdx > 0) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.queued_more, startIdx), style = Pi.t.small.copy(color = Pi.c.fg3), modifier = Modifier.weight(1f))
-                Text(
-                    stringResource(R.string.queue_restore),
-                    style = Pi.t.small.copy(color = if (enabled) Pi.c.fg2 else Pi.c.fg3),
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onDequeue).padding(horizontal = 6.dp, vertical = 4.dp),
-                )
+    if (showFiles) PiSheet({ showFiles = false }) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SheetTitle(stringResource(R.string.chat_chip_files, attachments.size), Modifier.weight(1f))
+                IconAction(PiIcons.X, stringResource(R.string.close), { showFiles = false })
             }
-        }
-        for (i in startIdx until queued.size) {
-            val q = queued[i]
-            Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-                PiIcon(PiIcons.Queue, Pi.c.fg3, 13.dp)
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    stringResource(R.string.queued, q),
-                    style = Pi.t.meta.copy(color = Pi.c.fg2),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).clickable(enabled = enabled, role = Role.Button) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (onEditOne != null) onEditOne(i) else onDequeue()
-                    },
-                )
-                if (onRemoveOne != null) {
-                    Box(
-                        Modifier.size(26.dp).clip(CircleShape).clickable(enabled = enabled, role = Role.Button) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onRemoveOne(i)
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        PiIcon(PiIcons.X, Pi.c.fg3, 11.dp, contentDescription = stringResource(R.string.queue_remove_one))
-                    }
-                } else if (i == queued.lastIndex) {
-                    Text(
-                        stringResource(R.string.queue_restore),
-                        style = Pi.t.meta.copy(color = if (enabled) Pi.c.fg2 else Pi.c.fg3),
-                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onDequeue).padding(horizontal = 8.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-        if (startIdx == 0 && queued.size > 1 && onRemoveOne != null) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Text(
-                    stringResource(R.string.queue_restore),
-                    style = Pi.t.small.copy(color = if (enabled) Pi.c.fg2 else Pi.c.fg3),
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onDequeue).padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
+            ComposerFiles(attachments, { if (attachments.size == 1) showFiles = false; onRemoveAttachment(it) }, onRetryAttachment)
         }
     }
-}
-
-/** Thumbnails (photos) or name tiles (files) with remove; failed uploads retry on tap. */
-@Composable
-private fun AttachmentRow(items: List<Attachment>, onRemove: (String) -> Unit, onRetry: (String) -> Unit) {
-    var viewing by remember { mutableStateOf<Int?>(null) }
-    val photos = items.filter { it.thumb != null }
-    viewing?.let { start -> ImageViewer(photos.map { ImageSource.Local(it.uri) }, start, onDismiss = { viewing = null }) }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (a in items) {
-            val shape = RoundedCornerShape(10.dp)
-            val failed = a.status == Attachment.Status.Failed
-            Box(
-                Modifier.size(width = if (a.thumb != null) 56.dp else 132.dp, height = 56.dp).clip(shape).background(Pi.c.surface)
-                    .border(1.dp, if (failed) Pi.c.bad else Pi.c.line, shape)
-                    .clickable(enabled = failed || a.thumb != null, role = Role.Button) {
-                        if (failed) onRetry(a.id) else viewing = photos.indexOf(a).coerceAtLeast(0)
-                    },
-            ) {
-                if (a.thumb != null) {
-                    Image(a.thumb, a.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), alpha = if (a.status == Attachment.Status.Ready) 1f else 0.45f)
-                } else {
-                    Row(Modifier.fillMaxSize().padding(start = 9.dp, end = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PiIcon(PiIcons.File, Pi.c.fg3, 15.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Text(a.name, style = Pi.t.meta.copy(color = if (a.status == Attachment.Status.Ready) Pi.c.fg2 else Pi.c.fg3), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                when (a.status) {
-                    Attachment.Status.Uploading -> PiIcon(PiIcons.Loader, Pi.c.fg2, 14.dp, Modifier.align(Alignment.BottomStart).padding(5.dp))
-                    Attachment.Status.Failed -> PiIcon(PiIcons.Alert, Pi.c.bad, 14.dp, Modifier.align(Alignment.BottomStart).padding(5.dp), contentDescription = a.error ?: stringResource(R.string.attach_failed))
-                    Attachment.Status.Ready -> {}
-                }
-                Box(
-                    Modifier.align(Alignment.TopEnd).size(22.dp).clickable(role = Role.Button) { onRemove(a.id) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(16.dp).clip(CircleShape).background(Pi.c.bg.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
-                        PiIcon(PiIcons.X, Pi.c.fg2, 10.dp, contentDescription = stringResource(R.string.attach_remove))
-                    }
-                }
-            }
+    if (timing && running) PiSheet({ timing = false }) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
+            SheetTitle(stringResource(R.string.chat_mode))
+            OptionAction(PiIcons.ArrowUp, stringResource(R.string.chat_now), { later = false; timing = false },
+                description = stringResource(R.string.chat_now_detail), tint = if (!later) Pi.c.blue else Pi.c.fg)
+            OptionAction(PiIcons.Queue, stringResource(R.string.chat_later), { later = true; timing = false },
+                description = stringResource(R.string.chat_later_detail), tint = if (later) Pi.c.blue else Pi.c.fg)
         }
     }
 }

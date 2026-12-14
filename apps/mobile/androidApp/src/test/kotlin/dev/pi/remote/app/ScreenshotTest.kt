@@ -10,7 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -59,10 +59,24 @@ class ScreenshotTest {
     @Composable
     private fun Session(timeline: SessionTimeline, expanded: Set<String> = emptySet(), attachments: List<Attachment> = emptyList(), draft: String = "") = SessionContent(
         title = timeline.title, project = "pi-app", timeline = timeline, connection = ready, canWrite = true,
-        draft = TextFieldValue(draft), onDraft = {}, notice = null, toolsOn = 1, deferredUi = emptySet(), attachments = attachments, mermaid = null,
-        onBack = {}, onRetry = {}, onLoadOlder = {}, onSend = {}, onStop = {}, onModel = {}, onTools = {}, onAnswer = {}, onSkip = {}, onDefer = {},
+        draft = TextFieldValue(draft), onDraft = {}, notice = null, toolsOn = 1, attachments = attachments, mermaid = null,
+        onBack = {}, onRetry = {}, onLoadOlder = { false }, onSend = {}, onStop = {}, onModel = {}, onTools = {}, onAnswer = {}, onSkip = {}, onOpenCanvas = {},
         loadDetail = { null }, initialExpanded = expanded,
     )
+
+    @Test fun setup() = shot("01-pair") {
+        dev.pi.remote.app.ui.hosts.HostsContent(emptyList(), null, false, false, null, null, {}, {}, {}, {}, {})
+    }
+
+    @Test fun setupDark() = shot("01-pair-dark", dark = true) {
+        dev.pi.remote.app.ui.hosts.HostsContent(emptyList(), null, false, false, null, null, {}, {}, {}, {}, {})
+    }
+
+    @Test fun inboxDrafts() = shot("02-inbox-drafts") {
+        InboxContent("Studio", ready, InboxState(Samples.inbox, Samples.projects, true), canCreate = true,
+            onOpen = {}, onHosts = {}, onRetry = {}, onNew = {}, onMenu = {}, grouping = "project",
+            unread = setOf("/s/1", "/s/5"), drafts = mapOf("/s/6" to "补上两台设备切换时的提示。"))
+    }
 
     @Test fun inbox() = shot("02-inbox") {
         InboxContent("justhil-desktop", ready, InboxState(Samples.inbox, Samples.projects, true), canCreate = true, onOpen = {}, onHosts = {}, onRetry = {}, onNew = {})

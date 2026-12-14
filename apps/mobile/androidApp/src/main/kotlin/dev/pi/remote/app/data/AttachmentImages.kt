@@ -1,7 +1,6 @@
 package dev.pi.remote.app.data
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.util.LruCache
@@ -9,11 +8,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.security.MessageDigest
+import kotlin.math.sqrt
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -33,92 +33,96 @@ interface AttachmentImages {
 
 val LocalAttachmentImages = staticCompositionLocalOf<AttachmentImages?> { null }
 
-/**
- * Disk cache of attachment bytes by host path (own uploads are stored right after upload, other
- * images are fetched once with `attachment.get`) plus an in-memory thumbnail cache.
- */
+/** An access object is tied to the computer that opened the screen, even during navigation. */
 class AttachmentStore(
     private val context: Context,
     private val root: File,
-    private val fetch: suspend (String) -> ByteArray?,
-) : AttachmentImages {
-    private val thumbs = LruCache<String, ImageBitmap>(120)
-    private val locks = HashMap<String, Mutex>()
-
-    private fun fileFor(path: String): File {
-        val h = MessageDigest.getInstance("SHA-1").digest(path.toByteArray()).joinToString("") { "%02x".format(it) }
-        return File(root, h)
+    active: () -> String?,
+    private val fetch: suspend (host: String, path: String) -> ByteArray?,
+) {
+    private val cache = AttachmentCache(root, active)
+    private val heap = Runtime.getRuntime().maxMemory()
+    private val thumbs = object : LruCache<String, ImageBitmap>((heap / 18).coerceAtMost(12L * 1024 * 1024).toInt()) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 8
     }
-
-    private fun lockFor(key: String): Mutex = synchronized(locks) { locks.getOrPut(key) { Mutex() } }
-
-    /** Keep the bytes we just uploaded so our own photos never round-trip to the host. */
-    fun put(path: String, bytes: ByteArray) {
-        runCatching {
-            root.mkdirs()
-            fileFor(path).writeBytes(bytes)
-        }
-    }
-
-    override suspend fun file(src: ImageSource): File? = when (src) {
-        is ImageSource.Local -> null
-        is ImageSource.Remote -> lockFor(src.path).withLock {
-            val f = fileFor(src.path)
-            if (f.exists()) return@withLock f
-            val bytes = runCatching { fetch(src.path) }.getOrNull() ?: return@withLock null
-            withContext(Dispatchers.IO) {
-                root.mkdirs()
-                f.writeBytes(bytes)
-                prune()
-            }
-            f
-        }
-    }
-
-    override suspend fun thumb(src: ImageSource): ImageBitmap? {
-        val key = keyOf(src)
-        thumbs.get(key)?.let { return it }
-        return decode(src, 320)?.also { thumbs.put(key, it) }
-    }
-
-    override suspend fun full(src: ImageSource): ImageBitmap? = decode(src, 4096)
+    private val decoders = Semaphore(2)
+    private val downloads = Semaphore(2)
 
     fun totalBytes(): Long = TimelineCache.dirBytes(root)
 
-    fun clear() {
+    fun clear(host: String? = null) {
+        cache.clear(host)
         thumbs.evictAll()
-        runCatching { root.deleteRecursively() }
     }
 
-    private fun keyOf(src: ImageSource) = when (src) {
-        is ImageSource.Remote -> "r:${src.path}"
-        is ImageSource.Local -> "l:${src.uri}"
+    /** Cache own uploads, including canvas crops, without a download. */
+    suspend fun put(host: String, path: String, bytes: ByteArray) {
+        val epoch = cache.epoch()
+        withContext(Dispatchers.IO) { cache.put(host, path, bytes, epoch) }
     }
 
-    private suspend fun decode(src: ImageSource, maxEdge: Int): ImageBitmap? {
-        val source = when (src) {
-            is ImageSource.Local -> ImageDecoder.createSource(context.contentResolver, src.uri)
-            is ImageSource.Remote -> ImageDecoder.createSource(file(src) ?: return null)
+    fun forHost(host: String): AttachmentImages = object : AttachmentImages {
+        override suspend fun file(src: ImageSource): File? = withContext(Dispatchers.IO) {
+            if (src !is ImageSource.Remote) return@withContext null
+            val epoch = cache.epoch()
+            safely {
+                cache.file(host, src.path) {
+                    downloads.withPermit { if (cache.valid(host, epoch)) fetch(host, src.path) else null }
+                }?.takeIf { cache.valid(host, epoch) }
+            }
         }
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                ImageDecoder.decodeBitmap(source) { d, info, _ ->
-                    val scale = maxEdge.toFloat() / max(info.size.width, info.size.height)
-                    if (scale < 1f) d.setTargetSize((info.size.width * scale).roundToInt().coerceAtLeast(1), (info.size.height * scale).roundToInt().coerceAtLeast(1))
-                    d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }.let { if (it.config == Bitmap.Config.HARDWARE) it.copy(Bitmap.Config.ARGB_8888, false) else it }.asImageBitmap()
-            }.getOrNull()
+
+        override suspend fun thumb(src: ImageSource): ImageBitmap? {
+            val epoch = cache.epoch()
+            if (!cache.valid(host, epoch)) return null
+            val key = if (src is ImageSource.Remote) cache.key(host, src.path) else null
+            if (key != null) thumbs.get(key)?.let { return it }
+            val result = decoded(src, thumbnail = true) ?: return null
+            synchronized(thumbs) {
+                if (!cache.valid(host, epoch)) return null
+                if (key != null) thumbs.put(key, result)
+            }
+            return result
+        }
+
+        override suspend fun full(src: ImageSource): ImageBitmap? = decoded(src, thumbnail = false)
+
+        private suspend fun decoded(src: ImageSource, thumbnail: Boolean): ImageBitmap? = withContext(Dispatchers.IO) {
+            val epoch = cache.epoch()
+            if (!cache.valid(host, epoch)) return@withContext null
+            safely {
+                val source = when (src) {
+                    is ImageSource.Local -> ImageDecoder.createSource(context.contentResolver, src.uri)
+                    is ImageSource.Remote -> ImageDecoder.createSource(file(src) ?: return@safely null)
+                }
+                decoders.withPermit {
+                    ImageDecoder.decodeBitmap(source) { d, info, _ ->
+                        val (w, h) = imageDecodeSize(info.size.width, info.size.height, heap, thumbnail)
+                        if (w != info.size.width || h != info.size.height) d.setTargetSize(w, h)
+                        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    }.asImageBitmap().takeIf { cache.valid(host, epoch) }
+                }
+            }
         }
     }
 
-    /** Cap the disk cache at ~200 MB, oldest first. */
-    private fun prune() {
-        val files = root.listFiles()?.sortedBy { it.lastModified() } ?: return
-        var total = files.sumOf { it.length() }
-        for (f in files) {
-            if (total <= 200L * 1024 * 1024) break
-            total -= f.length()
-            f.delete()
-        }
+    private suspend inline fun <T> safely(block: () -> T?): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
+        thumbs.evictAll()
+        null
     }
+}
+
+/** Budget for wide-gamut images and the second page being decoded during a swipe. */
+internal fun imageDecodeSize(w: Int, h: Int, heap: Long, thumbnail: Boolean): Pair<Int, Int> {
+    require(w > 0 && h > 0)
+    val edge = if (thumbnail) 320 else 4096
+    val area = heap.coerceAtLeast(64) / 8.0 / 8
+    val ratio = minOf(1.0, edge.toDouble() / max(w, h), sqrt(area / w / h))
+    return (w * ratio).roundToInt().coerceAtLeast(1) to (h * ratio).roundToInt().coerceAtLeast(1)
 }

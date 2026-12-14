@@ -43,15 +43,22 @@ sealed interface ApplyResult {
 }
 
 object TurnStore {
-    fun fromOpen(prev: SessionTimeline?, r: OpenResult): SessionTimeline {
-        if (r.kind == "replay" && prev != null && prev.epoch == r.epoch) {
-            val replayed = applyAll(prev, r.patches.orEmpty())
-            val t = when (replayed) {
-                is ApplyResult.Applied -> replayed.timeline
-                is ApplyResult.Gap -> replayed.timeline
-            }
-            return t.copy(title = r.title.ifEmpty { t.title }, seq = maxOf(t.seq, r.seq), state = r.state, pendingUi = r.pendingUi)
-        }
+    /** A replay is usable only if its entire range is present. A gap or a branch reset
+     * requires a snapshot. Do not advance the cursor past text that was never applied. */
+    fun checkedOpen(prev: SessionTimeline?, r: OpenResult): SessionTimeline? {
+        if (r.kind != "replay") return snapshot(r)
+        if (prev == null || r.epoch != prev.epoch || r.seq < prev.seq || !sameSession(prev.sessionKey, r.sessionKey)) return null
+        val patches = r.patches.orEmpty()
+        if (patches.any { it is dev.pi.remote.protocol.TimelineReset }) return null
+        val result = applyAll(prev, patches) as? ApplyResult.Applied ?: return null
+        if (result.timeline.seq != r.seq) return null
+        return result.timeline.copy(title = r.title.ifEmpty { prev.title }, state = r.state, pendingUi = r.pendingUi)
+    }
+
+    fun fromOpen(prev: SessionTimeline?, r: OpenResult): SessionTimeline =
+        requireNotNull(checkedOpen(prev, r)) { "Incomplete replay, request a snapshot" }
+
+    private fun snapshot(r: OpenResult): SessionTimeline {
         return SessionTimeline(
             sessionKey = r.sessionKey,
             title = r.title,
@@ -66,8 +73,10 @@ object TurnStore {
 
     /** Older page from `turn.page`, prepended. */
     fun prependOlder(t: SessionTimeline, older: List<Turn>, hasOlder: Boolean): SessionTimeline {
-        val known = t.turns.mapTo(HashSet()) { it.anchor }
-        return t.copy(turns = older.filter { it.anchor !in known } + t.turns, hasOlder = hasOlder)
+        val anchors = t.turns.mapTo(HashSet()) { it.anchor }
+        val ids = t.turns.mapTo(HashSet()) { it.id }
+        val unique = older.filter { it.id !in ids && anchors.add(it.anchor) && ids.add(it.id) }
+        return t.copy(turns = unique + t.turns, hasOlder = hasOlder && unique.isNotEmpty())
     }
 
     fun applyAll(start: SessionTimeline, patches: List<TurnPatch>): ApplyResult {
@@ -133,6 +142,18 @@ object TurnStore {
 
     fun addUi(t: SessionTimeline, req: UiRequest): SessionTimeline =
         if (req.method == "notify" || t.pendingUi.any { it.id == req.id }) t else t.copy(pendingUi = t.pendingUi + req)
+
+    /** During open, the RPC reply and independent UI events may reach different coroutines
+     * in either order. Apply the last observed event per id to the server's snapshot. */
+    fun mergeUi(t: SessionTimeline, events: Map<String, UiRequest?>): SessionTimeline {
+        if (events.isEmpty()) return t
+        val live = t.pendingUi.associateBy { it.id }.toMutableMap()
+        events.forEach { (id, request) ->
+            if (request == null) live.remove(id)
+            else if (request.method != "notify" && sameSession(t.sessionKey, request.sessionKey)) live[id] = request
+        }
+        return t.copy(pendingUi = live.values.toList())
+    }
 
     fun removeUi(t: SessionTimeline, id: String): SessionTimeline = t.copy(pendingUi = t.pendingUi.filterNot { it.id == id })
 }

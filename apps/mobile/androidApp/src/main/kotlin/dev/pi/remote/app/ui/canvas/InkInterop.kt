@@ -1,5 +1,8 @@
+@file:SuppressLint("RestrictedApi")
+
 package dev.pi.remote.app.ui.canvas
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BlendMode
 import android.graphics.Canvas
@@ -34,13 +37,9 @@ import dev.pi.remote.protocol.CanvasNodeWire
 import dev.pi.remote.protocol.CanvasStroke
 import dev.pi.remote.protocol.CanvasStrokeBBox
 import java.io.ByteArrayOutputStream
-import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Bidirectional bridge between Pi's cross-platform `.canvas.json` vector stroke schema
@@ -352,23 +351,8 @@ object InkInterop {
     }
 
     /** Run 4D width-aware corner-preserving RDP simplification off the UI thread (`Dispatchers.Default`) before network sync. */
-    fun simplifyWireForSync(wire: CanvasStroke, drawScale: Double = 1.0): CanvasStroke {
-        if (wire.rawInput == true || wire.points.size <= 10 || (wire.tool != "pen" && wire.tool != "highlighter") || wire.straight == true) {
-            return wire
-        }
-        val simplified = if (wire.tool == "highlighter") {
-            CanvasBoardReducer.compactPoints(wire.points, 0.45 * max(0.25, drawScale))
-        } else {
-            CanvasStrokeEngine.simplifyStrokePoints(
-                points = wire.points,
-                brush = wire.brush ?: "gel",
-                size = wire.size,
-                hasRealPressure = wire.hasRealPressure == true,
-                scale = drawScale,
-            )
-        }
-        return wire.copy(points = simplified)
-    }
+    fun simplifyWireForSync(wire: CanvasStroke, drawScale: Double = 1.0): CanvasStroke =
+        CanvasBoardReducer.simplifyWireForSync(wire, drawScale)
 
     /** Extract simplified world-space `CanvasStroke` points from a finished `androidx.ink.strokes.Stroke`. */
     fun inkStrokeToWire(
@@ -476,17 +460,11 @@ object InkInterop {
                 canvas.drawLine(x0, y0, x1, y1, paint)
                 if (stroke.tool == "arrow") {
                     paint.pathEffect = null
-                    val ang = atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())
-                    val headLen = max(10.0, stroke.size * 3.4)
-                    val spread = PI / 6.5
-                    val hx1 = (x1 - headLen * cos(ang - spread)).toFloat()
-                    val hy1 = (y1 - headLen * sin(ang - spread)).toFloat()
-                    val hx2 = (x1 - headLen * cos(ang + spread)).toFloat()
-                    val hy2 = (y1 - headLen * sin(ang + spread)).toFloat()
+                    val wings = CanvasStrokeEngine.arrowWings(stroke)
                     val path = Path().apply {
-                        moveTo(hx1, hy1)
+                        moveTo(wings[0].first.toFloat(), wings[0].second.toFloat())
                         lineTo(x1, y1)
-                        lineTo(hx2, hy2)
+                        lineTo(wings[1].first.toFloat(), wings[1].second.toFloat())
                     }
                     canvas.drawPath(path, paint)
                 }
@@ -647,79 +625,38 @@ object InkInterop {
         quality: Int = 88,
     ): ByteArray {
         val target = region ?: computeBoardWorldBounds(board, includeAiLayer)
-        val pad = 28.0
-        val wx = (target.minX - pad).toFloat()
-        val wy = (target.minY - pad).toFloat()
-        val ww = max(160f, (target.maxX - target.minX + pad * 2.0).toFloat())
-        val wh = max(160f, (target.maxY - target.minY + pad * 2.0).toFloat())
-
-        val scale = min(2.0f, maxEdgePx.toFloat() / max(ww, wh)).coerceAtLeast(0.5f)
+        val pad = if (region == null) 28.0 else 8.0
+        val ww = max(1f, (target.maxX - target.minX + pad * 2).toFloat())
+        val wh = max(1f, (target.maxY - target.minY + pad * 2).toFloat())
+        // A lower scale bound crops the end of a long page stack. Keep the entire
+        // requested world rectangle visible, including the last line on the last page.
+        val scale = min(2f, maxEdgePx.toFloat() / max(ww, wh))
         val outW = (ww * scale).roundToInt().coerceIn(160, maxEdgePx)
         val outH = (wh * scale).roundToInt().coerceIn(160, maxEdgePx)
+        val wx = ((target.minX + target.maxX) / 2 - outW / (2f * scale)).toFloat()
+        val wy = ((target.minY + target.maxY) / 2 - outH / (2f * scale)).toFloat()
 
         val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.drawColor(android.graphics.Color.WHITE)
+        if (region != null) {
+            // Minimum bitmap dimensions add whitespace, never neighbouring content.
+            canvas.clipRect(
+                (region.minX.toFloat() - wx) * scale, (region.minY.toFloat() - wy) * scale,
+                (region.maxX.toFloat() - wx) * scale, (region.maxY.toFloat() - wy) * scale,
+            )
+        }
 
         val worldToBitmap = Matrix().apply {
             postTranslate(-wx, -wy)
             postScale(scale, scale)
         }
 
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.4f
-            color = android.graphics.Color.argb(90, 110, 110, 120)
-        }
-        val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = android.graphics.Color.argb(245, 250, 250, 252)
-        }
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(24, 24, 27)
-            textSize = 13.5f
-            isFakeBoldText = true
-        }
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(55, 55, 62)
-            textSize = 12.2f
-        }
-        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
+        val darkInkColor = Color(0xFF18181B)
+        val darkInkArgb = darkInkColor.toArgb()
         canvas.withSave {
             concat(worldToBitmap)
-
-            board.pages?.forEach { page ->
-                val rect = RectF(page.x.toFloat(), page.y.toFloat(), (page.x + page.w).toFloat(), (page.y + page.h).toFloat())
-                drawRoundRect(rect, 8f, 8f, borderPaint)
-                page.backgroundFilePath?.let { path ->
-                    assetBitmaps[path]?.let { pb ->
-                        drawBitmap(pb, null, fitCenterRect(pb.width, pb.height, rect), bmpPaint)
-                    }
-                }
-            }
-
-            val nodesById = board.nodes.associateBy { it.id }
-            val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 1.8f
-                color = android.graphics.Color.argb(165, 100, 100, 116)
-            }
-            board.edges.forEach { e ->
-                val from = nodesById[e.from] ?: return@forEach
-                val to = nodesById[e.to] ?: return@forEach
-                drawLine(
-                    from.x + from.w / 2f,
-                    from.y + from.h / 2f,
-                    to.x + to.w / 2f,
-                    to.y + to.h / 2f,
-                    edgePaint,
-                )
-            }
-
-            board.nodes.forEach { node ->
-                drawCardInWorld(this, node, assetBitmaps, cardFillPaint, borderPaint, titlePaint, bodyPaint, bmpPaint)
-            }
+            BoardArtwork(false, darkInkArgb).draw(this, board, assetBitmaps)
         }
 
         val renderer = try {
@@ -727,8 +664,6 @@ object InkInterop {
         } catch (_: Throwable) {
             null
         }
-        val darkInkColor = Color(0xFF18181B)
-        val darkInkArgb = darkInkColor.toArgb()
         val multiplyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             if (Build.VERSION.SDK_INT >= 29) {
                 blendMode = BlendMode.MULTIPLY
@@ -738,6 +673,11 @@ object InkInterop {
         board.strokes.forEach { s ->
             if (!includeAiLayer && (s.author == "ai" || s.layer == "grading")) return@forEach
             if (s.tool == "pen" || s.tool == "highlighter") {
+                if (region != null) {
+                    val bounds = s.bbox ?: CanvasBoardReducer.computeStrokeBounds(s)
+                    if (bounds.maxX < region.minX || bounds.minX > region.maxX ||
+                        bounds.maxY < region.minY || bounds.minY > region.maxY) return@forEach
+                }
                 val ink = if (renderer != null) wireToInkStroke(s, darkInkColor) else null
                 if (renderer != null && ink != null) {
                     if (s.tool == "highlighter") {
@@ -777,52 +717,4 @@ object InkInterop {
         return out.toByteArray()
     }
 
-    private fun drawCardInWorld(
-        canvas: Canvas,
-        node: CanvasNodeWire,
-        assetBitmaps: Map<String, Bitmap>,
-        fillPaint: Paint,
-        borderPaint: Paint,
-        titlePaint: Paint,
-        bodyPaint: Paint,
-        bmpPaint: Paint,
-    ) {
-        val rect = RectF(node.x.toFloat(), node.y.toFloat(), (node.x + node.w).toFloat(), (node.y + node.h).toFloat())
-        if (node.type != "group") {
-            canvas.drawRoundRect(rect, 12f, 12f, fillPaint)
-        }
-        canvas.drawRoundRect(rect, 12f, 12f, borderPaint)
-        val title = node.title ?: node.id
-        canvas.withSave {
-            clipRect(rect)
-            drawText(title, rect.left + 14f, rect.top + 22f, titlePaint)
-            val bitmap = node.filePath?.let { assetBitmaps[it] }
-            if (bitmap != null) {
-                val imgBox = RectF(rect.left + 10f, rect.top + 32f, rect.right - 10f, rect.bottom - 10f)
-                if (imgBox.width() > 8f && imgBox.height() > 8f) {
-                    drawBitmap(bitmap, null, fitCenterRect(bitmap.width, bitmap.height, imgBox), bmpPaint)
-                }
-            } else {
-                val body = (node.markdown ?: node.caption ?: node.code).orEmpty()
-                if (body.isNotBlank()) {
-                    var y = rect.top + 44f
-                    for (line in body.lines().take(18)) {
-                        if (y > rect.bottom - 10f) break
-                        drawText(line.take(90), rect.left + 14f, y, bodyPaint)
-                        y += 17f
-                    }
-                }
-            }
-        }
-    }
-
-    private fun fitCenterRect(srcW: Int, srcH: Int, dst: RectF): RectF {
-        if (srcW <= 0 || srcH <= 0) return dst
-        val scale = min(dst.width() / srcW.toFloat(), dst.height() / srcH.toFloat())
-        val w = srcW * scale
-        val h = srcH * scale
-        val cx = dst.centerX()
-        val cy = dst.centerY()
-        return RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
-    }
 }

@@ -1,99 +1,82 @@
 package dev.pi.remote.app.ui.session
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.pi.remote.R
 import dev.pi.remote.app.theme.Pi
 import dev.pi.remote.app.theme.PiIcon
 import dev.pi.remote.app.theme.PiIcons
+import dev.pi.remote.app.ui.Banner
+import dev.pi.remote.app.ui.ConfirmActionSheet
 import dev.pi.remote.app.ui.Hairline
-import dev.pi.remote.app.ui.Spinner
+import dev.pi.remote.app.ui.IconAction
+import dev.pi.remote.app.ui.PiSheet
+import dev.pi.remote.app.ui.PrimaryButton
+import dev.pi.remote.app.ui.QuietButton
+import dev.pi.remote.app.ui.SearchInput
+import dev.pi.remote.app.ui.SheetTitle
 import dev.pi.remote.app.ui.formatAgo
+import dev.pi.remote.app.ui.rich.FileTarget
 import dev.pi.remote.protocol.FileEntry
 import dev.pi.remote.protocol.FileListResult
-import kotlinx.coroutines.delay
 
 /** Desktop `fileReference`: `@path`, quoted when the path has whitespace. */
-fun fileMention(path: String): String {
-    val p = path.replace('\\', '/')
-    return if (p.none { it.isWhitespace() }) "@$p" else "@\"" + p.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
-}
+fun fileMention(path: String): String = FileTarget(path).mentionRef()
 
 /** Insert mentions at the cursor, keeping one space on each side. */
-fun insertMentions(v: TextFieldValue, paths: List<String>): TextFieldValue {
+fun insertMentions(v: TextFieldValue, paths: List<String>): TextFieldValue =
+    insertReferences(v, paths.map(::fileMention))
+
+internal fun insertReferences(v: TextFieldValue, paths: List<String>): TextFieldValue {
     if (paths.isEmpty()) return v
     val at = v.selection.end.coerceIn(0, v.text.length)
     val before = v.text.substring(0, at)
     val after = v.text.substring(at)
     val lead = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
-    val chunk = lead + paths.joinToString(" ") { fileMention(it) } + if (after.firstOrNull()?.isWhitespace() == true) "" else " "
+    val chunk = lead + paths.joinToString(" ") + if (after.firstOrNull()?.isWhitespace() == true) "" else " "
     return TextFieldValue(before + chunk + after, TextRange(at + chunk.length))
 }
 
@@ -103,187 +86,145 @@ fun formatSize(bytes: Long): String = when {
     else -> "%.1f MB".format(bytes / 1048576.0)
 }
 
-/**
- * Floating file manager over the session (the composer's `@` button): browse the project folder by
- * folder or search it, tick files (long-press ticks a folder), insert them as `@path` mentions.
- * Back goes up a folder before it closes.
- */
-@OptIn(ExperimentalFoundationApi::class)
+/** Folder navigation, global search and multi-select share one draft selection. */
 @Composable
-fun FilePicker(
+internal fun FilePicker(
     projectName: String,
+    book: ProjectFiles,
+    connected: Boolean,
+    canWrite: Boolean,
     load: suspend (String) -> FileListResult?,
     search: suspend (String) -> List<FileEntry>?,
-    onInsert: (List<String>) -> Unit,
-    onDismiss: () -> Unit,
-    onPreview: ((String) -> Unit)? = null,
+    onInsert: (List<String>) -> Boolean,
 ) {
-    val shown = remember { MutableTransitionState(false).apply { targetState = true } }
-    var closing by remember { mutableStateOf(false) }
+    val request = book.revision
+    LaunchedEffect(request, connected) { book.fetch(request, load, search) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
     fun close() {
-        closing = true
-        shown.targetState = false
+        if (book.picked.isEmpty()) book.close() else confirm = true
     }
-    LaunchedEffect(shown.currentState, shown.isIdle) { if (closing && shown.isIdle && !shown.currentState) onDismiss() }
-
-    var path by remember { mutableStateOf("") }
-    var forward by remember { mutableStateOf(true) }
-    val cache = remember { mutableStateMapOf<String, FileListResult>() }
-    val failed = remember { mutableStateMapOf<String, Boolean>() }
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<FileEntry>?>(null) }
-    val picked = remember { mutableStateListOf<String>() }
-    val haptic = LocalHapticFeedback.current
-
-    LaunchedEffect(path) {
-        if (path !in cache) {
-            failed.remove(path)
-            load(path.ifEmpty { "." })?.let { cache[path] = it } ?: run { failed[path] = true }
+    fun back() {
+        when {
+            book.query.isNotEmpty() -> book.find("")
+            book.path.isNotEmpty() -> book.folder(book.path.substringBeforeLast('/', ""))
+            else -> close()
         }
     }
-    LaunchedEffect(query) {
-        if (query.isBlank()) {
-            results = null
-            return@LaunchedEffect
-        }
-        delay(180)
-        results = search(query.trim()).orEmpty()
-    }
-    fun open(dir: String) {
-        forward = true
-        path = dir
-    }
-    fun up() {
-        forward = false
-        path = path.substringBeforeLast('/', "")
-    }
-    fun toggle(p: String) {
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        if (p in picked) picked.remove(p) else picked.add(p)
-    }
 
-    Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        // Inside the dialog: its window receives back, not the activity.
-        BackHandler {
-            when {
-                query.isNotEmpty() -> query = ""
-                path.isNotEmpty() -> up()
-                else -> close()
+    ReaderDialog(::back) {
+        val haptic = LocalHapticFeedback.current
+        val focus = LocalFocusManager.current
+        fun toggle(entry: FileEntry) {
+            if (canWrite) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                book.toggle(entry.path)
             }
         }
-        Box(
-            Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = ::close)
-                .statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 16.dp),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            AnimatedVisibility(
-                shown,
-                enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.94f) +
-                    slideInVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) { it / 12 },
-                exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.96f) + slideOutVertically(tween(140)) { it / 16 },
-            ) {
-                val shape = RoundedCornerShape(20.dp)
-                val maxH = (LocalConfiguration.current.screenHeightDp * 0.74f).dp
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = maxH).shadow(18.dp, shape, ambientColor = Pi.c.fg.copy(alpha = 0.25f), spotColor = Pi.c.fg.copy(alpha = 0.25f))
-                        .clip(shape).background(Pi.c.bg).border(1.dp, Pi.c.line, shape)
-                        // Swallow taps so they do not reach the dismiss layer.
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
-                ) {
-                    Breadcrumbs(projectName, path, onJump = { target ->
-                        if (target != path) {
-                            forward = target.length > path.length
-                            path = target
-                        }
-                    }, onClose = ::close)
-                    Row(
-                        Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Pi.c.surface).padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PiIcon(PiIcons.Search, Pi.c.fg3, 14.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Box(Modifier.weight(1f)) {
-                            if (query.isEmpty()) Text(stringResource(R.string.files_search), style = Pi.t.secondary.copy(color = Pi.c.fg3))
-                            BasicTextField(query, { query = it }, textStyle = Pi.t.secondary.copy(color = Pi.c.fg), cursorBrush = SolidColor(Pi.c.fg), singleLine = true, modifier = Modifier.fillMaxWidth())
-                        }
-                        if (query.isNotEmpty()) PiIcon(PiIcons.X, Pi.c.fg3, 14.dp, Modifier.clip(CircleShape).clickable(role = Role.Button) { query = "" })
+        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            val short = maxHeight < 270.dp
+            val tiny = maxHeight < 185.dp
+            val path = book.path
+            val filtering = book.showingQuery
+            Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().fillMaxHeight()) {
+                if (!short) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).heightIn(min = 54.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconAction(PiIcons.X, stringResource(R.string.close), ::close)
+                        ReaderTitle(stringResource(R.string.reader_choose), projectName, Modifier.weight(1f))
+                        IconAction(PiIcons.Refresh, stringResource(R.string.reader_refresh), book::refresh, enabled = connected)
                     }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = if (short) 4.dp else 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (short) IconAction(PiIcons.ChevronLeft, stringResource(R.string.back), ::back)
+                    SearchInput(book.query, book::find, stringResource(R.string.files_search), Modifier.weight(1f))
+                }
+                if (path.isNotEmpty() && !filtering && !short) {
+                    Breadcrumbs(projectName, path, book::folder)
+                }
+                if (book.inserted && !short) {
+                    Banner(stringResource(R.string.reader_cited), stringResource(R.string.close)) { book.inserted = false }
+                }
+                if (!short && !connected) Banner(stringResource(R.string.settings_need_connection))
+                val listing = book.listing
+                Box(Modifier.weight(1f)) {
+                    when {
+                        book.failed -> ReaderState(if (filtering) R.string.reader_retry_search else R.string.files_failed, book::refresh)
+                        listing == null -> ReaderState(null)
+                        listing.entries.isEmpty() -> ReaderState(if (filtering) R.string.files_none else R.string.files_empty)
+                        else -> key(path, book.query.trim()) {
+                            LazyColumn(Modifier.fillMaxWidth()) {
+                                items(listing.entries, key = { it.path }) { entry ->
+                                    val picked = entry.path in book.picked
+                                    val preview = {
+                                        focus.clearFocus()
+                                        book.show(FileTarget(entry.path))
+                                    }
+                                    EntryRow(entry, picked, filtering, canWrite, { toggle(entry) }, preview) {
+                                        when {
+                                            entry.dir -> {
+                                                focus.clearFocus()
+                                                book.folder(entry.path)
+                                            }
+                                            canWrite -> toggle(entry)
+                                            else -> preview()
+                                        }
+                                    }
+                                }
+                                if (listing.truncated) item {
+                                    Text(stringResource(R.string.files_truncated), style = Pi.t.secondary,
+                                        color = Pi.c.warn, modifier = Modifier.padding(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (book.picked.isNotEmpty() && !tiny) {
                     Hairline()
-                    Box(Modifier.weight(1f, fill = false).heightIn(min = 240.dp)) {
-                        if (query.isNotBlank()) {
-                            val r = results
-                            when {
-                                r == null -> Centered { Spinner(Pi.c.fg3, 16.dp) }
-                                r.isEmpty() -> Centered { Text(stringResource(R.string.files_none), style = Pi.t.secondary.copy(color = Pi.c.fg3)) }
-                                else -> LazyColumn(Modifier.fillMaxWidth()) {
-                                    items(r, key = { "s" + it.path }) { e ->
-                                        EntryRow(
-                                            e, e.path in picked, showPath = true,
-                                            onClick = { if (e.dir) { query = ""; open(e.path) } else toggle(e.path) },
-                                            onLongClick = { toggle(e.path) },
-                                            onPreview = if (!e.dir && onPreview != null) ({ onPreview(e.path) }) else null,
-                                            modifier = Modifier.animateItem(),
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            AnimatedContent(
-                                path,
-                                transitionSpec = {
-                                    val dir = if (forward) 1 else -1
-                                    (slideInHorizontally(spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)) { dir * it / 3 } + fadeIn(tween(180))) togetherWith
-                                        (slideOutHorizontally(tween(160)) { -dir * it / 4 } + fadeOut(tween(120)))
-                                },
-                                label = "folder",
-                            ) { dir ->
-                                val listing = cache[dir]
-                                when {
-                                    listing != null && listing.entries.isEmpty() -> Centered { Text(stringResource(R.string.files_empty), style = Pi.t.secondary.copy(color = Pi.c.fg3)) }
-                                    listing != null -> LazyColumn(Modifier.fillMaxWidth()) {
-                                        items(listing.entries, key = { it.path }) { e ->
-                                            EntryRow(
-                                                e, e.path in picked, showPath = false,
-                                                onClick = { if (e.dir) open(e.path) else toggle(e.path) },
-                                                onLongClick = { toggle(e.path) },
-                                                onPreview = if (!e.dir && onPreview != null) ({ onPreview(e.path) }) else null,
-                                            )
-                                        }
-                                        if (listing.truncated) item("more") {
-                                            Text(stringResource(R.string.files_truncated), style = Pi.t.meta.copy(color = Pi.c.fg3), modifier = Modifier.padding(16.dp))
-                                        }
-                                    }
-                                    failed[dir] == true -> Centered { Text(stringResource(R.string.files_failed), style = Pi.t.secondary.copy(color = Pi.c.fg3)) }
-                                    else -> Centered { Spinner(Pi.c.fg3, 16.dp) }
-                                }
-                            }
-                        }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        QuietButton(stringResource(R.string.reader_picked, book.picked.size),
+                            { focus.clearFocus(); book.reviewing = true }, icon = PiIcons.Layers)
+                        Spacer(Modifier.weight(1f))
+                        PrimaryButton(stringResource(R.string.files_insert, book.picked.size), { book.insert(onInsert) },
+                            enabled = canWrite)
                     }
-                    AnimatedVisibility(
-                        picked.isNotEmpty(),
-                        enter = fadeIn(tween(140)) + slideInVertically(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)) { it },
-                        exit = fadeOut(tween(100)) + slideOutVertically(tween(140)) { it },
-                    ) {
-                        Column {
-                            Hairline()
-                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    picked.joinToString("  ") { it.substringAfterLast('/') },
-                                    style = Pi.t.meta.copy(color = Pi.c.fg2), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    stringResource(R.string.files_insert, picked.size),
-                                    style = Pi.t.secondary.copy(color = Pi.c.bg),
-                                    modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(Pi.c.fg).clickable(role = Role.Button) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onInsert(picked.toList())
-                                        close()
-                                    }.padding(horizontal = 16.dp, vertical = 9.dp),
-                                )
-                            }
-                        }
+                }
+            }
+        }
+        if (book.reviewing) PiSheet({ book.reviewing = false }) {
+            LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                item { SheetTitle(stringResource(R.string.reader_selected_paths)) }
+                items(book.picked, key = { it }) { path ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(path, color = Pi.c.fg, style = Pi.t.body, modifier = Modifier.weight(1f))
+                        IconAction(PiIcons.X, stringResource(R.string.reader_unpick, path), { book.toggle(path) })
                     }
+                }
+            }
+        }
+        if (confirm) ConfirmActionSheet(stringResource(R.string.reader_clear_pick),
+            stringResource(R.string.reader_clear_pick_hint), stringResource(R.string.share_discard), book::close, { confirm = false })
+    }
+}
+
+@Composable
+private fun Breadcrumbs(projectName: String, path: String, go: (String) -> Unit) {
+    val parts = remember(path) { path.split('/').filter { it.isNotEmpty() } }
+    val state = rememberLazyListState()
+    LaunchedEffect(path) { state.scrollToItem(parts.size) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconAction(PiIcons.ChevronLeft, stringResource(R.string.reader_up), { go(path.substringBeforeLast('/', "")) })
+        LazyRow(Modifier.weight(1f), state = state, verticalAlignment = Alignment.CenterVertically) {
+            item {
+                QuietButton(projectName.ifEmpty { stringResource(R.string.reader_choose) }, { go("") }, color = Pi.c.blue)
+            }
+            items(parts.size) { i ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 14.dp)
+                    if (i == parts.lastIndex) {
+                        Text(parts[i], style = Pi.t.secondary, color = Pi.c.fg, modifier = Modifier.padding(horizontal = 10.dp))
+                    } else QuietButton(parts[i], { go(parts.take(i + 1).joinToString("/")) }, color = Pi.c.blue)
                 }
             }
         }
@@ -291,73 +232,35 @@ fun FilePicker(
 }
 
 @Composable
-private fun Centered(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 240.dp), contentAlignment = Alignment.Center) { content() }
-}
-
-@Composable
-private fun Breadcrumbs(projectName: String, path: String, onJump: (String) -> Unit, onClose: () -> Unit) {
-    val scroll = rememberScrollState()
-    LaunchedEffect(path) { scroll.animateScrollTo(scroll.maxValue) }
-    val segments = if (path.isEmpty()) emptyList() else path.split('/')
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-            Crumb(projectName.ifEmpty { "/" }, current = segments.isEmpty()) { onJump("") }
-            segments.forEachIndexed { i, s ->
-                PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 11.dp)
-                Crumb(s, current = i == segments.lastIndex) { onJump(segments.take(i + 1).joinToString("/")) }
-            }
-        }
-        Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose), contentAlignment = Alignment.Center) {
-            PiIcon(PiIcons.X, Pi.c.fg2, 15.dp, contentDescription = stringResource(R.string.close))
-        }
-    }
-}
-
-@Composable
-private fun Crumb(text: String, current: Boolean, onClick: () -> Unit) {
-    Text(
-        text,
-        style = (if (current) Pi.t.secondary.copy(color = Pi.c.fg) else Pi.t.secondary.copy(color = Pi.c.fg3)),
-        maxLines = 1,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !current, role = Role.Button, onClick = onClick).padding(horizontal = 6.dp, vertical = 6.dp),
-    )
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
 private fun EntryRow(
-    e: FileEntry,
-    picked: Boolean,
-    showPath: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onPreview: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
+    e: FileEntry, picked: Boolean, showPath: Boolean, canWrite: Boolean,
+    toggle: () -> Unit, preview: () -> Unit, open: () -> Unit,
 ) {
-    val bg by animateFloatAsState(if (picked) 1f else 0f, spring(stiffness = Spring.StiffnessMedium), label = "picked")
+    val label = stringResource(if (picked) R.string.reader_unpick else R.string.reader_pick, e.name)
     Row(
-        modifier.fillMaxWidth().background(Pi.c.surface.copy(alpha = bg)).combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
-            .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 7.dp),
+        Modifier.fillMaxWidth().background(if (picked) Pi.c.blue.copy(alpha = .08f) else Pi.c.bg).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PiIcon(if (e.dir) PiIcons.Folder else PiIcons.File, if (e.dir) Pi.c.fg2 else Pi.c.fg3, 17.dp)
-        Column(Modifier.weight(1f)) {
-            Text(e.name, style = Pi.t.body.copy(color = Pi.c.fg), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val meta = if (showPath) e.path.substringBeforeLast('/', "").ifEmpty { null }
-            else listOfNotNull(e.size?.takeIf { !e.dir }?.let(::formatSize), e.mtime?.let { formatAgo(it) }).joinToString(" · ").ifEmpty { null }
-            meta?.let { Text(it, style = Pi.t.meta.copy(color = Pi.c.fg3), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Row(Modifier.weight(1f).combinedClickable(role = Role.Button, onClick = open,
+            onLongClickLabel = if (canWrite) label else null, onLongClick = if (canWrite) toggle else null).heightIn(min = 58.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PiIcon(if (e.dir) PiIcons.Folder else PiIcons.File, if (e.dir || picked) Pi.c.blue else Pi.c.fg2, 19.dp)
+            val meta = if (showPath) e.path.substringBeforeLast('/', "")
+            else listOfNotNull(e.size?.takeIf { !e.dir }?.let(::formatSize), e.mtime?.let { formatAgo(it) }).joinToString(" · ")
+            ReaderTitle(e.name, meta, Modifier.weight(1f))
+            if (e.dir) PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 16.dp)
         }
-        if (onPreview != null) {
-            Box(Modifier.size(30.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onPreview), contentAlignment = Alignment.Center) {
-                PiIcon(PiIcons.Eye, Pi.c.fg3, 14.dp, contentDescription = stringResource(R.string.file_preview_open))
+        if (!e.dir) IconAction(PiIcons.Eye, stringResource(R.string.reader_preview, e.name), preview, size = 19.dp)
+        if (canWrite) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).semantics { contentDescription = label }
+                .toggleable(picked, role = Role.Checkbox) { toggle() }, contentAlignment = Alignment.Center) {
+                val shape = RoundedCornerShape(6.dp)
+                Box(Modifier.size(20.dp).clip(shape).then(
+                    if (picked) Modifier.background(Pi.c.blue) else Modifier.border(1.dp, Pi.c.fg3, shape)
+                ), contentAlignment = Alignment.Center) {
+                    if (picked) PiIcon(PiIcons.Check, Pi.c.bg, 15.dp)
+                }
             }
-        }
-        when {
-            picked -> Box(Modifier.size(20.dp).clip(CircleShape).background(Pi.c.fg), contentAlignment = Alignment.Center) { PiIcon(PiIcons.Check, Pi.c.bg, 12.dp) }
-            e.dir -> PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 14.dp)
-            else -> Box(Modifier.size(20.dp).clip(CircleShape).border(1.dp, Pi.c.line, CircleShape))
         }
     }
 }

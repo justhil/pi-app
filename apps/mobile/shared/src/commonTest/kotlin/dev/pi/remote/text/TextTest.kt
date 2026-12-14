@@ -7,6 +7,20 @@ import kotlin.test.assertTrue
 
 class RichTextTest {
     @Test
+    fun acceptsV2FlatBlocksAndPreservesPanelFieldsOutsideTheCatalog() {
+        val flat = assertIs<RichText.PiUiParse.Ok>(RichText.parsePiUi(
+            """{"component":"chart","title":"Load","x":["4"],"series":[{"name":"CPU","data":[42]}]}""", true,
+        ))
+        assertEquals(setOf("title", "x", "series"), flat.props.keys)
+        val mixed = assertIs<RichText.PiUiParse.Ok>(RichText.parsePiUi(
+            """{"component":"panel","id":"a","version":2,"state":{"n":3},"children":[],"title":"Old","description":"Try it","props":{"title":"New"}}""", true,
+        ))
+        assertEquals(setOf("title", "description"), mixed.props.keys)
+        assertEquals("\"New\"", mixed.props["title"].toString())
+        assertEquals("""{"n":3}""", mixed.source["state"].toString())
+    }
+
+    @Test
     fun splitsFencesAndKeepsMarkdownBetween() {
         val text = "修好了：\n\n```ts\nconst a = 1\n```\n\n```pi-ui\n{\"component\":\"chart\",\"props\":{}}\n```\n\n$$\nt_n = 2^n\n$$\n结尾。"
         val s = RichText.segments(text, streaming = false)
@@ -69,12 +83,37 @@ class TimelineMathTest {
         assertTrue(!TimeDividers.showDivider(0, 29 * 60_000L, 0))
         assertTrue(TimeDividers.showDivider(0, 31 * 60_000L, 0))
         assertTrue(TimeDividers.showDivider(day - 1000, day + 1000, 0))
+        assertEquals("<1s", formatDuration(923))
         assertEquals("1m 32s", formatDuration(92_000))
         assertEquals("0:42", formatClock(42_500))
     }
 }
 
 class GanttMathTest {
+    @Test fun invalidSchedulesNeverTurnIntoEpochOrOverflowToMilestones() {
+        val source = GanttMath.TaskInput(name = "A", start = "2027-10-10")
+        val tasks = GanttMath.resolveTasks(listOf(source.copy(start = "invalid"), source.copy(end = "2026-02-30"),
+            source.copy(duration = 1e20), source.copy(end = "2026-01-01"), source, source.copy(id = "A#6"), source))
+        assertEquals(3, tasks.size)
+        assertEquals(3, tasks.map { it.key }.distinct().size)
+        assertEquals(null, GanttMath.parseDay("2026-02-301"))
+    }
+
+    @Test fun datesAreLimitedToTheVisibleWindowAndAnchoredOnScaleChange() {
+        val first = GanttMath.parseDay("0100-01-01")!!
+        val last = GanttMath.parseDay("9999-12-30")!!
+        val anchor = GanttMath.parseDay("2026-07-01")!!.toDouble()
+        for (scale in GanttMath.Scale.entries) {
+            val span = GanttMath.scaleDomain(first, last, scale)
+            val w = GanttMath.Window(span, scale, 364f, 4f, anchor)
+            assertEquals(182f, w.x(anchor.toInt()))
+            assertEquals(anchor + 10.0, w.pan(-40f))
+            assertTrue(GanttMath.bottomTier(w.range, scale).size < 100)
+            assertEquals(span.first.toDouble(), GanttMath.Window(span, scale, 364f, 4f, w.pan(1e10f)).left)
+            assertEquals(span.second.toDouble(), GanttMath.Window(span, scale, 364f, 4f, w.pan(-1e10f)).right)
+        }
+    }
+
     @Test
     fun calendarRoundTrip() {
         assertEquals(0, GanttMath.daysFromCivil(1970, 0, 1))

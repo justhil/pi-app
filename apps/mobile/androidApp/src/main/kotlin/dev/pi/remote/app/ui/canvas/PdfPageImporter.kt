@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import dev.pi.remote.R
 import dev.pi.remote.app.data.AttachmentPrep
 import dev.pi.remote.app.data.RemoteRepository
 import dev.pi.remote.protocol.CanvasNodeWire
@@ -15,18 +16,27 @@ import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-/**
- * Native Android PDF & camera/photo problem sheet importer using OS `PdfRenderer` and `ImageDecoder`
- * (zero third-party PDF libraries; persists pages into `<workspace>/.pi-canvas/assets/` so they never expire).
- */
+/** Render the requested source pages one at a time. Only the compressed pages leave the phone. */
 object PdfPageImporter {
 
     private const val PAGE_WORLD_WIDTH = 840
-    private const val PAGE_GAP_Y = 72
     private const val PDF_RASTER_LONG_EDGE = 1680 // Crisp 2x DPI on 840pt A4 sheet
-    private const val MAX_PDF_PAGES_PER_IMPORT = 16
+    internal const val LIMIT = 16
+
+    internal fun range(first: Int, last: Int, total: Int): IntRange? =
+        if (first in 1..total && last in first..total && last - first < LIMIT) first..last else null
+
+    suspend fun pageCount(context: Context, uri: Uri): Int = withContext(Dispatchers.IO) {
+        runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { file ->
+                PdfRenderer(file).use { it.pageCount }
+            }
+        }.getOrNull() ?: 0
+    }
 
     data class ImportedBoardSheets(
         val title: String,
@@ -48,12 +58,12 @@ object PdfPageImporter {
         uri: Uri,
         sessionKey: String,
         repo: RemoteRepository,
-        startIndex: Int = 0,
-        startY: Int = 48,
+        host: String,
+        selected: IntRange,
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
     ): Result<ImportedBoardSheets> = withContext(Dispatchers.IO) {
         runCatching {
-            val rawName = AttachmentPrep.displayName(context, uri).removeSuffix(".pdf").removeSuffix(".PDF").ifBlank { "PDF" }
+            val rawName = AttachmentPrep.displayName(context, uri).substringBeforeLast('.').ifBlank { "PDF" }.take(220)
             val pfd = context.contentResolver.openFileDescriptor(uri, "r")
                 ?: error("Cannot open PDF file")
             val tier = repo.linkQuality.value.tier
@@ -62,55 +72,56 @@ object PdfPageImporter {
 
             pfd.use { descriptor ->
                 PdfRenderer(descriptor).use { renderer ->
-                    val totalPages = renderer.pageCount.coerceAtMost(MAX_PDF_PAGES_PER_IMPORT)
-                    if (totalPages <= 0) error("PDF contains no pages")
+                    val pages = requireNotNull(range(selected.first, selected.last, renderer.pageCount))
+                    val frames = ArrayList<CanvasPageFrame>(pages.count())
 
-                    val frames = ArrayList<CanvasPageFrame>(totalPages)
-                    var cursorY = startY
-
-                    for (pageIdx in 0 until totalPages) {
-                        onProgress(pageIdx + 1, totalPages)
+                    for ((offset, number) in pages.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        val pageIdx = number - 1
+                        withContext(Dispatchers.Main) { onProgress(offset + 1, pages.count()) }
                         val (webpBytes, aspectH) = renderer.openPage(pageIdx).use { page ->
                             val pw = page.width.coerceAtLeast(1)
                             val ph = page.height.coerceAtLeast(1)
                             val scale = rasterEdge.toFloat() / max(pw, ph).toFloat()
-                            val bmpW = (pw * scale).roundToInt().coerceAtLeast(320)
-                            val bmpH = (ph * scale).roundToInt().coerceAtLeast(320)
+                            val bmpW = (pw * scale).roundToInt().coerceAtLeast(1)
+                            val bmpH = (ph * scale).roundToInt().coerceAtLeast(1)
 
                             val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-                            Canvas(bitmap).drawColor(Color.WHITE)
-                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-
-                            val out = ByteArrayOutputStream()
-                            bitmap.compress(webpLossyFormat(), webpQuality, out)
-                            val worldH = (PAGE_WORLD_WIDTH.toFloat() * ph.toFloat() / pw.toFloat()).roundToInt().coerceIn(360, 2400)
-                            bitmap.recycle()
-                            out.toByteArray() to worldH
+                            try {
+                                Canvas(bitmap).drawColor(Color.WHITE)
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val out = ByteArrayOutputStream()
+                                check(bitmap.compress(webpLossyFormat(), webpQuality, out))
+                                val height = (PAGE_WORLD_WIDTH.toFloat() * ph / pw).roundToInt().coerceIn(96, 4800)
+                                out.toByteArray() to height
+                            } finally {
+                                bitmap.recycle()
+                            }
                         }
 
-                        val uploaded = repo.canvasUploadAsset(
+                        currentCoroutineContext().ensureActive()
+                        check(repo.active.value?.hostId == host)
+                        val uploaded = repo.canvasUploadAsset(host,
                             sessionKey = sessionKey,
                             name = "$rawName-p${pageIdx + 1}.webp",
                             mime = "image/webp",
                             bytes = webpBytes,
                         ).getOrThrow()
 
-                        val logicalIdx = startIndex + pageIdx
                         frames.add(
                             CanvasPageFrame(
                                 id = "page-${UUID.randomUUID().toString().take(8)}",
-                                index = logicalIdx,
+                                index = offset,
                                 title = "$rawName · P${pageIdx + 1}",
                                 preset = if (aspectH >= PAGE_WORLD_WIDTH) "a4-portrait" else "a4-landscape",
                                 x = 48,
-                                y = cursorY,
+                                y = 0,
                                 w = PAGE_WORLD_WIDTH,
                                 h = aspectH,
                                 backgroundFilePath = uploaded.assetPath,
                                 invertInDark = true,
                             ),
                         )
-                        cursorY += aspectH + PAGE_GAP_Y
                     }
 
                     ImportedBoardSheets(title = rawName, pages = frames)
@@ -128,6 +139,7 @@ object PdfPageImporter {
         uri: Uri,
         sessionKey: String,
         repo: RemoteRepository,
+        host: String,
         centerX: Int = 360,
         centerY: Int = 300,
     ): Result<ImportedImageCard> = withContext(Dispatchers.IO) {
@@ -136,10 +148,13 @@ object PdfPageImporter {
             val prep = AttachmentPrep.prepare(context, uri, maxEdge = tier.imageMaxEdgePx, quality = tier.imageQuality)
             val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeByteArray(prep.bytes, 0, prep.bytes.size, opts)
-            val imgW = opts.outWidth.coerceAtLeast(240)
-            val imgH = opts.outHeight.coerceAtLeast(180)
+            val imgW = opts.outWidth
+            val imgH = opts.outHeight
+            check(imgW > 0 && imgH > 0)
+            currentCoroutineContext().ensureActive()
+            check(repo.active.value?.hostId == host)
 
-            val uploaded = repo.canvasUploadAsset(
+            val uploaded = repo.canvasUploadAsset(host,
                 sessionKey = sessionKey,
                 name = prep.name,
                 mime = prep.mime,
@@ -148,7 +163,7 @@ object PdfPageImporter {
 
             val cardW = 540
             val cardH = (cardW.toFloat() * imgH.toFloat() / imgW.toFloat() + 36f).roundToInt().coerceIn(220, 1280)
-            val stem = prep.name.substringBeforeLast('.').ifBlank { "图片" }
+            val stem = prep.name.substringBeforeLast('.').ifBlank { context.getString(R.string.canvas_new_photo) }.take(220)
             val node = CanvasNodeWire(
                 id = "img-${UUID.randomUUID().toString().take(8)}",
                 type = "image",

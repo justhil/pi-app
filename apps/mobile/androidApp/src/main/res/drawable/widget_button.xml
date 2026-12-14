@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="3dp" android:insetTop="2dp" android:insetBottom="2dp">
+    <shape>
+        <solid android:color="@color/widget_tint" />
+        <corners android:radius="14dp" />
+    </shape>
+</inset>

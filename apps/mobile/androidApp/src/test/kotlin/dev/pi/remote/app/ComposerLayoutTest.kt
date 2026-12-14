@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -39,6 +39,30 @@ import org.robolectric.annotation.GraphicsMode
 class ComposerLayoutTest {
     @get:Rule val compose = createComposeRule()
     private val ctx = ApplicationProvider.getApplicationContext<Context>()
+
+    @Test fun sendStaysDisarmedDuringTheTapThatClosesAnotherWindow() {
+        val focus = androidx.compose.runtime.mutableStateOf(true)
+        var ready = false
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val armed = dev.pi.remote.app.ui.session.composerTouchReady(focus.value)
+            androidx.compose.runtime.SideEffect { ready = armed }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(800)
+                focus.value = false
+                kotlinx.coroutines.delay(300)
+                focus.value = true
+            }
+        }
+        compose.mainClock.advanceTimeBy(650)
+        compose.runOnIdle { assertTrue(focus.value && ready) }
+        compose.mainClock.advanceTimeBy(300)
+        compose.runOnIdle { assertTrue(!focus.value && !ready) }
+        compose.mainClock.advanceTimeBy(300)
+        compose.runOnIdle { assertTrue(focus.value && !ready) }
+        compose.mainClock.advanceTimeBy(550)
+        compose.runOnIdle { assertTrue(focus.value && ready) }
+    }
 
     @Test fun longModelKeepsSendAndStop() {
         compose.setContent {

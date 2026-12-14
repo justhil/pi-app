@@ -22,6 +22,17 @@ class TurnStoreTest {
     private val patches = RemoteJson.decodeFromJsonElement(TurnPatchEvent.serializer(), value("event.turn.patch.0")).patches
 
     @Test
+    fun questionsCanArriveOrBeDismissedWhileTheSessionIsOpening() {
+        val t = TurnStore.fromOpen(null, open).copy(pendingUi = emptyList())
+        val a = dev.pi.remote.protocol.UiInput("a", t.sessionKey, method = "input", title = "A")
+        val b = a.copy(id = "b")
+        val other = a.copy(id = "c", sessionKey = "different")
+        val merged = TurnStore.mergeUi(t.copy(pendingUi = listOf(a)), mapOf("a" to null, "b" to b, "c" to other))
+        assertEquals(listOf(b), merged.pendingUi)
+        assertEquals(merged, TurnStore.mergeUi(merged, mapOf("b" to b)))
+    }
+
+    @Test
     fun snapshotThenLivePatchesBuildTheTurn() {
         val base = TurnStore.fromOpen(null, open).copy(seq = 0, turns = open.turns!!.take(1))
         val r = TurnStore.applyAll(base, patches)
@@ -70,6 +81,31 @@ class TurnStoreTest {
         assertEquals(base.turns.size + 1, merged.turns.size)
         assertEquals("e-old", merged.turns.first().anchor)
         assertEquals(false, merged.hasOlder)
+    }
+
+    @Test
+    fun aPartialReplayCannotAdvanceTheCursorAndAnOlderPageCannotDuplicateKeys() {
+        val base = TurnStore.fromOpen(null, open).copy(seq = 0, turns = open.turns!!.take(1))
+        val replay = open.copy(kind = "replay", seq = 7, patches = patches, turns = null)
+        assertEquals(7, TurnStore.checkedOpen(base, replay)?.seq)
+        assertEquals(null, TurnStore.checkedOpen(base, replay.copy(patches = patches.drop(1))))
+        assertEquals(null, TurnStore.checkedOpen(base, replay.copy(patches = patches.dropLast(1))))
+        assertEquals(null, TurnStore.checkedOpen(base, replay.copy(epoch = "restarted")))
+        assertEquals(null, TurnStore.checkedOpen(base, replay.copy(sessionKey = "another")))
+        val first = base.turns.first()
+        val older = first.copy(anchor = "older", id = "older")
+        val added = TurnStore.prependOlder(base, listOf(older, older, first.copy(anchor = "duplicate")), true)
+        assertEquals(listOf(older, first), added.turns)
+        assertEquals(false, TurnStore.prependOlder(added, listOf(older), true).hasOlder)
+    }
+
+    @Test
+    fun windowsEventKeysMatchTheOriginalPathsButDistinctPathsRemainDistinct() {
+        assertTrue(sameSession("""d:\work\会话\a%2Fb""", "D:/work/会话/a%2Fb"))
+        assertTrue(sameSession("""\\host\dir\\log""", "//host/dir/log"))
+        assertTrue(!sameSession("/work/App", "/work/app"))
+        assertTrue(!sameSession("D:/a%2Fb", "D:/a/b"))
+        assertTrue(!sameSession("", ""))
     }
 
     @Test

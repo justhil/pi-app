@@ -51,7 +51,7 @@ data class ScrubMark(val turnIndex: Int, val preview: String, val at: Long?)
 
 private val MARK_GAP = 22.dp
 private val TRACK_PAD = 16.dp
-private val TRACK_W = 30.dp
+private val TRACK_W = 18.dp
 
 /**
  * Desktop-style timeline scrubber: one mark per user message on a translucent track at the right
@@ -61,7 +61,7 @@ private val TRACK_W = 30.dp
  */
 @Composable
 fun ScrubberRail(marks: List<ScrubMark>, active: Int, onJump: (Int) -> Unit, modifier: Modifier = Modifier) {
-    if (marks.size < 2) return
+    if (marks.size < 3) return
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     var pointerY by remember { mutableStateOf<Float?>(null) }
@@ -72,9 +72,11 @@ fun ScrubberRail(marks: List<ScrubMark>, active: Int, onJump: (Int) -> Unit, mod
     val label = stringResource(R.string.scrubber)
     val engaged by animateFloatAsState(if (hover != null) 1f else 0f, label = "rail")
     BoxWithConstraints(modifier.fillMaxHeight()) {
+        if (maxHeight < 148.dp) return@BoxWithConstraints
         val n = marks.size
         val pad = with(density) { TRACK_PAD.toPx() }
-        val avail = with(density) { maxHeight.toPx() } - pad * 2
+        val maxTrack = minOf(maxHeight, 200.dp)
+        val avail = with(density) { maxTrack.toPx() } - pad * 2
         val gap = minOf(with(density) { MARK_GAP.toPx() }, avail / (n - 1))
         val trackH = gap * (n - 1) + pad * 2
         val trackTop = (with(density) { maxHeight.toPx() } - trackH) / 2
@@ -82,57 +84,66 @@ fun ScrubberRail(marks: List<ScrubMark>, active: Int, onJump: (Int) -> Unit, mod
         fun nearest(y: Float) = ((y - pad) / gap).roundToInt().coerceIn(0, n - 1)
 
         Box(
-            Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).width(TRACK_W).height(with(density) { trackH.toDp() })
+            Modifier.align(Alignment.CenterEnd).width(TRACK_W).height(with(density) { trackH.toDp() })
                 .systemGestureExclusion()
                 .clip(RoundedCornerShape(TRACK_W / 2))
-                .background(fg.copy(alpha = 0.05f + 0.05f * engaged))
+                .background(fg.copy(alpha = 0.06f * engaged))
                 .semantics { contentDescription = label }
-                .pointerInput(n) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        down.consume()
-                        fun at(y: Float) {
-                            pointerY = y
-                            val i = nearest(y)
-                            if (i != hover) {
-                                hover = i
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                jump(list[i].turnIndex)
+                .pointerInput(n, gap) {
+                    try {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            fun at(y: Float) {
+                                pointerY = y
+                                val i = nearest(y)
+                                if (i != hover) {
+                                    hover = i
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    list.getOrNull(i)?.let { jump(it.turnIndex) }
+                                }
                             }
+                            at(down.position.y)
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                if (change.positionChange() != Offset.Zero) at(change.position.y)
+                                change.consume()
+                            }
+                            hover = null
+                            pointerY = null
                         }
-                        at(down.position.y)
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            if (change.positionChange() != Offset.Zero) at(change.position.y)
-                            change.consume()
-                        }
+                    } finally {
                         hover = null
                         pointerY = null
                     }
                 },
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                for (i in 0 until n) {
+                // Draw a bounded number of ticks. Hit testing still addresses every message.
+                fun tick(i: Int, selected: Boolean) {
                     val y = markY(i)
+                    val pointer = pointerY
                     val lift = when {
                         hover == i -> 1f
-                        pointerY == null -> 0f
-                        else -> Scrubber.magnify(pointerY!! - y, radius = gap * 2.2f) * 0.6f
+                        pointer == null -> 0f
+                        else -> Scrubber.magnify(pointer - y, radius = gap * 2.2f) * 0.6f
                     }
-                    val base = if (i == active) 0.55f else 0.24f
-                    val w = ((if (i == active) 14f else 10f) + lift * 8f).dp.toPx()
+                    val base = if (selected) 0.58f else 0.22f
+                    val w = ((if (selected) 9f else 5f) + lift * 5f).dp.toPx()
                     drawRoundRect(
                         fg.copy(alpha = minOf(0.85f, base + lift * 0.3f)),
-                        Offset((size.width - w) / 2, y - 1.5.dp.toPx()),
-                        Size(w, 3.dp.toPx()),
-                        CornerRadius(1.5.dp.toPx()),
+                        Offset(size.width - w - 4.dp.toPx(), y - 1.dp.toPx()),
+                        Size(w, 2.dp.toPx()), CornerRadius(1.dp.toPx()),
                     )
                 }
+                val step = (7.dp.toPx() / gap).roundToInt().coerceAtLeast(1)
+                for (i in 0 until n step step) if (i != active && i != hover) tick(i, false)
+                tick((hover ?: active).coerceIn(0, n - 1), true)
             }
         }
-        hover?.let { i ->
+        hover?.takeIf { it in marks.indices }?.let { i ->
             val m = marks[i]
             Column(
                 Modifier.align(Alignment.TopEnd).offset { IntOffset(-(TRACK_W + 12.dp).roundToPx(), (trackTop + markY(i) - 24.dp.toPx()).roundToInt()) }

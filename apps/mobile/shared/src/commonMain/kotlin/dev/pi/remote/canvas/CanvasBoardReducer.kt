@@ -19,6 +19,24 @@ import kotlin.math.round
  */
 object CanvasBoardReducer {
 
+    fun simplifyWireForSync(wire: CanvasStroke, drawScale: Double = 1.0): CanvasStroke {
+        if (wire.rawInput == true || wire.points.size <= 10 || (wire.tool != "pen" && wire.tool != "highlighter") || wire.straight == true) {
+            return wire
+        }
+        val simplified = if (wire.tool == "highlighter") {
+            compactPoints(wire.points, 0.45 * max(0.25, drawScale))
+        } else {
+            CanvasStrokeEngine.simplifyStrokePoints(
+                points = wire.points,
+                brush = wire.brush ?: "gel",
+                size = wire.size,
+                hasRealPressure = wire.hasRealPressure == true,
+                scale = drawScale,
+            )
+        }
+        return wire.copy(points = simplified)
+    }
+
     data class LassoSelection(
         val strokeIds: Set<String>,
         val nodeIds: Set<String>,
@@ -40,6 +58,7 @@ object CanvasBoardReducer {
         val afterStrokes: List<CanvasStroke> = emptyList(),
         val beforeNodes: List<CanvasNodeWire> = emptyList(),
         val afterNodes: List<CanvasNodeWire> = emptyList(),
+        val afterEdges: List<CanvasEdgeWire> = emptyList(),
         val beforePages: List<CanvasPageFrame> = emptyList(),
         val afterPages: List<CanvasPageFrame> = emptyList(),
         val nextBounds: CanvasStrokeBBox? = null,
@@ -61,14 +80,6 @@ object CanvasBoardReducer {
 
     /** Compact raw 240Hz stylus coordinates while preserving pressure & curve fidelity. */
     fun compactPoints(raw: List<List<Double>>, minDist: Double = 0.7): List<List<Double>> {
-        if (raw.size <= 2) {
-            return raw.map { pt ->
-                val x = round1(pt.getOrElse(0) { 0.0 })
-                val y = round1(pt.getOrElse(1) { 0.0 })
-                val p = round3(pt.getOrElse(2) { 0.5 }.coerceIn(0.0, 1.0))
-                listOf(x, y, p)
-            }
-        }
         val out = ArrayList<List<Double>>(raw.size)
         var lastX = Double.NaN
         var lastY = Double.NaN
@@ -84,7 +95,9 @@ object CanvasBoardReducer {
                 val dp = abs(p - lastP)
                 if (d < minDist && dp < 0.06) continue
             }
-            out.add(listOf(x, y, p))
+            val tx = round(pt.getOrElse(3) { 0.0 })
+            val ty = round(pt.getOrElse(4) { 0.0 })
+            out.add(if (tx == 0.0 && ty == 0.0) listOf(x, y, p) else listOf(x, y, p, tx, ty))
             lastX = x
             lastY = y
             lastP = p
@@ -108,7 +121,15 @@ object CanvasBoardReducer {
             if (y > maxY) maxY = y
         }
         if (!minX.isFinite()) return CanvasStrokeBBox(0.0, 0.0, 0.0, 0.0)
-        val extra = if (stroke.tool == "arrow") max(2.0, stroke.size * 2.4) else max(2.0, stroke.size * 0.75)
+        if (stroke.tool == "arrow" && stroke.points.size >= 2) {
+            for ((x, y) in CanvasStrokeEngine.arrowWings(stroke)) {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        val extra = max(2.0, stroke.size * 0.75)
         return CanvasStrokeBBox(
             minX = round1(minX - extra),
             minY = round1(minY - extra),
@@ -606,16 +627,21 @@ object CanvasBoardReducer {
             copy.copy(bbox = computeStrokeBounds(copy))
         }
 
-        val newNodeIds = LinkedHashSet<String>()
+        val nodes = board.nodes.filter { it.id in selection.nodeIds }
+        val remap = nodes.associate { it.id to "${it.type}-$idSeed-${++seq}" }
+        val newNodeIds = remap.values.toSet()
         val offInt = round(offset).toInt()
-        val addedNodes = board.nodes.filter { it.id in selection.nodeIds }.map { n ->
-            val nid = "${n.type}-$idSeed-${++seq}"
-            newNodeIds.add(nid)
-            n.copy(id = nid, x = n.x + offInt, y = n.y + offInt)
+        val addedNodes = nodes.map { n ->
+            n.copy(id = remap.getValue(n.id), x = n.x + offInt, y = n.y + offInt, groupId = remap[n.groupId] ?: n.groupId)
+        }
+        val addedEdges = board.edges.mapNotNull { edge ->
+            val from = remap[edge.from] ?: return@mapNotNull null
+            val to = remap[edge.to] ?: return@mapNotNull null
+            edge.copy(id = "link-$idSeed-${++seq}", from = from, to = to)
         }
 
         val newPageIds = LinkedHashSet<String>()
-        val basePageCount = board.pages?.size ?: 0
+        val basePageCount = (board.pages.orEmpty().maxOfOrNull { it.index } ?: -1) + 1
         val addedPages = board.pages.orEmpty().filter { it.id in selection.pageIds }.mapIndexed { idx, p ->
             val pid = "page-$idSeed-${++seq}"
             newPageIds.add(pid)
@@ -628,6 +654,7 @@ object CanvasBoardReducer {
         val diff = SelectionTransformDiff(
             afterStrokes = addedStrokes,
             afterNodes = addedNodes,
+            afterEdges = addedEdges,
             afterPages = addedPages,
             nextBounds = nextBounds,
         )
@@ -700,8 +727,8 @@ object CanvasBoardReducer {
     }
 
     /**
-     * Build the structured `[Canvas Spatial Context]` prompt block matching desktop `spatial-board-surface.tsx`
-     * so the AI knows exact board ID, page/card coordinates, and `inkRegions` occupied by user handwriting.
+     * The live canvas is the source of truth. Supply a reference and a bounded selection,
+     * not a second board dump. New cards are placed by the desktop.
      */
     fun buildAiBoardContextPrompt(
         board: CanvasBoardSnapshot,
@@ -709,39 +736,34 @@ object CanvasBoardReducer {
         focusNodeIds: List<String> = emptyList(),
         page: CanvasPageFrame? = null,
         instruction: String,
-    ): String {
-        val inkRegions = summarizeInkRegions(board.strokes, board.nodes)
-        val lines = ArrayList<String>()
-        lines.add("[Canvas Spatial Context]")
-        lines.add("- boardId: \"${board.id}\" (title: \"${board.title}\")")
-        if (board.filePath != null) lines.add("- filePath: \"${board.filePath}\"")
-        if (page != null) {
-            lines.add("- pageFrame: P${page.index + 1} (${page.title ?: page.id}) at (${page.x}, ${page.y}) ${page.w}x${page.h}")
-        }
-        if (region != null) {
-            val rw = (region.maxX - region.minX).toInt()
-            val rh = (region.maxY - region.minY).toInt()
-            lines.add("- selectedRegion: x=${region.minX.toInt()}..${region.maxX.toInt()}, y=${region.minY.toInt()}..${region.maxY.toInt()} (${rw}x${rh}px)")
-        }
+        includeAiLayer: Boolean = board.hideGradingLayer != true,
+    ): String = buildString {
+        fun quoted(id: String) = "\"" + id.replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\r", " ").replace("\n", " ") + "\""
+        fun box(b: CanvasStrokeBBox) =
+            "${b.minX.toInt()},${b.minY.toInt()}..${b.maxX.toInt()},${b.maxY.toInt()}"
+
+        appendLine(instruction.trim())
+        appendLine()
+        append(CanvasQuote.PREFIX).append(quoted(board.id))
+        board.version?.let { append(" v$it") }
+        page?.let { append(" page=${it.index + 1}") }
+        region?.let { append(" region=${box(it)}") }
         if (focusNodeIds.isNotEmpty()) {
-            lines.add("- focusNodeIds: ${focusNodeIds.joinToString(", ")}")
+            val ids = focusNodeIds.take(8).filter { it.length <= 64 }
+            if (ids.isNotEmpty()) append(" cards=" + ids.joinToString(",") { quoted(it) })
+            if (ids.size < focusNodeIds.size) append(" (${focusNodeIds.size} selected)")
         }
-        if (board.nodes.isNotEmpty()) {
-            val nodeBriefs = board.nodes.take(16).joinToString("; ") { n ->
-                "${n.id}[${n.type}]@(${n.x},${n.y},${n.w}x${n.h})" + (n.title?.let { " \"$it\"" } ?: "")
-            }
-            lines.add("- cards (${board.nodes.size}): $nodeBriefs")
+        // Only a crop needs extra handwriting anchors. Bound clustering even on long PDFs.
+        if (region != null && board.strokes.isNotEmpty()) {
+            val local = board.strokes.asSequence().filter { stroke ->
+                if (!includeAiLayer && (stroke.author == "ai" || stroke.layer == "grading")) return@filter false
+                val b = stroke.bbox ?: computeStrokeBounds(stroke)
+                b.minX <= region.maxX && b.minY <= region.maxY && b.maxX >= region.minX && b.maxY >= region.minY
+            }.take(48).toList()
+            val hints = summarizeInkRegions(local, emptyList()).take(3)
+            if (hints.isNotEmpty()) append("\ninkRegions: " + hints.joinToString(" ") { "${it.id}=${box(it.bounds)}" })
         }
-        if (inkRegions.isNotEmpty()) {
-            val inkBriefs = inkRegions.take(12).joinToString("; ") { r ->
-                "${r.id}(${r.author}, ${r.strokeCount} strokes)@[${r.bounds.minX.toInt()},${r.bounds.minY.toInt()}..${r.bounds.maxX.toInt()},${r.bounds.maxY.toInt()}]" +
-                    if (r.nearNodeIds.isNotEmpty()) " near:${r.nearNodeIds.joinToString(",")}" else ""
-            }
-            lines.add("- inkRegions: $inkBriefs")
-        }
-        lines.add("- Write visual feedback or generated cards directly back onto board \"${board.id}\" via canvas_update (use author=\"ai\", layer=\"grading\" for checkmarks/annotations and avoid overlapping user inkRegions).")
-        lines.add("")
-        lines.add(instruction.trim())
-        return lines.joinToString("\n")
+        append("\n").append(CanvasQuote.HINT)
     }
 }

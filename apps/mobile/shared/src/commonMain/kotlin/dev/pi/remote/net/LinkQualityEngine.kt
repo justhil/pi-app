@@ -1,5 +1,6 @@
 package dev.pi.remote.net
 
+import dev.pi.remote.protocol.CanvasBoardBg
 import dev.pi.remote.protocol.CanvasEdgeWire
 import dev.pi.remote.protocol.CanvasNodeWire
 import dev.pi.remote.protocol.CanvasPageFrame
@@ -234,7 +235,7 @@ object CanvasPatchCoalescer {
         var title: String? = null
         var subtitle: String? = null
         var pinned: Boolean? = null
-        var background = patches.lastOrNull { it.background != null }?.background
+        var background: CanvasBoardBg? = null
         var hideGradingLayer: Boolean? = null
         var expandedNodeId: String? = null
         var focus: Boolean? = null
@@ -257,28 +258,34 @@ object CanvasPatchCoalescer {
             if (p.title != null) title = p.title
             if (p.subtitle != null) subtitle = p.subtitle
             if (p.pinned != null) pinned = p.pinned
-            if (p.background != null) background = p.background
+            if (p.background != null) background = CanvasBoardBg(
+                pattern = p.background.pattern ?: background?.pattern,
+                tone = p.background.tone ?: background?.tone,
+            )
             if (p.hideGradingLayer != null) hideGradingLayer = p.hideGradingLayer
             if (p.expandedNodeId != null) expandedNodeId = p.expandedNodeId
             if (p.focus != null) focus = p.focus
 
-            p.removeNodeIds?.forEach { id ->
-                upsertedNodes.remove(id)
-                removedNodeIds.add(id)
+            // Both reducers remove before upsert. Retain the removal on reinsert:
+            // it resets paint order and drops incident edges even when the ID survives.
+            if (!p.removeNodeIds.isNullOrEmpty()) {
+                val ids = p.removeNodeIds.toSet()
+                upsertedNodes.keys.removeAll(ids)
+                removedNodeIds.addAll(ids)
+                upsertedEdges.values.removeAll { edge ->
+                    if (edge.from !in ids && edge.to !in ids) false else {
+                        removedEdgeIds.add(edge.id)
+                        true
+                    }
+                }
             }
-            p.upsertNodes?.forEach { n ->
-                removedNodeIds.remove(n.id)
-                upsertedNodes[n.id] = n
-            }
+            p.upsertNodes?.forEach { upsertedNodes[it.id] = it }
 
             p.removeEdgeIds?.forEach { id ->
                 upsertedEdges.remove(id)
                 removedEdgeIds.add(id)
             }
-            p.upsertEdges?.forEach { e ->
-                removedEdgeIds.remove(e.id)
-                upsertedEdges[e.id] = e
-            }
+            p.upsertEdges?.forEach { upsertedEdges[it.id] = it }
 
             if (p.replaceStrokes != null) {
                 replacedStrokes = p.replaceStrokes.toMutableList()
@@ -332,7 +339,6 @@ object CanvasPatchCoalescer {
                         val idx = rep.indexOfFirst { it.id == s.id }
                         if (idx >= 0) rep[idx] = s else rep.add(s)
                     } else {
-                        removedStrokeIds.remove(s.id)
                         upsertedStrokes[s.id] = s
                     }
                 }
@@ -342,10 +348,7 @@ object CanvasPatchCoalescer {
                 upsertedPages.remove(id)
                 removedPageIds.add(id)
             }
-            p.upsertPages?.forEach { pg ->
-                removedPageIds.remove(pg.id)
-                upsertedPages[pg.id] = pg
-            }
+            p.upsertPages?.forEach { upsertedPages[it.id] = it }
         }
 
         return CanvasPatchBody(

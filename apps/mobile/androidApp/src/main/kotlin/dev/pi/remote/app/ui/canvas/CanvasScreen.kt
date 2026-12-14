@@ -1,22 +1,15 @@
 package dev.pi.remote.app.ui.canvas
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.view.InputDevice
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,20 +26,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,15 +42,18 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -75,60 +65,116 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import dev.pi.remote.R
 import dev.pi.remote.app.data.AttachmentPrep
+import dev.pi.remote.app.data.CanvasOutboxEntry
+import dev.pi.remote.app.data.asRecoveredCopy
+import dev.pi.remote.app.data.isHeld
+import dev.pi.remote.app.data.CanvasVisit
 import dev.pi.remote.app.data.RemoteCanvasEvent
 import dev.pi.remote.app.data.RemoteRepository
+import dev.pi.remote.app.data.SendOutcome
 import dev.pi.remote.app.theme.Pi
 import dev.pi.remote.app.theme.PiIcon
 import dev.pi.remote.app.theme.PiIcons
+import dev.pi.remote.app.ui.IncomingShare
 import dev.pi.remote.app.ui.Banner
+import dev.pi.remote.app.ui.ConfirmActionSheet
 import dev.pi.remote.app.ui.ConnectionBanner
-import dev.pi.remote.app.ui.Dot
 import dev.pi.remote.app.ui.Hairline
-import dev.pi.remote.app.ui.IconAction
 import dev.pi.remote.app.ui.PiSheet
 import dev.pi.remote.app.ui.PrimaryButton
 import dev.pi.remote.app.ui.QuietButton
 import dev.pi.remote.app.ui.QuietSwitch
-import dev.pi.remote.app.ui.Segmented
 import dev.pi.remote.app.ui.Spinner
 import dev.pi.remote.canvas.CanvasBoardReducer
+import dev.pi.remote.canvas.CanvasQuote
 import dev.pi.remote.canvas.CanvasStrokeEngine
 import dev.pi.remote.net.HostConnection
-import dev.pi.remote.net.LinkTier
 import dev.pi.remote.protocol.CanvasBoardBg
 import dev.pi.remote.protocol.CanvasBoardSnapshot
 import dev.pi.remote.protocol.CanvasEphemeralFrame
+import dev.pi.remote.protocol.CanvasEdgeWire
 import dev.pi.remote.protocol.CanvasNodeWire
+import dev.pi.remote.protocol.CanvasOpenResult
 import dev.pi.remote.protocol.CanvasPageFrame
 import dev.pi.remote.protocol.CanvasPatchBody
 import dev.pi.remote.protocol.CanvasStroke
 import dev.pi.remote.protocol.CanvasStrokeBBox
-import dev.pi.remote.protocol.CanvasSummary
 import dev.pi.remote.protocol.Cursor
 import java.util.UUID
-import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+
+/** Same overlay on cold load, live replacement and reconnect. No cross-board replay. */
+internal fun CanvasBoardSnapshot.withPending(
+    session: String, pending: List<CanvasOutboxEntry>, fromCache: Boolean = false,
+): CanvasBoardSnapshot {
+    val result = pending.fold(this) { board, op ->
+        if (op.sessionKey == session && op.boardId == id) CanvasBoardReducer.applyPatch(board, op.patch, op.createdAt)
+        else board
+    }
+    // A disk cache can already include the entire outbox. Repeating delete+add in
+    // that case silently changes z-order even though the ink values are identical.
+    if (fromCache && result !== this && result.strokes.size == strokes.size &&
+        strokes.associateBy { it.id } == result.strokes.associateBy { it.id }) {
+        return result.copy(strokes = strokes)
+    }
+    return result
+}
+
+/** The event collector lives for a session, but these caches belong to the current board. */
+internal class CanvasBoardFeed {
+    private val sent = LinkedHashSet<String>()
+    val tips = mutableStateMapOf<String, CanvasEphemeralFrame>()
+
+    fun markLocal(opId: String) {
+        sent.add(opId)
+        if (sent.size > 256) sent.remove(sent.first())
+    }
+
+    fun isEcho(patch: CanvasPatchBody) = patch.opId in sent
+
+    fun resolve(
+        opened: CanvasOpenResult, active: CanvasBoardSnapshot?, deferred: CanvasBoardSnapshot?,
+        session: String, pending: List<CanvasOutboxEntry>,
+    ): CanvasBoardSnapshot? {
+        if (opened.kind == "snapshot") return opened.board?.withPending(session, pending)
+        if (opened.kind != "replay") return null
+        // During a gesture the cursor already includes live edits held off-screen.
+        var board = deferred?.takeIf { it.id == opened.boardId }
+            ?: active?.takeIf { it.id == opened.boardId } ?: return null
+        for (op in opened.patches.orEmpty()) {
+            if (!isEcho(op.patch)) board = CanvasBoardReducer.applyPatch(board, op.patch, op.updatedAt)
+        }
+        return board.withPending(session, pending, fromCache = true)
+    }
+}
+
+@Composable
+internal fun rememberCanvasBoardFeed(session: String, boardId: String?): State<CanvasBoardFeed> =
+    rememberUpdatedState(remember(session, boardId) { CanvasBoardFeed() })
 
 /**
  * Unified board transaction entry supporting Undo/Redo across strokes, cards (`note`/`image`/`diagram`), and PDF pages.
  */
-private data class BoardHistoryEdit(
+internal data class BoardHistoryEdit(
     val addedStrokes: List<CanvasStroke> = emptyList(),
     val removedStrokes: List<CanvasStroke> = emptyList(),
     val addedNodes: List<CanvasNodeWire> = emptyList(),
     val removedNodes: List<CanvasNodeWire> = emptyList(),
+    val addedEdges: List<CanvasEdgeWire> = emptyList(),
+    val removedEdges: List<CanvasEdgeWire> = emptyList(),
     val addedPages: List<CanvasPageFrame> = emptyList(),
     val removedPages: List<CanvasPageFrame> = emptyList(),
 ) {
     val isNoOp: Boolean
         get() = addedStrokes.isEmpty() && removedStrokes.isEmpty() &&
-            addedNodes.isEmpty() && removedNodes.isEmpty() &&
+            addedNodes.isEmpty() && removedNodes.isEmpty() && addedEdges.isEmpty() && removedEdges.isEmpty() &&
             addedPages.isEmpty() && removedPages.isEmpty()
 
     fun toForwardPatch(): CanvasPatchBody {
@@ -139,6 +185,8 @@ private data class BoardHistoryEdit(
             upsertStrokes = addedStrokes.takeIf { it.isNotEmpty() },
             removeStrokeIds = removedStrokes.map { it.id }.filter { it !in addedStrokeIdSet }.takeIf { it.isNotEmpty() },
             upsertNodes = addedNodes.takeIf { it.isNotEmpty() },
+            upsertEdges = addedEdges.takeIf { it.isNotEmpty() },
+            removeEdgeIds = removedEdges.map { it.id }.takeIf { it.isNotEmpty() },
             removeNodeIds = removedNodes.map { it.id }.filter { it !in addedNodeIdSet }.takeIf { it.isNotEmpty() },
             upsertPages = addedPages.takeIf { it.isNotEmpty() },
             removePageIds = removedPages.map { it.id }.filter { it !in addedPageIdSet }.takeIf { it.isNotEmpty() },
@@ -150,98 +198,91 @@ private data class BoardHistoryEdit(
         removedStrokes = addedStrokes,
         addedNodes = removedNodes,
         removedNodes = addedNodes,
+        addedEdges = removedEdges,
+        removedEdges = addedEdges,
         addedPages = removedPages,
         removedPages = addedPages,
     )
 }
 
-private data class AiAskRequest(
-    val region: CanvasStrokeBBox?,
-    val page: CanvasPageFrame?,
-    val focusNodeIds: List<String> = emptyList(),
-)
+/** Activation is not a new document. Keep undo stacks in this navigation entry, never in the Activity bundle. */
+internal class CanvasHistory : ViewModel() {
+    private class UndoLog {
+        val undo = mutableStateListOf<BoardHistoryEdit>()
+        val redo = mutableStateListOf<BoardHistoryEdit>()
+    }
+    private val entries = linkedMapOf<String, UndoLog>()
 
-private val INK_COLOR_PRESETS = listOf(
-    "ink" to Color(0xFF18181B),
-    "#2563EB" to Color(0xFF2563EB),
-    "#E11D48" to Color(0xFFE11D48),
-    "#16A34A" to Color(0xFF16A34A),
-    "#D97706" to Color(0xFFD97706),
-    "#9333EA" to Color(0xFF9333EA),
-)
+    private fun log(board: String): UndoLog {
+        val log = entries.remove(board) ?: UndoLog()
+        entries[board] = log
+        if (entries.size > 6) entries.remove(entries.keys.first())
+        return log
+    }
 
-private val HIGHLIGHTER_COLOR_PRESETS = listOf(
-    "#FACC15" to Color(0xFFFACC15),
-    "#4ADE80" to Color(0xFF4ADE80),
-    "#38BDF8" to Color(0xFF38BDF8),
-    "#FB7185" to Color(0xFFFB7185),
-    "#C084FC" to Color(0xFFC084FC),
-)
-
-private val NOTE_TONE_PRESETS = listOf(
-    "neutral" to "默认",
-    "blue" to "蓝",
-    "emerald" to "绿",
-    "amber" to "黄",
-    "rose" to "红",
-)
-
-private val MOBILE_PEN_BRUSHES = listOf(
-    "gel" to "压感",
-    "fountain" to "斜尖",
-    "speed" to "走珠",
-    "taper" to "毛笔",
-    "fineliner" to "针管",
-    "dashed" to "虚线",
-)
-
-private val PEN_WIDTH_PRESETS = listOf(2.4f, 3.8f, 6.2f)
-private val HIGHLIGHTER_WIDTH_PRESETS = listOf(14f, 22f, 32f)
-private val ERASER_RADIUS_PRESETS = listOf(10f, 22f, 38f, 56f)
+    internal fun forBoard(board: String) = log(board).let { it.undo to it.redo }
+    internal fun discard(board: String) { entries.remove(board) }
+}
 
 @Composable
 fun CanvasScreen(
     repo: RemoteRepository,
     sessionKey: String,
     initialBoardId: String? = null,
+    initialQuote: CanvasQuote? = null,
+    onAvailable: () -> Unit = {},
+    onConversation: (() -> Unit)? = null,
     onBack: () -> Unit,
     onOpenStylusSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    val hostId = remember(sessionKey) { repo.active.value?.hostId.orEmpty() }
+    val visit = remember(repo, hostId, sessionKey) { CanvasVisit(hostId, sessionKey) }
+    val cameras = rememberSaveable(sessionKey, saver = BoardCameras.Saver) {
+        BoardCameras().apply { if (initialBoardId == null) resume(repo.peekReading(hostId, sessionKey)) }
+    }
+    var cacheReady by remember(sessionKey) { mutableStateOf(false) }
+    val fallbackTitle = stringResource(R.string.canvas_untitled)
     val hostView = androidx.compose.ui.platform.LocalView.current
     val stylusBridge = LocalStylusBridge.current
     val scope = rememberCoroutineScope()
     val connection by repo.connection.collectAsState()
     val linkQuality by repo.linkQuality.collectAsState()
     val allCanvasOutbox by repo.canvasOutbox.collectAsState()
-    // Scope AI streaming state via `distinctUntilChanged()` so 60fps chat tokens NEVER recompose the Canvas!
-    val aiRunning by remember(sessionKey) {
-        repo.timelines.map { m ->
-            val tl = m[sessionKey]
-            tl?.state?.running == true || tl?.turns?.lastOrNull()?.running == true
-        }.distinctUntilChanged()
-    }.collectAsState(initial = false)
+    // The chat subscription closes while reading a board. The inbox still reports this
+    // conversation's live status, without forwarding partial answer text to the canvas.
+    val initialActivity = remember(repo, sessionKey) {
+        repo.inbox.value.sessions.firstOrNull { it.sessionKey == sessionKey }?.status
+    }
+    val activity by remember(repo, sessionKey) {
+        repo.inbox.map { inbox -> inbox.sessions.firstOrNull { it.sessionKey == sessionKey }?.status }
+            .distinctUntilChanged()
+    }.collectAsState(initial = initialActivity)
+    val aiRunning = activity == "running"
     val ready = connection is HostConnection.State.Ready
     val canWrite = repo.canWrite
 
     // Frame-0 Synchronous Memory Peek: mount `NativeInkStage` + `eagerInit()` on the VERY FIRST Compose frame (0ms wait!)
+    var awaitingBase by remember(sessionKey) {
+        val warm = repo.peekLocalCanvasBoardsSync(visit)
+        mutableStateOf(repo.canvasOutbox.value.any { op -> op.sessionKey == sessionKey && warm.none { it.id == op.boardId } })
+    }
+    val blankId = rememberSaveable(sessionKey) { "board-${UUID.randomUUID().toString().take(8)}" }
+    // A reference points at one physical version. Never substitute the first available board.
+    var checkingQuote by rememberSaveable(sessionKey) { mutableStateOf(initialQuote != null) }
+    var fittedQuote by rememberSaveable(sessionKey) { mutableStateOf(false) }
+    var quoteStatus by remember { mutableStateOf(QuoteStatus.CHECKING) }
     val frame0Boot = remember(sessionKey) {
-        val memBoards = repo.peekLocalCanvasBoardsSync(sessionKey)
-        val pendingOps = repo.canvasOutbox.value.filter { it.sessionKey == sessionKey }
-        val replayed = memBoards.map { snap ->
-            var cur = snap
-            for (op in pendingOps) {
-                if (op.boardId == cur.id) cur = CanvasBoardReducer.applyPatch(cur, op.patch, op.createdAt)
-            }
-            cur
-        }
-        val chosen = replayed.firstOrNull { it.id == initialBoardId } ?: replayed.firstOrNull()
+        val replayed = cachedWithEdits(sessionKey, repo.peekLocalCanvasBoardsSync(visit), repo.canvasOutbox.value, fallbackTitle, diskLoaded = false)
+        val chosen = if (checkingQuote) null else
+            replayed.firstOrNull { it.id == (cameras.lastBoard ?: initialBoardId) } ?: replayed.firstOrNull()
         if (chosen != null) {
             Triple(replayed, chosen, false)
-        } else if (repo.canWrite) {
+        } else if (repo.canWrite && !awaitingBase && !checkingQuote) {
             val instantDraft = CanvasBoardSnapshot(
-                id = "board-${UUID.randomUUID().toString().take(8)}",
-                title = "画板",
+                id = blankId,
+                title = fallbackTitle,
                 source = "user",
                 pinned = false,
                 layout = "free",
@@ -258,43 +299,48 @@ fun CanvasScreen(
         }
     }
 
-    var boards by remember(sessionKey) {
-        mutableStateOf(
-            frame0Boot.first.map { b ->
-                CanvasSummary(
-                    id = b.id,
-                    title = b.title,
-                    subtitle = b.subtitle,
-                    source = b.source,
-                    pinned = b.pinned,
-                    nodeCount = b.nodes.size,
-                    strokeCount = b.strokes.size,
-                    pageCount = b.pages?.size ?: 0,
-                    activePeerCount = 1,
-                    updatedAt = b.updatedAt,
-                    filePath = b.filePath,
-                )
-            },
-        )
-    }
+    var boards by remember(sessionKey) { mutableStateOf(frame0Boot.first.map { it.summary() }) }
+    var lastList by remember(sessionKey) { mutableStateOf<Cursor?>(null) }
+    var listing by remember(sessionKey) { mutableIntStateOf(0) }
+    var opening by remember(sessionKey) { mutableIntStateOf(0) }
+    var wantedBoard by remember(visit) { mutableStateOf<String?>(null) }
+    var refreshAfterInput by remember(sessionKey) { mutableStateOf(false) }
+    var additions by rememberSaveable(sessionKey) { mutableStateOf(emptyList<String>()) }
+    var settingsId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var recoveryBoard by remember { mutableStateOf<String?>(null) }
+    var pendingAction by remember { mutableStateOf<CanvasDecision?>(null) }
     var activeBoardId by remember(sessionKey) { mutableStateOf(frame0Boot.second?.id ?: initialBoardId) }
+    fun boardSettingsOpen() = settingsId != null && settingsId == activeBoardId
     var activeBoard by remember(sessionKey) { mutableStateOf<CanvasBoardSnapshot?>(frame0Boot.second) }
     var isAutoLocalDraft by remember(sessionKey) { mutableStateOf(frame0Boot.third) }
     var isUserGestureActive by remember { mutableStateOf(false) }
+    var sheetTouched by rememberSaveable(activeBoardId) { mutableStateOf(false) }
+    var showFirstHint by remember(activeBoardId) { mutableStateOf(false) }
+    LaunchedEffect(activeBoardId, cacheReady, activeBoard?.isEmptySheet) {
+        if (cacheReady && activeBoard?.isEmptySheet == true) {
+            // Give an existing board time to arrive without obstructing immediate pen input.
+            kotlinx.coroutines.delay(360)
+            showFirstHint = true
+        } else {
+            if (activeBoard?.isEmptySheet == false) sheetTouched = true
+            showFirstHint = false
+        }
+    }
     var deferredServerSnapshot by remember(sessionKey) { mutableStateOf<CanvasBoardSnapshot?>(null) }
     var cursor by remember(sessionKey) { mutableStateOf<Cursor?>(null) }
     var activePeerCount by remember { mutableIntStateOf(1) }
-    var loading by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(awaitingBase) }
     var busyStatus by remember { mutableStateOf<String?>(null) }
     var toastBanner by remember { mutableStateOf<String?>(null) }
     var stylusHudLabel by remember { mutableStateOf<String?>(null) }
 
     // Viewport state held as `MutableState` and deferred to Draw-phase readers -> 0 recompositions during 144Hz pan/zoom!
-    val viewportState = remember { mutableStateOf(CanvasViewport()) }
+    val density = LocalDensity.current.density
+    val viewportState = remember { mutableStateOf(BoardWindow(IntSize.Zero, density, 0).empty()) }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
-    var fittedBoardId by remember { mutableStateOf<String?>(null) }
-    var selection by remember(activeBoardId) { mutableStateOf<CanvasBoardReducer.LassoSelection?>(null) }
-    var activeTool by rememberSaveable { mutableStateOf(MobileCanvasTool.PEN) }
+    var followedItem by remember(sessionKey, activeBoardId) { mutableStateOf(activeBoardId?.let(cameras::focused)) }
+    var fittedId by remember { mutableStateOf<String?>(null) }
+    var selection by remember(sessionKey, activeBoardId) { mutableStateOf<CanvasBoardReducer.LassoSelection?>(null) }
     var lastInkToolBeforeEraser by rememberSaveable { mutableStateOf(MobileCanvasTool.PEN) }
     var lastShapeTool by rememberSaveable { mutableStateOf(MobileCanvasTool.RECT) }
     var inkBrush by rememberSaveable { mutableStateOf("gel") }
@@ -312,22 +358,49 @@ fun CanvasScreen(
     val prefDefaultRaw = stylusBridge?.prefs?.defaultRawInput?.collectAsState()?.value ?: false
     var stabilizeLevel by rememberSaveable { mutableIntStateOf(prefDefaultStab) }
     var rawInputMode by rememberSaveable { mutableStateOf(prefDefaultRaw) }
+    var previousDefaultStab by rememberSaveable { mutableIntStateOf(prefDefaultStab) }
+    var previousDefaultRaw by rememberSaveable { mutableStateOf(prefDefaultRaw) }
+    LaunchedEffect(prefDefaultStab, prefDefaultRaw) {
+        if (prefDefaultStab != previousDefaultStab) stabilizeLevel = prefDefaultStab
+        if (prefDefaultRaw != previousDefaultRaw) rawInputMode = prefDefaultRaw
+        previousDefaultStab = prefDefaultStab
+        previousDefaultRaw = prefDefaultRaw
+    }
     var highlighterStraight by rememberSaveable { mutableStateOf(false) }
     var shapeDashed by rememberSaveable { mutableStateOf(false) }
     var eraserMode by rememberSaveable { mutableStateOf("stroke") }
     var eraserRadius by rememberSaveable { mutableStateOf(22f) }
     var allowEraseAi by rememberSaveable { mutableStateOf(false) }
     var scribbleErase by rememberSaveable { mutableStateOf(false) }
-    var showSubDock by rememberSaveable { mutableStateOf(true) }
+    var showSubDock by rememberSaveable { mutableStateOf(false) }
     var dockCollapsed by rememberSaveable { mutableStateOf(false) }
     var dockHasCustomPos by rememberSaveable { mutableStateOf(false) }
     var dockRx by rememberSaveable { mutableFloatStateOf(0.5f) }
     var dockRy by rememberSaveable { mutableFloatStateOf(0.92f) }
     var dockSize by remember { mutableStateOf(IntSize.Zero) }
-    var canvasAskPending by remember { mutableStateOf(false) }
-
-    LaunchedEffect(aiRunning) {
-        if (!aiRunning && canvasAskPending) {
+    val window = remember(stageSize, density, dockSize, dockHasCustomPos) {
+        BoardWindow(stageSize, density, if (dockHasCustomPos) 0 else dockSize.height.takeIf { it > 0 } ?: (58 * density).roundToInt())
+    }
+    val pending = remember(allCanvasOutbox, sessionKey) { allCanvasOutbox.filter { it.sessionKey == sessionKey } }
+    val heldIds = remember(pending) { pending.filter { it.needsRecovery }.mapTo(hashSetOf()) { it.boardId } }
+    val held = activeBoardId in heldIds
+    var canvasAskPending by rememberSaveable(sessionKey) { mutableStateOf(false) }
+    var sawRun by rememberSaveable(sessionKey) { mutableStateOf(false) }
+    val sent = stringResource(R.string.canvas_sent_toast)
+    val queuedPrompt = stringResource(R.string.canvas_ask_in_queue)
+    val reviewPrompt = stringResource(R.string.canvas_ask_review)
+    val complete = stringResource(R.string.workspace_ready)
+    LaunchedEffect(activity, canvasAskPending) {
+        if (!canvasAskPending) return@LaunchedEffect
+        if (aiRunning) sawRun = true
+        if (sawRun && !aiRunning && activity != null) {
+            if (activity == "idle" && (toastBanner == null || toastBanner == sent)) toastBanner = complete
+            sawRun = false
+            canvasAskPending = false
+        } else if (!aiRunning) {
+            // Short runs can settle between two inbox updates. Do not associate a later,
+            // unrelated run with this request.
+            kotlinx.coroutines.delay(12_000)
             canvasAskPending = false
         }
     }
@@ -338,17 +411,14 @@ fun CanvasScreen(
     // immediately on first stylus hover (`OnGenericMotionListener`) or touch (`TOOL_TYPE_STYLUS`).
     val hasConnectedStylusAccessory = remember {
         runCatching {
-            val penNameRe = Regex("\\b(pen|stylus|pencil)\\b", RegexOption.IGNORE_CASE)
-            InputDevice.getDeviceIds().any { id ->
-                val dev = InputDevice.getDevice(id) ?: return@any false
-                if (dev.isVirtual) return@any false
-                val hasStylusSource = (dev.sources and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
-                (dev.isExternal && (hasStylusSource || penNameRe.containsMatchIn(dev.name))) ||
-                    penNameRe.containsMatchIn(dev.name)
-            }
+            InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.isPenAccessory() == true }
         }.getOrDefault(false)
     }
     var stylusDetected by rememberSaveable { mutableStateOf(hasConnectedStylusAccessory) }
+    fun initialTool(board: CanvasBoardSnapshot?): MobileCanvasTool =
+        if (!canWrite || ((board?.nodes?.isNotEmpty() == true || !board?.pages.isNullOrEmpty()) && !stylusDetected))
+            MobileCanvasTool.HAND else MobileCanvasTool.PEN
+    var activeTool by rememberSaveable(sessionKey) { mutableStateOf(initialTool(activeBoard)) }
     val prefPenFingerMode = stylusBridge?.prefs?.penFingerMode?.collectAsState()?.value ?: 0
     val prefTwoFingerUndo = stylusBridge?.prefs?.twoFingerUndo?.collectAsState()?.value ?: true
     val prefHoldShapeSnap = stylusBridge?.prefs?.holdShapeSnap?.collectAsState()?.value ?: true
@@ -367,116 +437,108 @@ fun CanvasScreen(
     }
 
     // Sheets & Modals
-    var boardPickerOpen by remember { mutableStateOf(false) }
+    var boardPickerOpen by rememberSaveable(sessionKey) { mutableStateOf(false) }
+    var directoryOpen by rememberSaveable(sessionKey) { mutableStateOf(false) }
     var insertSheetOpen by remember { mutableStateOf(false) }
+    var importTarget by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var incomingId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var importSeparate by rememberSaveable(sessionKey) { mutableStateOf(false) }
+    var importUri by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var pdfCount by rememberSaveable(sessionKey) { mutableIntStateOf(0) }
+    var firstPage by rememberSaveable(sessionKey) { mutableIntStateOf(0) }
+    var lastPage by rememberSaveable(sessionKey) { mutableIntStateOf(0) }
     var shapePickerOpen by remember { mutableStateOf(false) }
-    var editingBoardTitle by remember { mutableStateOf("") }
-    var editingNoteTarget by remember { mutableStateOf<CanvasNodeWire?>(null) }
-    var creatingNewNote by remember { mutableStateOf(false) }
-    var inspectingNode by remember { mutableStateOf<CanvasNodeWire?>(null) }
-    var aiSubmitTarget by remember { mutableStateOf<AiAskRequest?>(null) }
-    var customAiPrompt by remember { mutableStateOf("") }
-
-    // Full transaction Undo / Redo stacks & local-first opId deduplication ring per board
-    val undoStack = remember(activeBoardId) { mutableStateListOf<BoardHistoryEdit>() }
-    val redoStack = remember(activeBoardId) { mutableStateListOf<BoardHistoryEdit>() }
-    val localSentOpIds = remember(activeBoardId) { LinkedHashSet<String>() }
-
-    fun rememberLocalOpId(opId: String) {
-        localSentOpIds.add(opId)
-        while (localSentOpIds.size > 256) {
-            val first = localSentOpIds.iterator().next()
-            localSentOpIds.remove(first)
+    var editingBoardTitle by rememberSaveable(sessionKey) { mutableStateOf("") }
+    var noteId by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var noteBoard by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    val inspection = viewModel<CardInspection>(key = "reader:$hostId:$sessionKey")
+    val questions = viewModel<CanvasQuestions>(key = "ask:$hostId:$sessionKey")
+    val question = questions.current?.takeIf { it.boardId == activeBoardId }
+    val noLongerShared = held || (lastList != null && !isAutoLocalDraft &&
+        boards.none { it.id == activeBoardId } && pending.none { it.boardId == activeBoardId })
+    androidx.compose.runtime.SideEffect {
+        if (cacheReady && repo.owns(visit)) questions.observe(activeBoard, !noLongerShared && canWrite)
+    }
+    LaunchedEffect(questions.receipt) {
+        val outcome = questions.receipt ?: return@LaunchedEffect
+        sawRun = aiRunning
+        canvasAskPending = outcome == SendOutcome.Sent
+        toastBanner = when (outcome) {
+            SendOutcome.Sent -> sent
+            SendOutcome.Queued -> queuedPrompt
+            else -> reviewPrompt
         }
+        questions.clearReceipt()
     }
 
-    val assetBitmaps = remember(sessionKey) { mutableStateMapOf<String, Bitmap>() }
-    val remoteEphemeral = remember(activeBoardId) { mutableStateMapOf<String, CanvasEphemeralFrame>() }
+    BackHandler(enabled = showSubDock || selection != null) {
+        if (showSubDock) showSubDock = false else selection = null
+    }
+
+    // Full transaction Undo / Redo stacks & local-first opId deduplication ring per board
+    val history = viewModel<CanvasHistory>(key = "$hostId:$sessionKey")
+    val (undoStack, redoStack) = remember(history, activeBoardId) { history.forBoard(activeBoardId.orEmpty()) }
+    val feed by rememberCanvasBoardFeed(sessionKey, activeBoardId)
+    val media by rememberUpdatedState(rememberCanvasImages(repo, hostId, sessionKey, activeBoard, viewportState, stageSize, ready))
 
     LaunchedEffect(toastBanner) {
         if (toastBanner != null) {
-            kotlinx.coroutines.delay(2400)
+            kotlinx.coroutines.delay(if (toastBanner in listOf(sent, complete, queuedPrompt, reviewPrompt)) 5600 else 3000)
             toastBanner = null
         }
     }
 
-    fun fitWorldBoxToViewport(box: CanvasStrokeBBox, preferTopAlign: Boolean = false) {
-        if (stageSize.width <= 0 || stageSize.height <= 0) return
-        val bw = (box.maxX - box.minX).coerceAtLeast(180.0).toFloat()
-        val bh = (box.maxY - box.minY).coerceAtLeast(180.0).toFloat()
-        val availW = (stageSize.width - 48f).coerceAtLeast(160f)
-        val availH = (stageSize.height - 180f).coerceAtLeast(160f)
-        val z = min(availW / bw, if (preferTopAlign) availW / bw else availH / bh).coerceIn(0.28f, 1.5f)
-        val px = (stageSize.width - bw * z) / 2f - box.minX.toFloat() * z
-        val py = if (preferTopAlign) {
-            42f - box.minY.toFloat() * z
-        } else {
-            (stageSize.height - 80f - bh * z) / 2f - box.minY.toFloat() * z
-        }
-        viewportState.value = CanvasViewport(panX = px, panY = py, zoom = z)
+    fun moveViewport(next: CanvasViewport, itemId: String? = null) {
+        val id = activeBoard?.id ?: return
+        followedItem = itemId
+        cameras.capture(id, next, window, itemId)
+        viewportState.value = next
     }
 
-    fun fitBoardToViewport(b: CanvasBoardSnapshot) {
-        if (stageSize.width <= 0 || stageSize.height <= 0) return
-        val hasContent = !b.pages.isNullOrEmpty() || b.nodes.isNotEmpty() || b.strokes.isNotEmpty()
-        if (!hasContent) {
-            viewportState.value = CanvasViewport(panX = 24f, panY = 24f, zoom = 1f)
+    fun fitWorldBoxToViewport(box: CanvasStrokeBBox, preferTopAlign: Boolean = false, itemId: String? = null) {
+        if (window.measured && window.size == stageSize) moveViewport(window.fit(box, preferTopAlign), itemId)
+    }
+
+    fun fitBoardToViewport(b: CanvasBoardSnapshot, firstOpen: Boolean = false) {
+        if (!window.measured || window.size != stageSize) return
+        cameras.reset(b.id)
+        followedItem = null
+        val firstPage = b.pages?.minByOrNull { it.index }
+        val firstCard = b.nodes.minWithOrNull(compareBy({ it.y }, { it.x }))
+        if (firstPage == null && firstCard == null && b.strokes.isEmpty()) {
+            viewportState.value = window.empty()
+            cameras.capture(b.id, viewportState.value, window)
             return
         }
-        val firstPage = b.pages?.minByOrNull { it.index }
-        if (firstPage != null && b.nodes.isEmpty()) {
-            fitWorldBoxToViewport(
-                CanvasStrokeBBox(
-                    firstPage.x.toDouble(),
-                    firstPage.y.toDouble(),
-                    (firstPage.x + firstPage.w).toDouble(),
-                    (firstPage.y + firstPage.h).toDouble(),
-                ),
-                preferTopAlign = true,
-            )
-        } else {
-            fitWorldBoxToViewport(InkInterop.computeBoardWorldBounds(b, showGradingLayer))
+        val overview = window.fit(InkInterop.computeBoardWorldBounds(b, showGradingLayer))
+        // A 13-world-unit caption at overview scale is often only 5–7 sp on a phone.
+        // Start on the first legible card, keeping an explicit overview and next/previous.
+        when {
+            firstOpen && firstPage != null && (b.nodes.isEmpty() || overview.zoom < density * .40f) ->
+                fitWorldBoxToViewport(firstPage.bounds(), true, firstPage.id)
+            firstOpen && firstPage == null && firstCard != null && b.nodes.size > 1 &&
+                b.strokes.isEmpty() && overview.zoom < density * .83f ->
+                fitWorldBoxToViewport(firstCard.bounds(), itemId = firstCard.id)
+            else -> {
+                viewportState.value = overview
+                cameras.capture(b.id, overview, window, overview = true)
+            }
         }
     }
 
     fun resetZoomTo100() {
-        val curVp = viewportState.value
-        if (stageSize.width <= 0 || stageSize.height <= 0) {
-            viewportState.value = curVp.copy(zoom = 1f)
-            return
-        }
-        val cx = stageSize.width / 2f
-        val cy = (stageSize.height - 80f) / 2f
-        val (wx, wy) = curVp.screenToWorld(cx, cy)
-        viewportState.value = CanvasViewport(
-            panX = cx - wx.toFloat(),
-            panY = cy - wy.toFloat(),
-            zoom = 1f,
-        )
+        val (x, y) = viewportState.value.screenToWorld(window.cx, window.cy)
+        moveViewport(window.centered(x, y, window.actualZoom))
     }
 
     fun currentViewportCenterWorld(): Pair<Int, Int> {
-        val sx = if (stageSize.width > 0) stageSize.width / 2f else 420f
-        val sy = if (stageSize.height > 0) (stageSize.height - 96f) / 2f else 360f
-        val (wx, wy) = viewportState.value.screenToWorld(sx, sy)
+        val (wx, wy) = viewportState.value.screenToWorld(window.cx, window.cy)
         return wx.roundToInt() to wy.roundToInt()
     }
 
-    fun boardToSummary(b: CanvasBoardSnapshot): CanvasSummary = CanvasSummary(
-        id = b.id,
-        title = b.title,
-        subtitle = b.subtitle,
-        source = b.source,
-        pinned = b.pinned,
-        nodeCount = b.nodes.size,
-        strokeCount = b.strokes.size,
-        pageCount = b.pages?.size ?: 0,
-        activePeerCount = if (b.id == activeBoardId) activePeerCount else 1,
-        updatedAt = b.updatedAt,
-        filePath = b.filePath,
-    )
+    fun boardToSummary(b: CanvasBoardSnapshot) = b.summary(if (b.id == activeBoardId) activePeerCount else 1)
 
-    fun makeBlankLocalBoard(title: String = "画板"): CanvasBoardSnapshot = CanvasBoardSnapshot(
+    fun makeBlankLocalBoard(title: String = fallbackTitle): CanvasBoardSnapshot = CanvasBoardSnapshot(
         id = "board-${UUID.randomUUID().toString().take(8)}",
         title = title,
         source = "user",
@@ -497,252 +559,300 @@ fun CanvasScreen(
         if (boards.none { it.id == cur.id }) {
             boards = listOf(summary) + boards
         }
-        repo.enqueueCanvasCreate(sessionKey, cur)
+        repo.enqueueCanvasCreate(visit, cur)
     }
 
-    // Cold-Disk Async Hydration (only upgrades Frame-0 blank draft if user hasn't started writing yet!)
+    // The event collector lives across recompositions. Read each current state here,
+    // including editors opened long after the subscription was established.
+    fun inputInProgress() = isUserGestureActive || noteId != null ||
+        (activeBoardId != null && questions.current?.boardId == activeBoardId) ||
+        inspection.reading(activeBoardId) || boardSettingsOpen() || busyStatus != null ||
+        pendingAction != null || recoveryBoard != null || importTarget != null ||
+        directoryOpen || boardPickerOpen || insertSheetOpen || shapePickerOpen
+
+    fun activate(b: CanvasBoardSnapshot?, draft: Boolean = false) {
+        if (activeBoard?.id != b?.id) {
+            directoryOpen = false
+            val previous = activeBoard
+            if (previous != null && !isAutoLocalDraft &&
+                (boards.any { it.id == previous.id } || repo.canvasOutbox.value.any { it.sessionKey == sessionKey && it.boardId == previous.id })) {
+                repo.saveLocalCanvasBoard(visit, previous)
+            }
+            previous?.let { repo.canvasUnwatch(visit, it.id) }
+            cursor = null
+            selection = null
+            activePeerCount = 1
+            if (b != null) {
+                activeTool = initialTool(b)
+                showSubDock = false
+            }
+        }
+        activeBoardId = b?.id
+        deferredServerSnapshot = null
+        activeBoard = b
+        isAutoLocalDraft = draft
+        if (b != null && b.id in additions) additions = additions - b.id
+        if (!boardSettingsOpen()) editingBoardTitle = b?.title.orEmpty()
+        showGradingLayer = b?.hideGradingLayer != true
+    }
+
+    fun availableLocal() = cachedWithEdits(sessionKey, repo.peekLocalCanvasBoardsSync(visit), repo.canvasOutbox.value, fallbackTitle)
+
+    // A delayed cache read must not reinstate a removed board or overwrite a network list.
     LaunchedEffect(sessionKey) {
-        val localBoards = repo.loadLocalCanvasBoards(sessionKey)
-        if (localBoards.isEmpty()) return@LaunchedEffect
-        val pendingForSession = repo.canvasOutbox.value.filter { it.sessionKey == sessionKey }
-        val hydratedBoards = localBoards.map { snap ->
-            var cur = snap
-            for (op in pendingForSession) {
-                if (op.boardId == cur.id) {
-                    cur = CanvasBoardReducer.applyPatch(cur, op.patch, op.createdAt)
-                }
-            }
-            cur
-        }
-        boards = hydratedBoards.map(::boardToSummary)
-        val cur = activeBoard
-        val untouchedDraft = isAutoLocalDraft && cur != null &&
-            cur.strokes.isEmpty() && cur.nodes.isEmpty() && cur.pages.isNullOrEmpty() && !isUserGestureActive
-        if (cur == null || untouchedDraft) {
-            val chosen = hydratedBoards.firstOrNull { it.id == initialBoardId } ?: hydratedBoards.first()
-            activeBoardId = chosen.id
-            activeBoard = chosen
-            editingBoardTitle = chosen.title
-            showGradingLayer = chosen.hideGradingLayer != true
-            isAutoLocalDraft = false
-        }
-    }
-
-    // Apply any deferred background server snapshot cleanly the instant the user lifts their pen/finger!
-    LaunchedEffect(isUserGestureActive) {
-        if (!isUserGestureActive) {
-            val pendingSnap = deferredServerSnapshot ?: return@LaunchedEffect
-            deferredServerSnapshot = null
-            val cur = activeBoard
-            if (cur == null || (isAutoLocalDraft && cur.strokes.isEmpty() && cur.nodes.isEmpty())) {
-                activeBoardId = pendingSnap.id
-                activeBoard = pendingSnap
-                editingBoardTitle = pendingSnap.title
-                showGradingLayer = pendingSnap.hideGradingLayer != true
-                isAutoLocalDraft = false
-                repo.saveLocalCanvasBoard(sessionKey, pendingSnap)
-                if (fittedBoardId != pendingSnap.id) {
-                    fittedBoardId = pendingSnap.id
-                    fitBoardToViewport(pendingSnap)
-                }
-            } else if (cur.id == pendingSnap.id) {
-                var merged = pendingSnap
-                for (op in repo.canvasOutbox.value) {
-                    if (op.sessionKey == sessionKey && op.boardId == pendingSnap.id) {
-                        merged = CanvasBoardReducer.applyPatch(merged, op.patch, op.createdAt)
-                    }
-                }
-                activeBoard = merged
-                repo.saveLocalCanvasBoard(sessionKey, merged)
-            }
-        }
-    }
-
-    // Debounced background local disk persistence whenever the active board changes (never drops strokes on crash/reconnect)
-    LaunchedEffect(activeBoard?.id, activeBoard?.updatedAt) {
-        val b = activeBoard ?: return@LaunchedEffect
-        if (isAutoLocalDraft && b.strokes.isEmpty() && b.nodes.isEmpty() && b.pages.isNullOrEmpty()) return@LaunchedEffect
-        kotlinx.coroutines.delay(350)
-        repo.saveLocalCanvasBoard(sessionKey, b)
-    }
-
-    suspend fun openAndHydrateBoard(boardId: String, useCursor: Boolean = false) {
-        val hasLocalUnsent = repo.canvasOutbox.value.any { it.sessionKey == sessionKey && it.boardId == boardId }
-        val cur = if (useCursor) cursor else null
-        repo.canvasOpen(sessionKey, boardId, cur)
-            .onSuccess { res ->
-                cursor = Cursor(res.epoch, res.seq)
-                activePeerCount = res.activePeerCount
-                activeBoardId = boardId
-                isAutoLocalDraft = false
-                val snap = res.board
-                if (res.kind == "snapshot" && snap != null) {
-                    if (isUserGestureActive) {
-                        // NEVER interrupt an in-progress pen stroke or jump viewport mid-writing! Defer until pen lifts.
-                        deferredServerSnapshot = snap
-                        return@onSuccess
-                    }
-                    // Re-apply any un-flushed local outbox edits on top of the server snapshot so local ink NEVER disappears!
-                    var merged: CanvasBoardSnapshot = snap
-                    if (hasLocalUnsent) {
-                        for (op in repo.canvasOutbox.value) {
-                            if (op.sessionKey == sessionKey && op.boardId == boardId) {
-                                merged = CanvasBoardReducer.applyPatch(merged, op.patch, op.createdAt)
-                            }
-                        }
-                    }
-                    activeBoard = merged
-                    editingBoardTitle = merged.title
-                    showGradingLayer = merged.hideGradingLayer != true
-                    repo.saveLocalCanvasBoard(sessionKey, merged)
-                    if (fittedBoardId != boardId) {
-                        fittedBoardId = boardId
-                        fitBoardToViewport(merged)
-                    }
-                } else if (res.kind == "replay") {
-                    var current = activeBoard
-                    if (current != null) {
-                        for (sp in res.patches.orEmpty()) {
-                            if (sp.patch.opId != null && sp.patch.opId in localSentOpIds) continue
-                            current = CanvasBoardReducer.applyPatch(current!!, sp.patch, sp.updatedAt)
-                        }
-                        activeBoard = current
-                        current?.let { repo.saveLocalCanvasBoard(sessionKey, it) }
-                    }
-                }
-            }
-            .onFailure { e ->
-                // Local-first: if opening from server fails while offline, keep showing cached local board silently
-                if (activeBoard == null) {
-                    val localFallback = repo.loadLocalCanvasBoards(sessionKey).firstOrNull { it.id == boardId }
-                    if (localFallback != null) {
-                        activeBoardId = localFallback.id
-                        activeBoard = localFallback
-                        editingBoardTitle = localFallback.title
-                        isAutoLocalDraft = false
-                    } else {
-                        toastBanner = e.message ?: "打开画板失败"
-                    }
-                }
-            }
-    }
-
-    suspend fun refreshBoards(autoOpen: Boolean = true) {
-        if (!ready) return
-        val curActive = activeBoard
-        val hasLocalUnsentForActive = curActive != null &&
-            repo.canvasOutbox.value.any { it.sessionKey == sessionKey && it.boardId == curActive.id }
-        repo.canvasList(sessionKey)
-            .onSuccess { res ->
-                // Merge server boards with any locally-created offline boards still waiting in outbox
-                val mergedList = ArrayList<CanvasSummary>(res.boards.size + 2)
-                mergedList.addAll(res.boards)
-                if (curActive != null && !isAutoLocalDraft && mergedList.none { it.id == curActive.id } && hasLocalUnsentForActive) {
-                    mergedList.add(0, boardToSummary(curActive))
-                }
-                boards = mergedList
-
-                // If user is already actively drawing on a local board with unsynced ops, NEVER yank them away!
-                if (hasLocalUnsentForActive && curActive != null) {
-                    return@onSuccess
-                }
-
-                val targetId = when {
-                    !isAutoLocalDraft && activeBoardId != null && res.boards.any { it.id == activeBoardId } -> activeBoardId
-                    initialBoardId != null && res.boards.any { it.id == initialBoardId } -> initialBoardId
-                    res.activeBoardId != null && res.boards.any { it.id == res.activeBoardId } -> res.activeBoardId
-                    else -> res.boards.firstOrNull()?.id
-                }
-                if (autoOpen && targetId != null) {
-                    val isUntouchedDraft = isAutoLocalDraft && curActive != null &&
-                        curActive.strokes.isEmpty() && curActive.nodes.isEmpty() && curActive.pages.isNullOrEmpty()
-                    if (curActive == null || isUntouchedDraft || targetId == curActive.id) {
-                        openAndHydrateBoard(targetId, useCursor = targetId == curActive?.id)
-                    }
-                } else if (targetId == null && curActive == null && canWrite) {
-                    val draft = makeBlankLocalBoard("画板")
-                    activeBoardId = draft.id
-                    activeBoard = draft
-                    editingBoardTitle = draft.title
-                    isAutoLocalDraft = true
-                }
-            }
+        if (initialBoardId == null && cameras.lastBoard == null) cameras.resume(repo.loadReading(hostId, sessionKey))
+        val preferred = cameras.lastBoard ?: initialBoardId
+        val local = repo.loadLocalCanvasBoards(visit)
+        cacheReady = true
+        awaitingBase = false
         loading = false
-    }
-
-    LaunchedEffect(sessionKey, ready) {
-        if (ready) refreshBoards(autoOpen = true)
-    }
-
-    LaunchedEffect(stageSize.width, activeBoard?.id) {
-        val b = activeBoard ?: return@LaunchedEffect
-        if (stageSize.width > 0 && fittedBoardId != "${b.id}:sized") {
-            fittedBoardId = "${b.id}:sized"
-            fitBoardToViewport(b)
+        if (checkingQuote || lastList != null || !repo.owns(visit)) return@LaunchedEffect
+        val cached = cachedWithEdits(sessionKey, local, repo.canvasOutbox.value, fallbackTitle)
+        if (cached.isEmpty()) return@LaunchedEffect
+        boards = cached.map(::boardToSummary)
+        if ((activeBoard == null || isAutoLocalDraft) && !inputInProgress()) {
+            activate(cached.firstOrNull { it.id == preferred } ?: cached.first())
         }
     }
 
-    LaunchedEffect(activeBoard?.pages, activeBoard?.nodes, ready) {
-        if (!ready) return@LaunchedEffect
-        val b = activeBoard ?: return@LaunchedEffect
-        val paths = LinkedHashSet<String>()
-        b.pages?.mapNotNullTo(paths) { it.backgroundFilePath?.takeIf { p -> p.isNotBlank() } }
-        b.nodes.forEach { n ->
-            n.filePath?.takeIf { it.isNotBlank() }?.let(paths::add)
-            n.compareFilePath?.takeIf { it.isNotBlank() }?.let(paths::add)
+    LaunchedEffect(isUserGestureActive) {
+        if (isUserGestureActive) return@LaunchedEffect
+        val deferred = deferredServerSnapshot ?: return@LaunchedEffect
+        deferredServerSnapshot = null
+        if (activeBoardId == deferred.id) {
+            activeBoard = deferred
+            if (!boardSettingsOpen()) editingBoardTitle = deferred.title
+            showGradingLayer = deferred.hideGradingLayer != true
+            repo.saveLocalCanvasBoard(visit, deferred)
         }
-        for (p in paths) {
-            if (assetBitmaps.containsKey(p)) continue
-            launch(Dispatchers.IO) {
-                val bytes = repo.canvasGetAssetBytes(sessionKey, p) ?: return@launch
-                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@launch
-                withContext(Dispatchers.Main) {
-                    assetBitmaps[p] = decoded
-                }
+    }
+
+    LaunchedEffect(activeBoard?.id, activeBoard?.updatedAt, isAutoLocalDraft) {
+        val b = activeBoard ?: return@LaunchedEffect
+        if (isAutoLocalDraft) return@LaunchedEffect
+        cameras.lastBoard = b.id
+        kotlinx.coroutines.delay(300)
+        if (repo.owns(visit)) repo.saveLocalCanvasBoard(visit, b)
+    }
+
+    suspend fun openAndHydrateBoard(boardId: String, useCursor: Boolean = false, manual: Boolean = false) {
+        val openedFrom = activeBoardId
+        val request = ++opening
+        wantedBoard = boardId
+        val localOnly = repo.canvasOutbox.value.any {
+            it.sessionKey == sessionKey && it.boardId == boardId && (it.needsRecovery || it.createTitle != null)
+        }
+        fun stillCurrent() = request == opening && activeBoardId == openedFrom && repo.owns(visit)
+        if (localOnly || repo.connection.value !is HostConnection.State.Ready) {
+            val cached = availableLocal().firstOrNull { it.id == boardId }
+            if (cached != null && !inputInProgress()) activate(cached)
+            else if (manual) toastBanner = resources.getString(R.string.canvas_open_error)
+            return
+        }
+        val cur = if (useCursor && activeBoard?.id == boardId) cursor else null
+        val result = repo.canvasOpen(visit, boardId, cur)
+        if (!stillCurrent()) {
+            if (result.isSuccess && activeBoardId != boardId && wantedBoard != boardId) repo.canvasUnwatch(visit, boardId)
+            return
+        }
+        result.onSuccess { res ->
+            if (res.boardId != boardId) return@onSuccess
+            if (openedFrom != boardId && (inputInProgress() || (!manual && openedFrom != null &&
+                    repo.canvasOutbox.value.any { it.sessionKey == sessionKey && it.boardId == openedFrom }))) {
+                repo.canvasUnwatch(visit, boardId)
+                refreshAfterInput = true
+                return@onSuccess
+            }
+            val latest = cursor
+            if (openedFrom == boardId && latest != null && latest.epoch == res.epoch && latest.seq > res.seq) return@onSuccess
+            val resolved = feed.resolve(res, activeBoard, deferredServerSnapshot, sessionKey, repo.canvasOutbox.value)
+                ?: return@onSuccess
+            if (isUserGestureActive) deferredServerSnapshot = resolved
+            else {
+                activate(resolved)
+                repo.saveLocalCanvasBoard(visit, resolved)
+            }
+            cursor = Cursor(res.epoch, res.seq)
+            activePeerCount = res.activePeerCount
+        }.onFailure {
+            if (manual || activeBoard == null) {
+                val cached = availableLocal().firstOrNull { it.id == boardId }
+                if (cached != null && repo.connection.value !is HostConnection.State.Ready) activate(cached)
+                else toastBanner = resources.getString(R.string.canvas_open_error)
             }
         }
+    }
+
+    suspend fun refreshBoards(autoOpen: Boolean = true, offlineBoards: Set<Pair<String, String>> = emptySet()) {
+        if (!cacheReady || awaitingBase || repo.connection.value !is HostConnection.State.Ready) return
+        val request = ++listing
+        val openedFrom = activeBoardId
+        val response = repo.canvasList(visit)
+        if (request != listing || !repo.owns(visit)) return
+        loading = false
+        val res = response.getOrNull()
+        if (res == null) {
+            if (checkingQuote) quoteStatus = QuoteStatus.FAILED
+            return
+        }
+        val prev = lastList
+        if (prev?.epoch == res.epoch && prev.seq > res.seq) return
+        lastList = Cursor(res.epoch, res.seq)
+        val before = boards
+        val pendingNow = repo.canvasOutbox.value
+        val merged = mergeBoardRows(res.boards, before, pendingNow, sessionKey, fallbackTitle)
+        boards = merged
+        val current = activeBoard
+        if (checkingQuote && initialQuote != null) {
+            if (res.boards.none { initialQuote.matches(it.id, it.version) }) {
+                quoteStatus = QuoteStatus.REMOVED
+                return
+            }
+            openAndHydrateBoard(initialQuote.board)
+            if (request != listing) return
+            val resolved = activeBoard
+            if (resolved != null && initialQuote.matches(resolved.id, resolved.version)) checkingQuote = false
+            else quoteStatus = QuoteStatus.FAILED
+            return
+        }
+        val removed = current != null && !isAutoLocalDraft && merged.none { it.id == current.id }
+        val beforeIds = before.mapTo(hashSetOf()) { it.id }
+        val known = merged.mapTo(hashSetOf()) { it.id }
+        additions = (additions.filter { it in known } + if (prev != null && !removed) {
+            res.boards.map { it.id }.filter { it != activeBoardId && it !in beforeIds }
+        } else emptyList()).distinct()
+        if (removed && (inputInProgress() || openedFrom != activeBoardId)) {
+            refreshAfterInput = true
+            return
+        }
+        // Only prune confirmed, fully synced copies. The outbox is the authority for local work.
+        val stale = (before.map { it.id } + repo.peekLocalCanvasBoardsSync(visit).map { it.id }).distinct()
+        for (id in stale) {
+            if (id !in known && id != activeBoardId) repo.removeLocalCanvasBoard(visit, id)
+        }
+        if (current != null && pendingNow.any { it.sessionKey == sessionKey && it.boardId == current.id }) {
+            if (autoOpen && !pendingNow.isHeld(sessionKey, current.id) && res.boards.any { it.id == current.id }) {
+                openAndHydrateBoard(current.id)
+            }
+            return
+        }
+        if (!removed && !autoOpen && !isAutoLocalDraft && current != null) return
+        if (openedFrom != activeBoardId) return
+        val target = listOf(activeBoardId, initialBoardId, res.activeBoardId).firstOrNull { it in known }
+            ?: merged.firstOrNull()?.id
+        if (removed) {
+            val nextVersion = merged.firstOrNull { it.id == target }?.version ?: 1
+            if (toastBanner != reviewPrompt && toastBanner != queuedPrompt && toastBanner != sent) {
+                toastBanner = resources.getString(if (nextVersion > 1) R.string.canvas_latest else R.string.canvas_removed)
+            }
+            activate(null)
+            repo.removeLocalCanvasBoard(visit, current.id)
+            history.discard(current.id)
+        }
+        if (target != null) {
+            val replay = target == activeBoard?.id && (sessionKey to target) !in offlineBoards
+            openAndHydrateBoard(target, useCursor = replay)
+        } else if (activeBoard == null && repo.canWrite) {
+            activate(makeBlankLocalBoard(), draft = true)
+        }
+    }
+
+    val editing = inputInProgress()
+    LaunchedEffect(sessionKey, ready, awaitingBase, cacheReady) {
+        if (!cacheReady || awaitingBase) return@LaunchedEffect
+        if (ready) {
+            if (checkingQuote) quoteStatus = QuoteStatus.CHECKING
+            refreshBoards()
+        } else if (checkingQuote && initialQuote != null) {
+            val cached = availableLocal()
+            val original = cached.firstOrNull { initialQuote.matches(it.id, it.version) }
+            if (original != null) {
+                boards = cached.map(::boardToSummary)
+                activate(original)
+                checkingQuote = false
+            } else quoteStatus = QuoteStatus.OFFLINE
+        }
+    }
+    LaunchedEffect(editing, refreshAfterInput) {
+        if (!editing && refreshAfterInput) {
+            // Reset this effect's own key only after the suspended list + open are
+            // complete. Clearing it first cancels the request on recomposition.
+            refreshBoards()
+            refreshAfterInput = false
+        }
+    }
+
+    LaunchedEffect(window.size, activeBoard?.id, checkingQuote) {
+        val b = activeBoard ?: return@LaunchedEffect
+        // onSizeChanged can run between composition and this effect. Never save a
+        // fit computed from an older, zero-sized measurement as a manual zoom.
+        if (!window.measured || window.size != stageSize || isUserGestureActive) return@LaunchedEffect
+        if (!fittedQuote && !checkingQuote && initialQuote != null && initialQuote.matches(b.id, b.version)) {
+            val item = initialQuote.cards.singleOrNull()?.let { id -> b.nodes.firstOrNull { it.id == id } }
+            val page = b.pages?.firstOrNull { it.index + 1 == initialQuote.page }
+            val region = initialQuote.region
+            when {
+                item != null -> fitWorldBoxToViewport(item.bounds(), itemId = item.id)
+                region != null -> fitWorldBoxToViewport(region)
+                page != null -> fitWorldBoxToViewport(page.bounds(), true, page.id)
+                else -> fitBoardToViewport(b, firstOpen = true)
+            }
+            fittedQuote = true
+            fittedId = b.id
+            return@LaunchedEffect
+        }
+        val previous = cameras.restore(b.id, window)
+        val focused = cameras.focused(b.id)
+        val page = focused?.let { id -> b.pages?.firstOrNull { it.id == id } }
+        val card = focused?.let { id -> b.nodes.firstOrNull { it.id == id } }
+        when {
+            page != null -> fitWorldBoxToViewport(page.bounds(), true, page.id)
+            card != null -> fitWorldBoxToViewport(card.bounds(), itemId = card.id)
+            cameras.overview(b.id) -> fitBoardToViewport(b)
+            previous != null -> viewportState.value = previous
+            else -> fitBoardToViewport(b, firstOpen = fittedId != b.id)
+        }
+        fittedId = b.id
     }
 
     LaunchedEffect(sessionKey) {
         repo.canvasEvents.collect { ev ->
+            if (!repo.owns(visit)) return@collect
             when (ev) {
-                RemoteCanvasEvent.Reconnected -> refreshBoards(autoOpen = true)
-                is RemoteCanvasEvent.ListChanged -> {
-                    val removed = ev.event.removedIds.orEmpty().toSet()
-                    if (activeBoardId in removed) {
-                        activeBoard = null
-                        activeBoardId = null
-                        cursor = null
-                        selection = null
-                    }
-                    refreshBoards(autoOpen = activeBoard == null)
+                is RemoteCanvasEvent.Created -> if (ev.session == sessionKey && ev.boardId == activeBoardId) {
+                    openAndHydrateBoard(ev.boardId)
                 }
-                is RemoteCanvasEvent.PatchAcked -> {
-                    if (ev.boardId == activeBoardId) {
-                        val cur = cursor
-                        if (cur == null || (cur.epoch == ev.epoch && ev.seq > cur.seq)) {
-                            cursor = Cursor(ev.epoch, ev.seq)
-                        }
-                    }
-                }
+                is RemoteCanvasEvent.Reconnected -> refreshBoards(offlineBoards = ev.offlineBoards)
+                is RemoteCanvasEvent.ListChanged -> refreshBoards(autoOpen = activeBoard == null || isAutoLocalDraft)
                 is RemoteCanvasEvent.Patch -> {
                     val p = ev.event
                     if (p.boardId == activeBoardId) {
-                        cursor = Cursor(p.epoch, p.seq)
-                        activePeerCount = p.activePeerCount
-                        if (p.patch.opId != null && p.patch.opId in localSentOpIds && p.board == null) {
+                        val last = cursor
+                        if (last != null && last.epoch == p.epoch && last.seq >= p.seq) return@collect
+                        if (last != null && last.epoch != p.epoch && p.board == null) {
+                            openAndHydrateBoard(p.boardId)
                             return@collect
                         }
-                        val next = p.board ?: activeBoard?.let { CanvasBoardReducer.applyPatch(it, p.patch, p.updatedAt) }
-                        if (next != null) {
-                            activeBoard = next
-                            editingBoardTitle = next.title
-                            if (p.patch.hideGradingLayer != null) {
-                                showGradingLayer = p.patch.hideGradingLayer != true
+                        cursor = Cursor(p.epoch, p.seq)
+                        activePeerCount = p.activePeerCount
+                        if (p.board == null && feed.isEcho(p.patch)) {
+                            return@collect
+                        }
+                        val base = deferredServerSnapshot?.takeIf { it.id == p.boardId } ?: activeBoard
+                        val remote = p.board ?: base?.let { CanvasBoardReducer.applyPatch(it, p.patch, p.updatedAt) }
+                        if (remote != null) {
+                            val next = if (p.board != null) remote.withPending(sessionKey, repo.canvasOutbox.value) else remote
+                            if (isUserGestureActive) {
+                                deferredServerSnapshot = next
+                            } else {
+                                deferredServerSnapshot = null
+                                activeBoard = next
+                                if (!boardSettingsOpen()) editingBoardTitle = next.title
+                                showGradingLayer = next.hideGradingLayer != true
                             }
                             val committedIds = next.strokes.map { it.id }.toSet()
-                            val staleEphem = remoteEphemeral.keys.filter { it in committedIds }
-                            staleEphem.forEach { remoteEphemeral.remove(it) }
+                            val staleEphem = feed.tips.keys.filter { it in committedIds }
+                            staleEphem.forEach { feed.tips.remove(it) }
                         }
                     }
                 }
@@ -750,29 +860,31 @@ fun CanvasScreen(
                     val fr = ev.frame
                     if (fr.boardId == activeBoardId) {
                         if (fr.ended == true || fr.points.isEmpty()) {
-                            remoteEphemeral.remove(fr.strokeId)
+                            feed.tips.remove(fr.strokeId)
                         } else {
-                            remoteEphemeral[fr.strokeId] = fr
+                            feed.tips[fr.strokeId] = fr
                         }
                     }
                 }
                 is RemoteCanvasEvent.CaptureRequest -> {
                     val req = ev.event
                     val b = activeBoard
-                    if (b != null && req.boardId == b.id) {
-                        val bitmapsCopy = HashMap(assetBitmaps)
+                    if (b != null && req.boardId == b.id && !repo.canvasOutbox.value.isHeld(sessionKey, b.id)) {
+                        val bitmapsCopy = HashMap(media.images)
                         val tier = linkQuality.tier
                         launch(Dispatchers.Default) {
                             val webp = runCatching {
+                                val all = repo.captureMedia(hostId, sessionKey, AiAskRequest().needsAssets(b), bitmapsCopy)
+                                    ?: return@runCatching null
                                 InkInterop.renderBoardRegionToPng(
                                     board = b,
-                                    assetBitmaps = bitmapsCopy,
+                                    assetBitmaps = all,
                                     maxEdgePx = tier.imageMaxEdgePx,
                                     useWebp = true,
                                     quality = tier.imageQuality,
                                 )
                             }.getOrNull()
-                            repo.canvasCaptureRespond(req.requestId, webp, mime = "image/webp")
+                            if (repo.owns(visit)) repo.canvasCaptureRespond(visit, req.requestId, webp, mime = "image/webp")
                         }
                     }
                 }
@@ -780,42 +892,70 @@ fun CanvasScreen(
         }
     }
 
-    DisposableEffect(sessionKey) {
-        onDispose { repo.canvasUnwatch() }
+    fun rememberPosition() {
+        if (!cacheReady || isAutoLocalDraft) return
+        val board = activeBoard ?: return
+        cameras.lastPosition(board.id)?.let { view ->
+            repo.saveReading(hostId, sessionKey, view.copy(
+                title = board.title.take(160), version = board.version, openedAt = System.currentTimeMillis(),
+                pages = board.pages.orEmpty().size, cards = board.nodes.size, strokes = board.strokes.size,
+            ))
+        }
+    }
+
+    LaunchedEffect(sessionKey, activeBoardId, cacheReady, isAutoLocalDraft) {
+        if (cacheReady && !isAutoLocalDraft) {
+            snapshotFlow { viewportState.value to activeBoard?.updatedAt }.collectLatest {
+                kotlinx.coroutines.delay(360)
+                if (!isUserGestureActive) rememberPosition()
+            }
+        }
+    }
+
+    DisposableEffect(visit) {
+        repo.enterCanvas(visit)
+        onDispose {
+            if (repo.owns(visit)) {
+                rememberPosition()
+                if (!isAutoLocalDraft) activeBoard?.let { repo.saveLocalCanvasBoard(visit, it) }
+                repo.canvasUnwatch(visit)
+            }
+        }
     }
 
     // ── Patch & Full-Object Transaction Undo/Redo ──
 
-    fun dispatchPatch(patch: CanvasPatchBody, applyOptimistically: Boolean = true) {
+    fun dispatchPatch(patch: CanvasPatchBody) {
         val bid = activeBoardId ?: return
-        val cur = activeBoard ?: return
+        val cur = activeBoard?.takeIf { it.id == bid && repo.owns(visit) && repo.canWrite } ?: return
         ensureAutoDraftPromoted(cur)
-        val opId = patch.opId ?: "mob-${UUID.randomUUID().toString().take(10)}"
-        rememberLocalOpId(opId)
-        val opPatch = patch.copy(opId = opId, actor = patch.actor ?: "mobile")
-        if (applyOptimistically) {
-            val next = CanvasBoardReducer.applyPatch(cur, opPatch, System.currentTimeMillis())
-            activeBoard = next
-            if (opPatch.title != null) editingBoardTitle = next.title
-            boards = boards.map { if (it.id == next.id) boardToSummary(next) else it }
+        val next = CanvasBoardReducer.applyPatch(cur, patch, System.currentTimeMillis())
+        activeBoard = next
+        if (patch.title != null) editingBoardTitle = next.title
+        boards = boards.map { if (it.id == next.id) boardToSummary(next) else it }
+        if (deferredServerSnapshot?.id == bid) {
+            deferredServerSnapshot = CanvasBoardReducer.applyPatch(deferredServerSnapshot!!, patch)
         }
-        repo.enqueueCanvasPatch(sessionKey, bid, opPatch)
+        repo.enqueueCanvasPatch(visit, bid, patch).forEach(feed::markLocal)
     }
 
     fun recordHistoryAndPatch(edit: BoardHistoryEdit) {
         if (edit.isNoOp) return
-        undoStack.add(edit)
-        if (undoStack.size > 40) undoStack.removeAt(0)
-        redoStack.clear()
+        // Import can switch to a fresh canvas in this same callback, before recomposition.
+        val id = activeBoardId ?: return
+        val (undo, redo) = history.forBoard(id)
+        undo.add(edit)
+        if (undo.size > 40) undo.removeAt(0)
+        redo.clear()
         dispatchPatch(edit.toForwardPatch())
     }
 
     fun commitLocalStrokeFirst(stroke: CanvasStroke, simplifyInBackground: Boolean, drawScale: Double) {
         val bid = activeBoardId ?: return
-        val cur = activeBoard ?: return
+        val cur = activeBoard?.takeIf { it.id == bid && repo.owns(visit) && repo.canWrite } ?: return
         ensureAutoDraftPromoted(cur)
         val opId = "mob-${UUID.randomUUID().toString().take(10)}"
-        rememberLocalOpId(opId)
+        feed.markLocal(opId)
         val next = cur.copy(strokes = cur.strokes + stroke, updatedAt = System.currentTimeMillis())
         activeBoard = next
         boards = boards.map { if (it.id == next.id) boardToSummary(next) else it }
@@ -823,18 +963,12 @@ fun CanvasScreen(
         if (undoStack.size > 40) undoStack.removeAt(0)
         redoStack.clear()
 
-        scope.launch(Dispatchers.Default) {
-            val wireForSync = if (simplifyInBackground) InkInterop.simplifyWireForSync(stroke, drawScale) else stroke
-            repo.enqueueCanvasPatch(
-                sessionKey = sessionKey,
-                boardId = bid,
-                patch = CanvasPatchBody(
-                    opId = opId,
-                    actor = "mobile",
-                    upsertStrokes = listOf(wireForSync),
-                ),
-            )
+        // Queue in gesture order. An immediate undo must never overtake slow RDP.
+        val patch = CanvasPatchBody(opId = opId, actor = "mobile", upsertStrokes = listOf(stroke))
+        if (deferredServerSnapshot?.id == bid) {
+            deferredServerSnapshot = CanvasBoardReducer.applyPatch(deferredServerSnapshot!!, patch)
         }
+        repo.enqueueCanvasPatch(visit, bid, patch, drawScale.takeIf { simplifyInBackground })
     }
 
     fun performUndo() {
@@ -861,6 +995,7 @@ fun CanvasScreen(
             BoardHistoryEdit(
                 removedStrokes = cur.strokes.filter { it.id in sel.strokeIds },
                 removedNodes = cur.nodes.filter { it.id in sel.nodeIds },
+                removedEdges = cur.edges.filter { it.from in sel.nodeIds || it.to in sel.nodeIds },
                 removedPages = cur.pages.orEmpty().filter { it.id in sel.pageIds },
             ),
         )
@@ -880,6 +1015,7 @@ fun CanvasScreen(
                 addedStrokes = diff.afterStrokes,
                 addedNodes = diff.afterNodes,
                 addedPages = diff.afterPages,
+                addedEdges = diff.afterEdges,
             ),
         )
         selection = newSel
@@ -892,7 +1028,7 @@ fun CanvasScreen(
         if (userStrokes.isEmpty()) return
         selection = null
         recordHistoryAndPatch(BoardHistoryEdit(removedStrokes = userStrokes))
-        toastBanner = "已清除手写（可双指轻点撤销）"
+        toastBanner = resources.getString(R.string.canvas_cleared)
     }
 
     fun clearCurrentBoard() {
@@ -904,10 +1040,11 @@ fun CanvasScreen(
             BoardHistoryEdit(
                 removedStrokes = cur.strokes,
                 removedNodes = cur.nodes,
+                removedEdges = cur.edges,
                 removedPages = cur.pages.orEmpty(),
             ),
         )
-        toastBanner = "已清空画板（可双指轻点撤销）"
+        toastBanner = resources.getString(R.string.canvas_cleared)
     }
 
     // ── Lenovo Tab Pen Pro & Standard Stylus Hardware Button / Capacitive Touch Gesture Executor ──
@@ -925,14 +1062,13 @@ fun CanvasScreen(
                 if (activeTool == MobileCanvasTool.ERASER) {
                     val back = lastInkToolBeforeEraser.takeIf { it != MobileCanvasTool.ERASER } ?: MobileCanvasTool.PEN
                     activeTool = back
-                    val bName = if (back == MobileCanvasTool.HIGHLIGHTER) "荧光笔" else MOBILE_PEN_BRUSHES.firstOrNull { it.first == inkBrush }?.second ?: "画笔"
-                    stylusHudLabel = "已切回 · $bName"
+                    stylusHudLabel = resources.getString(if (back == MobileCanvasTool.HIGHLIGHTER) R.string.ink_highlight
+                        else MOBILE_PEN_BRUSHES.firstOrNull { it.first == inkBrush }?.second ?: R.string.ink_draw)
                 } else {
                     if (activeTool.isFreehandInk) lastInkToolBeforeEraser = activeTool
                     selection = null
                     activeTool = MobileCanvasTool.ERASER
-                    val eName = if (eraserMode == "area") "局部橡皮" else "笔画橡皮"
-                    stylusHudLabel = "已切换 · $eName"
+                    stylusHudLabel = resources.getString(if (eraserMode == "area") R.string.ink_erase_area else R.string.ink_erase_stroke)
                 }
                 fireHaptic()
             }
@@ -942,36 +1078,36 @@ fun CanvasScreen(
                 val idx = MOBILE_PEN_BRUSHES.indexOfFirst { it.first == inkBrush }
                 val next = MOBILE_PEN_BRUSHES[(idx + 1).coerceAtLeast(0) % MOBILE_PEN_BRUSHES.size]
                 inkBrush = next.first
-                stylusHudLabel = "笔刷 · ${next.second}"
+                stylusHudLabel = resources.getString(next.second)
                 fireHaptic()
             }
             StylusButtonAction.TOGGLE_HIGHLIGHTER -> {
                 selection = null
                 showSubDock = false
                 activeTool = if (activeTool == MobileCanvasTool.HIGHLIGHTER) MobileCanvasTool.PEN else MobileCanvasTool.HIGHLIGHTER
-                stylusHudLabel = if (activeTool == MobileCanvasTool.HIGHLIGHTER) "已切换 · 荧光笔" else "已切回 · 画笔"
+                stylusHudLabel = resources.getString(if (activeTool == MobileCanvasTool.HIGHLIGHTER) R.string.ink_highlight else R.string.ink_draw)
                 fireHaptic()
             }
             StylusButtonAction.UNDO -> {
                 performUndo()
-                stylusHudLabel = "撤销"
+                stylusHudLabel = resources.getString(R.string.canvas_undo)
                 fireHaptic()
             }
             StylusButtonAction.REDO -> {
                 performRedo()
-                stylusHudLabel = "重做"
+                stylusHudLabel = resources.getString(R.string.canvas_redo)
                 fireHaptic()
             }
             StylusButtonAction.LASSO -> {
                 showSubDock = false
                 activeTool = if (activeTool == MobileCanvasTool.LASSO) lastInkToolBeforeEraser else MobileCanvasTool.LASSO
-                stylusHudLabel = if (activeTool == MobileCanvasTool.LASSO) "已切换 · 套索圈选" else "已切回 · 画笔"
+                stylusHudLabel = resources.getString(if (activeTool == MobileCanvasTool.LASSO) R.string.ink_lasso else R.string.ink_draw)
                 fireHaptic()
             }
             StylusButtonAction.LASER -> {
                 showSubDock = false
                 activeTool = if (activeTool == MobileCanvasTool.LASER) lastInkToolBeforeEraser else MobileCanvasTool.LASER
-                stylusHudLabel = if (activeTool == MobileCanvasTool.LASER) "已切换 · 激光教鞭" else "已切回 · 画笔"
+                stylusHudLabel = resources.getString(if (activeTool == MobileCanvasTool.LASER) R.string.ink_laser else R.string.ink_draw)
                 fireHaptic()
             }
             StylusButtonAction.NONE -> {}
@@ -988,17 +1124,17 @@ fun CanvasScreen(
                     MobileCanvasTool.ERASER -> {
                         if (eraserMode != "area") eraserMode = "area"
                         eraserRadius = (eraserRadius + delta * 4f).coerceIn(8f, 64f)
-                        stylusHudLabel = "局部橡皮 · ${eraserRadius.roundToInt()}"
+                        stylusHudLabel = resources.getString(R.string.ink_eraser_value, eraserRadius.roundToInt())
                     }
                     MobileCanvasTool.HIGHLIGHTER -> {
                         highlighterSize = (highlighterSize + delta * 3f).coerceIn(10f, 40f)
-                        stylusHudLabel = "荧光笔粗细 · ${highlighterSize.roundToInt()}"
+                        stylusHudLabel = resources.getString(R.string.ink_highlight_value, highlighterSize.roundToInt())
                     }
                     else -> {
                         val curW = brushWidths[inkBrush] ?: 3.8f
                         val nextW = (curW + delta * 0.8f).coerceIn(1.4f, 14f)
                         brushWidths[inkBrush] = nextW
-                        stylusHudLabel = "笔刷粗细 · ${"%.1f".format(nextW)}"
+                        stylusHudLabel = resources.getString(R.string.ink_brush_value, "%.1f".format(nextW))
                     }
                 }
                 if (bridge.prefs.hapticsEnabled.value) {
@@ -1008,10 +1144,10 @@ fun CanvasScreen(
             StylusSlideAction.UNDO_REDO -> {
                 if (up) {
                     performRedo()
-                    stylusHudLabel = "重做"
+                    stylusHudLabel = resources.getString(R.string.canvas_redo)
                 } else {
                     performUndo()
-                    stylusHudLabel = "撤销"
+                    stylusHudLabel = resources.getString(R.string.canvas_undo)
                 }
                 if (bridge.prefs.hapticsEnabled.value) {
                     bridge.haptics.pulseImpact(1, bridge.prefs.hapticLevel.value, 1, hostView)
@@ -1023,7 +1159,7 @@ fun CanvasScreen(
                 val step = if (up) -1 else 1
                 val next = MOBILE_PEN_BRUSHES[(idx + step + MOBILE_PEN_BRUSHES.size) % MOBILE_PEN_BRUSHES.size]
                 inkBrush = next.first
-                stylusHudLabel = "笔刷 · ${next.second}"
+                stylusHudLabel = resources.getString(next.second)
                 if (bridge.prefs.hapticsEnabled.value) {
                     bridge.haptics.pulseImpact(4, bridge.prefs.hapticLevel.value, 1, hostView)
                 }
@@ -1032,9 +1168,21 @@ fun CanvasScreen(
         }
     }
 
-    LaunchedEffect(stylusBridge) {
+    val receiveKeys = canWrite && !checkingQuote && !boardPickerOpen && !boardSettingsOpen() &&
+        !insertSheetOpen && !directoryOpen && !shapePickerOpen && question == null &&
+        noteId == null && !inspection.reading(activeBoardId) && pendingAction == null && recoveryBoard == null && importTarget == null
+    if (receiveKeys && stylusBridge != null) {
+        LifecycleResumeEffect(stylusBridge) {
+            stylusBridge.enter(StylusHardwareBridge.Surface.CANVAS)
+            onPauseOrDispose { stylusBridge.leave(StylusHardwareBridge.Surface.CANVAS) }
+        }
+    }
+
+    LaunchedEffect(stylusBridge, activeBoardId, canWrite) {
         val bridge = stylusBridge ?: return@LaunchedEffect
         bridge.gestures.collect { g ->
+            if (bridge.surface != StylusHardwareBridge.Surface.CANVAS || !canWrite || inputInProgress() ||
+                !hostView.hasWindowFocus() || !repo.owns(visit)) return@collect
             when (g) {
                 is StylusHardwareGesture.DoubleTap -> executeStylusAction(bridge.prefs.doubleTapAction.value)
                 is StylusHardwareGesture.SingleClick -> executeStylusAction(bridge.prefs.singleClickAction.value)
@@ -1047,7 +1195,7 @@ fun CanvasScreen(
                         if (activeTool.isFreehandInk) lastInkToolBeforeEraser = activeTool
                         activeTool = MobileCanvasTool.ERASER
                         showSubDock = false
-                        stylusHudLabel = "笔尾橡皮"
+                        stylusHudLabel = resources.getString(R.string.ink_tail)
                     }
                 }
                 is StylusHardwareGesture.RawKeyObserved -> {}
@@ -1057,23 +1205,17 @@ fun CanvasScreen(
 
     // ── Board Creation, Note Card & Photo / PDF Import Workflows ──
 
-    fun createBlankBoard(title: String = "画板 ${boards.size + 1}") {
+    fun createBlankBoard(title: String = resources.getString(R.string.canvas_board_name, boards.size + 1)) {
         if (!canWrite) return
         val local = makeBlankLocalBoard(title)
-        isAutoLocalDraft = false
-        activeBoardId = local.id
-        activeBoard = local
-        editingBoardTitle = local.title
-        selection = null
-        fittedBoardId = "${local.id}:sized"
-        viewportState.value = CanvasViewport(panX = 24f, panY = 24f, zoom = 1f)
+        activate(local)
         boards = listOf(boardToSummary(local)) + boards
-        repo.enqueueCanvasCreate(sessionKey, local)
+        repo.enqueueCanvasCreate(visit, local)
     }
 
     fun upsertNoteCard(existing: CanvasNodeWire?, title: String, markdown: String, tone: String) {
         if (!canWrite) return
-        val cleanTitle = title.trim().ifEmpty { "便签" }
+        val cleanTitle = title.trim().ifEmpty { resources.getString(R.string.canvas_note_name) }
         val cleanBody = markdown.trim()
         if (existing != null) {
             val updated = existing.copy(title = cleanTitle, markdown = cleanBody, tone = tone)
@@ -1086,13 +1228,14 @@ fun CanvasScreen(
             selection = CanvasBoardReducer.LassoSelection(
                 strokeIds = emptySet(),
                 nodeIds = setOf(updated.id),
-                bounds = CanvasStrokeBBox(updated.x.toDouble(), updated.y.toDouble(), (updated.x + updated.w).toDouble(), (updated.y + updated.h).toDouble()),
+                bounds = updated.bounds(),
             )
         } else {
             val (cx, cy) = currentViewportCenterWorld()
             val w = 340
-            val h = (110 + cleanBody.lines().size * 22).coerceIn(140, 420)
-            val created = CanvasNodeWire(
+            val lines = cleanBody.lineSequence().sumOf { maxOf(1, (it.length + 18) / 19) }
+            val h = (78 + lines * 22).coerceIn(140, 580)
+            val created = activeBoard?.placeCard(CanvasNodeWire(
                 id = "note-${UUID.randomUUID().toString().take(8)}",
                 type = "note",
                 x = cx - w / 2,
@@ -1102,129 +1245,138 @@ fun CanvasScreen(
                 title = cleanTitle,
                 tone = tone,
                 markdown = cleanBody,
-            )
+            )) ?: return
             recordHistoryAndPatch(BoardHistoryEdit(addedNodes = listOf(created)))
+            fitWorldBoxToViewport(created.bounds(), itemId = created.id)
             activeTool = MobileCanvasTool.SELECT
             selection = CanvasBoardReducer.LassoSelection(
                 strokeIds = emptySet(),
                 nodeIds = setOf(created.id),
-                bounds = CanvasStrokeBBox(created.x.toDouble(), created.y.toDouble(), (created.x + created.w).toDouble(), (created.y + created.h).toDouble()),
+                bounds = created.bounds(),
             )
         }
     }
 
-    fun handleImportedPhotoUri(uri: Uri) {
-        busyStatus = "导入图片…"
-        scope.launch {
-            val cur = activeBoard
-            val (cx, cy) = if (cur != null) currentViewportCenterWorld() else (360 to 300)
-            PdfPageImporter.importPhotoAsCardNode(
-                context = context,
-                uri = uri,
-                sessionKey = sessionKey,
-                repo = repo,
-                centerX = cx,
-                centerY = cy,
-            ).onSuccess { imported ->
-                val node = imported.node
-                val nodeBounds = CanvasStrokeBBox(node.x.toDouble(), node.y.toDouble(), (node.x + node.w).toDouble(), (node.y + node.h).toDouble())
-                if (cur == null) {
-                    repo.canvasCreate(
-                        sessionKey = sessionKey,
-                        title = imported.title,
-                        background = CanvasBoardBg(pattern = "dots", tone = "default"),
-                        nodes = listOf(node),
-                    ).onSuccess { res ->
-                        cursor = Cursor(res.epoch, res.seq)
-                        activeBoardId = res.board.id
-                        activeBoard = res.board
-                        editingBoardTitle = res.board.title
-                        fittedBoardId = null
-                        fitBoardToViewport(res.board)
-                        selection = CanvasBoardReducer.LassoSelection(emptySet(), setOf(node.id), nodeBounds)
-                        refreshBoards(autoOpen = false)
-                    }
-                } else {
-                    recordHistoryAndPatch(BoardHistoryEdit(addedNodes = listOf(node)))
-                    selection = CanvasBoardReducer.LassoSelection(emptySet(), setOf(node.id), nodeBounds)
-                }
-            }.onFailure { e ->
-                toastBanner = e.message ?: "导入图片失败"
-            }
-            busyStatus = null
-        }
+    fun dismissImport() {
+        importTarget = null
+        incomingId = null
+        importSeparate = false
+        importUri = null
+        pdfCount = 0
+        firstPage = 0
+        lastPage = 0
+        busyStatus = null
     }
 
-    fun handleImportedPdfUri(uri: Uri) {
-        busyStatus = "导入 PDF…"
-        scope.launch {
-            val cur = activeBoard
-            val startIdx = cur?.pages?.size ?: 0
-            val startY = cur?.pages?.maxOfOrNull { it.y + it.h + 72 } ?: 48
-            PdfPageImporter.importPdfPages(
-                context = context,
-                uri = uri,
-                sessionKey = sessionKey,
-                repo = repo,
-                startIndex = startIdx,
-                startY = if (cur == null) 48 else startY,
-                onProgress = { idx, total ->
-                    busyStatus = "PDF $idx/$total…"
-                },
-            ).onSuccess { imported ->
-                if (cur == null) {
-                    repo.canvasCreate(
-                        sessionKey = sessionKey,
-                        title = imported.title,
-                        background = CanvasBoardBg(pattern = "dots", tone = "default"),
-                        pages = imported.pages,
-                    ).onSuccess { res ->
-                        cursor = Cursor(res.epoch, res.seq)
-                        activeBoardId = res.board.id
-                        activeBoard = res.board
-                        editingBoardTitle = res.board.title
-                        fittedBoardId = null
-                        fitBoardToViewport(res.board)
-                        refreshBoards(autoOpen = false)
-                    }
-                } else {
-                    recordHistoryAndPatch(BoardHistoryEdit(addedPages = imported.pages))
-                    imported.pages.firstOrNull()?.let { p ->
-                        fitWorldBoxToViewport(
-                            CanvasStrokeBBox(p.x.toDouble(), p.y.toDouble(), (p.x + p.w).toDouble(), (p.y + p.h).toDouble()),
-                            preferTopAlign = true,
-                        )
-                    }
-                }
-            }.onFailure { e ->
-                toastBanner = e.message ?: "导入 PDF 失败"
-            }
-            busyStatus = null
+    fun beginImport(): Boolean {
+        if (busyStatus != null || !canWrite || importTarget != null) return false
+        if (!ready) {
+            toastBanner = resources.getString(R.string.canvas_import_offline)
+            return false
         }
+        importTarget = activeBoardId.orEmpty()
+        return true
+    }
+
+    fun importIsCurrent() = importTarget == activeBoardId.orEmpty() && repo.owns(visit) && repo.canWrite
+
+    // Keep the picker and the selected source pages across Activity recreation. Place against the latest
+    // snapshot on return, never a stale centre from the moment the document picker was opened.
+    LaunchedEffect(importUri, firstPage, lastPage) {
+        val uri = importUri?.let(Uri::parse) ?: return@LaunchedEffect
+        if (pdfCount > 0 && firstPage == 0) return@LaunchedEffect
+        if (!importIsCurrent()) {
+            dismissImport()
+            toastBanner = resources.getString(R.string.canvas_changed)
+            return@LaunchedEffect
+        }
+        val isPdf = pdfCount != 0
+        busyStatus = resources.getString(if (isPdf) R.string.canvas_import_pdf else R.string.canvas_import_photo)
+        if (pdfCount < 0) {
+            val count = PdfPageImporter.pageCount(context, uri)
+            if (count == 0) {
+                dismissImport()
+                toastBanner = resources.getString(R.string.canvas_import_pdf_error)
+            } else {
+                pdfCount = count
+                busyStatus = null
+            }
+            return@LaunchedEffect
+        }
+        val pdf = if (isPdf) PdfPageImporter.importPdfPages(
+            context, uri, sessionKey, repo, hostId, firstPage..lastPage,
+        ) { idx, total -> busyStatus = resources.getString(R.string.canvas_import_progress, idx, total) }.getOrNull() else null
+        val photo = if (!isPdf) PdfPageImporter.importPhotoAsCardNode(context, uri, sessionKey, repo, hostId).getOrNull() else null
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        when {
+            !importIsCurrent() -> toastBanner = resources.getString(R.string.canvas_changed)
+            photo == null && pdf == null -> toastBanner = resources.getString(
+                if (isPdf) R.string.canvas_import_pdf_error else R.string.canvas_import_photo_error,
+            )
+            else -> {
+                val title = pdf?.title ?: photo?.title ?: fallbackTitle
+                val current = activeBoard?.takeUnless { importSeparate }
+                    ?: makeBlankLocalBoard(title).also { activate(it, draft = true) }
+                if (isAutoLocalDraft) activeBoard = current.copy(title = title)
+                if (photo != null) {
+                    val (cx, cy) = currentViewportCenterWorld()
+                    val node = current.placeCard(photo.node.copy(x = cx - photo.node.w / 2, y = cy - photo.node.h / 2))
+                    recordHistoryAndPatch(BoardHistoryEdit(addedNodes = listOf(node)))
+                    activeTool = MobileCanvasTool.SELECT
+                    selection = CanvasBoardReducer.LassoSelection(emptySet(), setOf(node.id), node.bounds())
+                    fitWorldBoxToViewport(node.bounds(), itemId = node.id)
+                } else if (pdf != null) {
+                    val pages = current.appendPages(pdf.pages)
+                    recordHistoryAndPatch(BoardHistoryEdit(addedPages = pages))
+                    selection = null
+                    activeTool = if (stylusDetected) MobileCanvasTool.PEN else MobileCanvasTool.HAND
+                    val page = pages.first()
+                    fitWorldBoxToViewport(page.bounds(), preferTopAlign = true, itemId = page.id)
+                }
+                incomingId?.let(repo.shares::take)
+            }
+        }
+        dismissImport()
     }
 
     var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val uri = cameraUri?.let(Uri::parse)
+        if (ok && cameraUri != null) importUri = cameraUri else dismissImport()
         cameraUri = null
-        if (ok && uri != null) handleImportedPhotoUri(uri)
     }
     fun launchCameraCapture() {
-        val uri = AttachmentPrep.newCameraUri(context)
-        cameraUri = uri.toString()
-        takePicture.launch(uri)
+        runCatching {
+            val uri = AttachmentPrep.newCameraUri(context)
+            cameraUri = uri.toString()
+            takePicture.launch(uri)
+        }.onFailure {
+            dismissImport()
+            toastBanner = resources.getString(R.string.canvas_import_photo_error)
+        }
     }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) launchCameraCapture() else toastBanner = context.getString(R.string.camera_denied)
+        if (granted) launchCameraCapture() else {
+            dismissImport()
+            toastBanner = resources.getString(R.string.camera_denied)
+        }
     }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) handleImportedPhotoUri(uri)
+        if (uri != null) importUri = uri.toString() else dismissImport()
     }
     val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) handleImportedPdfUri(uri)
+        if (uri != null) {
+            pdfCount = -1
+            importUri = uri.toString()
+        } else dismissImport()
     }
-
+    fun choosePhoto() {
+        if (beginImport()) pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+    fun choosePdf() {
+        if (beginImport()) pickPdf.launch(arrayOf("application/pdf"))
+    }
     fun triggerCameraSheet() {
+        if (!beginImport()) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             launchCameraCapture()
         } else {
@@ -1234,210 +1386,91 @@ fun CanvasScreen(
 
     // ── AI Submission Workflow ──
 
-    val sentToastText = stringResource(R.string.canvas_sent_toast)
-    fun submitRegionOrBoardToAi(
-        req: AiAskRequest,
-        instruction: String,
-    ) {
-        val b = activeBoard ?: return
-        val bitmapsSnapshot = HashMap(assetBitmaps)
-        val tier = linkQuality.tier
-        busyStatus = context.getString(R.string.sending)
-        scope.launch {
-            val webpBytes = withContext(Dispatchers.Default) {
-                runCatching {
-                    InkInterop.renderBoardRegionToPng(
-                        board = b,
-                        assetBitmaps = bitmapsSnapshot,
-                        region = req.region,
-                        includeAiLayer = showGradingLayer,
-                        maxEdgePx = tier.imageMaxEdgePx,
-                        useWebp = true,
-                        quality = tier.imageQuality,
-                    )
-                }.getOrNull()
-            }
-            val fullPrompt = CanvasBoardReducer.buildAiBoardContextPrompt(
-                board = b,
-                region = req.region,
-                focusNodeIds = req.focusNodeIds,
-                page = req.page,
-                instruction = instruction,
-            )
-            val outcome = repo.sendCanvasSnapshotToAi(
-                sessionKey = sessionKey,
-                promptText = fullPrompt,
-                pngBytes = webpBytes,
-                imageName = "${b.id}-snapshot.webp",
-                imageMime = "image/webp",
-            )
-            busyStatus = null
-            if (outcome !is dev.pi.remote.app.data.SendOutcome.Queued) {
-                canvasAskPending = true
-            }
-            toastBanner = if (outcome is dev.pi.remote.app.data.SendOutcome.Queued) {
-                "离线暂存，重连后发送"
-            } else {
-                sentToastText
-            }
-        }
+    fun askTarget(): AiAskRequest {
+        val cur = activeBoard
+        val sel = selection
+        if (sel != null) return AiAskRequest(
+            region = sel.bounds, page = cur?.pages?.firstOrNull { it.id == sel.singlePageId }, focusNodeIds = sel.nodeIds.toList(),
+        )
+        cur?.nodes?.firstOrNull { it.id == followedItem }?.let { return AiAskRequest(it.bounds(), focusNodeIds = listOf(it.id)) }
+        cur?.pages?.firstOrNull { it.id == followedItem }?.let { return AiAskRequest(it.bounds(), page = it) }
+        centeredPage(cur?.pages.orEmpty(), viewportState.value, stageSize)?.let { return AiAskRequest(it.bounds(), page = it) }
+        return AiAskRequest()
     }
 
-    fun presetInstruction(mode: String): String = when (mode) {
-        "hint" -> "查看当前题目与我的推导进度，给出下一步思路提示，不要直接给最终答案；必要时用 canvas_update 在空白处添加简短提示便签。"
-        "sketch", "ui" -> "根据画板上的界面线框草图实现对应代码，并用 canvas_update 在草图右侧放置可预览的 html 或 ui-block 卡片。"
-        "diagram" -> "将画板上的手绘流程或结构草图整理为 Mermaid 或 SVG 图表卡片，用 canvas_update 放在草图右侧。"
-        else -> "逐行检查画板上的手写推导：正确步骤用红笔打勾（upsertStrokes, author=\"ai\", layer=\"grading\", color=\"#e11d48\"），错误步骤圈出并在空白处（避开 inkRegions）添加解析便签。"
+    fun ask(target: AiAskRequest) {
+        val board = activeBoard ?: return
+        if (held) {
+            recoveryBoard = board.id
+            return
+        }
+        if (!canWrite || !repo.owns(visit)) return
+        val (left, top) = viewportState.value.screenToWorld(0f, 0f)
+        val (right, bottom) = viewportState.value.screenToWorld(stageSize.width.toFloat(), stageSize.height.toFloat())
+        questions.open(board, target, CanvasStrokeBBox(left, top, right, bottom), showGradingLayer)
     }
 
     // ── Screen Layout ──
 
+    fun openSettings() {
+        editingBoardTitle = activeBoard?.title.orEmpty()
+        settingsId = activeBoardId
+    }
+
+    if (checkingQuote && initialQuote != null) {
+        CanvasQuoteStatus(initialQuote, quoteStatus, onRetry = {
+            if (!ready) repo.retry()
+            else scope.launch { quoteStatus = QuoteStatus.CHECKING; refreshBoards() }
+        }, onAvailable = onAvailable, onBack = onBack)
+        return
+    }
+
     Column(Modifier.fillMaxSize().background(Pi.c.bg)) {
-        // Top Header Bar
-        Row(
-            modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconAction(PiIcons.ChevronLeft, stringResource(R.string.back), onBack)
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .clickable {
-                        editingBoardTitle = activeBoard?.title.orEmpty()
-                        boardPickerOpen = true
-                    }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = activeBoard?.title ?: stringResource(R.string.canvas_title),
-                    style = Pi.t.bodyMedium.copy(color = Pi.c.fg),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                PiIcon(PiIcons.ChevronDown, Pi.c.fg3, 14.dp)
-                if (activePeerCount >= 2) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Pi.c.surface)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Dot(Pi.c.ok, 5.dp)
-                        Text(stringResource(R.string.canvas_peers_live, activePeerCount), style = Pi.t.small.copy(color = Pi.c.fg2))
-                    }
-                }
-                val boardOutboxCount = allCanvasOutbox.count { it.sessionKey == sessionKey && it.boardId == activeBoardId }
-                val linkBadge = when {
-                    !ready && boardOutboxCount > 0 -> Pi.c.warn to "暂存 $boardOutboxCount"
-                    boardOutboxCount > 0 && linkQuality.tier.level >= 2 -> Pi.c.fg3 to "${linkQuality.rttMs}ms · 待发 $boardOutboxCount"
-                    ready && linkQuality.tier == LinkTier.SURVIVAL -> Pi.c.warn to "${linkQuality.rttMs}ms · 弱网"
-                    ready && linkQuality.tier == LinkTier.CONSTRAINED -> Pi.c.fg3 to "${linkQuality.rttMs}ms · 省流"
-                    else -> null
-                }
-                linkBadge?.let { (tint, label) ->
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Pi.c.surface)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Dot(tint, 5.dp)
-                        Text(label, style = Pi.t.small.copy(color = tint), maxLines = 1)
-                    }
-                }
-            }
-
-            if (busyStatus != null || (canvasAskPending && aiRunning)) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Pi.c.surface)
-                        .clickable { if (aiRunning) onBack() }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Spinner(Pi.c.blue, 12.dp)
-                    Text(busyStatus ?: "处理中…", style = Pi.t.small.copy(color = Pi.c.blue), maxLines = 1)
-                }
-                Spacer(Modifier.width(4.dp))
-            }
-
-            if (activeBoard != null) {
-                IconAction(
-                    icon = PiIcons.Undo,
-                    description = "撤销",
-                    onClick = ::performUndo,
-                    enabled = canWrite && undoStack.isNotEmpty(),
-                    size = 18.dp,
-                )
-                IconAction(
-                    icon = PiIcons.Redo,
-                    description = "重做",
-                    onClick = ::performRedo,
-                    enabled = canWrite && redoStack.isNotEmpty(),
-                    size = 18.dp,
-                )
-                IconAction(
-                    icon = PiIcons.Sliders,
-                    description = "手写笔与书写设置",
-                    onClick = onOpenStylusSettings,
-                    tint = if (stylusDetected) Pi.c.blue else Pi.c.fg2,
-                    size = 17.dp,
-                )
-                val hasAiMarks = activeBoard?.strokes?.any { it.author == "ai" || it.layer == "grading" } == true
-                if (hasAiMarks || !showGradingLayer) {
-                    IconAction(
-                        icon = if (showGradingLayer) PiIcons.Eye else PiIcons.EyeOff,
-                        description = stringResource(if (showGradingLayer) R.string.canvas_grading_visible else R.string.canvas_grading_hidden),
-                        tint = if (!showGradingLayer) Pi.c.warn else Pi.c.bad,
-                        size = 18.dp,
-                        onClick = {
-                            val nextShow = !showGradingLayer
-                            showGradingLayer = nextShow
-                            if (canWrite) dispatchPatch(CanvasPatchBody(hideGradingLayer = !nextShow))
-                        },
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .padding(end = 6.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Pi.c.fg)
-                        .clickable(enabled = canWrite) {
-                            val curSel = selection
-                            aiSubmitTarget = AiAskRequest(
-                                region = curSel?.bounds,
-                                page = curSel?.singlePageId?.let { pid -> activeBoard?.pages?.firstOrNull { it.id == pid } },
-                                focusNodeIds = curSel?.nodeIds?.toList().orEmpty(),
-                            )
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    PiIcon(PiIcons.Question, Pi.c.bg, 14.dp)
-                    Text(stringResource(R.string.canvas_submit_ai), style = Pi.t.meta.copy(color = Pi.c.bg))
-                }
-            }
-        }
+        CanvasHeader(
+            board = activeBoard, draft = isAutoLocalDraft, canWrite = canWrite, ready = ready, held = held, stale = noLongerShared,
+            busy = busyStatus ?: when {
+                questions.sending -> stringResource(R.string.sending)
+                canvasAskPending && aiRunning -> stringResource(R.string.canvas_busy)
+                else -> null
+            },
+            pending = pending.count { it.boardId == activeBoardId }, added = additions.size, peers = activePeerCount, tier = linkQuality.tier,
+            canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty(),
+            onBack = onBack, onBoards = { boardPickerOpen = true }, onUndo = ::performUndo,
+            onRedo = ::performRedo, onSettings = ::openSettings,
+            onAsk = { ask(askTarget()) },
+        )
         Hairline()
         ConnectionBanner(connection, repo::retry)
-
-        if (!repo.supportsCanvas && ready) {
-            Banner(stringResource(R.string.canvas_host_unsupported))
+        if (incomingId == null && !loading && importTarget == null && busyStatus == null) {
+            val board = activeBoard
+            val append = board != null && !isAutoLocalDraft && !held
+            androidx.compose.runtime.key(activeBoardId) {
+                IncomingShare(
+                    repo, hostId,
+                    destination = if (append) board.title else stringResource(R.string.canvas_new_blank),
+                    currentBoard = append, onSwitch = onConversation,
+                    onImport = { share, separate ->
+                        val part = share.boardFile
+                        if (part != null && repo.owns(visit) &&
+                            share.id == repo.shares.waiting.value.firstOrNull()?.id && board?.id == activeBoardId && beginImport()) {
+                            incomingId = share.id
+                            importSeparate = separate && !isAutoLocalDraft
+                            pdfCount = if (part.pdf) -1 else 0
+                            importUri = part.uri.toString()
+                        } else toastBanner = resources.getString(R.string.canvas_changed)
+                    },
+                )
+            }
         }
-        toastBanner?.let { msg ->
-            Banner(msg)
+        when {
+            held -> Banner(stringResource(R.string.canvas_pending_hint))
+            heldIds.isNotEmpty() && !awaitingBase -> Banner(stringResource(R.string.canvas_held_others, heldIds.size), stringResource(R.string.canvas_handle)) {
+                boardPickerOpen = true
+            }
+            !repo.supportsCanvas && ready -> Banner(stringResource(R.string.canvas_host_unsupported))
+            media.unavailable && ready -> Banner(stringResource(R.string.canvas_asset_error), stringResource(R.string.canvas_asset_retry)) {
+                media.retry++
+            }
         }
 
         // Main Canvas Stage or Empty View
@@ -1449,8 +1482,8 @@ fun CanvasScreen(
                     canWrite = canWrite,
                     onCreateBlank = { createBlankBoard() },
                     onSnapCamera = ::triggerCameraSheet,
-                    onPickPhoto = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    onPickPdf = { pickPdf.launch(arrayOf("application/pdf")) },
+                    onPickPhoto = { choosePhoto() },
+                    onPickPdf = { choosePdf() },
                 )
             } else {
                 val penSize = brushWidths[inkBrush] ?: 3.8f
@@ -1460,7 +1493,7 @@ fun CanvasScreen(
                 NativeInkStage(
                     board = board,
                     viewportState = viewportState,
-                    onViewportChange = { viewportState.value = it },
+                    onViewportChange = { moveViewport(it) },
                     activeTool = activeTool,
                     selection = selection,
                     onSelectionChange = { selection = it },
@@ -1476,7 +1509,13 @@ fun CanvasScreen(
                     twoFingerUndoEnabled = prefTwoFingerUndo,
                     holdShapeSnapEnabled = prefHoldShapeSnap,
                     stylusBridge = stylusBridge,
-                    onActiveGestureChanged = { isUserGestureActive = it },
+                    onActiveGestureChanged = {
+                        isUserGestureActive = it
+                        if (it) {
+                            showSubDock = false
+                            sheetTouched = true
+                        }
+                    },
                     inkColorHex = currentColor,
                     strokeSize = currentWidth,
                     penOnlyDraw = penOnlyDraw,
@@ -1485,14 +1524,14 @@ fun CanvasScreen(
                         if (!stylusDetected) {
                             stylusDetected = true
                             if (prefPenFingerMode == 0) {
-                                stylusHudLabel = "已识别手写笔 · 笔落墨 / 手指平移"
+                                stylusHudLabel = resources.getString(R.string.ink_detected)
                             }
                         }
                     },
                     showGradingLayer = showGradingLayer,
                     canWrite = canWrite,
-                    assetBitmaps = assetBitmaps,
-                    remoteEphemeral = remoteEphemeral,
+                    assetBitmaps = media.images,
+                    remoteEphemeral = feed.tips,
                     activePeerCount = activePeerCount,
                     ephemeralIntervalMs = linkQuality.tier.ephemeralIntervalMs,
                     onCommitStroke = { stroke, simplifyInBg, drawScale ->
@@ -1524,49 +1563,57 @@ fun CanvasScreen(
                     onDuplicateSelection = ::duplicateSelectedObjects,
                     onDeleteSelection = ::deleteSelectedObjects,
                     onInspectOrEditNode = { node ->
-                        if (node.type == "note" && canWrite) {
-                            creatingNewNote = false
-                            editingNoteTarget = node
-                        } else if (node.type != "image") {
-                            inspectingNode = node
+                        if (node.type == "note" && canWrite && node.locked != true) {
+                            noteBoard = activeBoardId
+                            noteId = node.id
+                        } else {
+                            inspection.open(board.id, node)
                         }
                     },
-                    onFitWorldBox = { box -> fitWorldBoxToViewport(box) },
+                    onFitWorldBox = { box ->
+                        val page = board.pages?.firstOrNull { it.bounds() == box }
+                        val itemId = page?.id ?: board.nodes.firstOrNull { it.bounds() == box }?.id
+                        selection = null
+                        fitWorldBoxToViewport(box, page != null, itemId)
+                    },
                     onUndo = ::performUndo,
                     onRedo = ::performRedo,
-                    onPublishEphemeral = repo::canvasEphemeralFireAndForget,
-                    onSubmitRegionToAi = { region, page, focusNodeIds, mode ->
-                        val req = AiAskRequest(region = region, page = page, focusNodeIds = focusNodeIds)
-                        if (mode == "sheet") {
-                            aiSubmitTarget = req
-                        } else {
-                            submitRegionOrBoardToAi(req, presetInstruction(mode))
-                        }
-                    },
+                    onPublishEphemeral = { if (!held && !isAutoLocalDraft) repo.canvasEphemeralFireAndForget(visit, it) },
+                    onSubmitRegionToAi = { region, page, focusNodeIds, _ -> ask(AiAskRequest(region, page, focusNodeIds)) },
                     onStageSizeChanged = { stageSize = it },
                 )
 
-                // Top-Left Compact Viewport Zoom & Multi-Page PDF Navigator Pill (reads viewportState in isolated scope!)
-                StageViewportHud(
-                    viewportState = viewportState,
-                    pages = board.pages.orEmpty(),
-                    stageHeight = stageSize.height,
-                    onToggleZoomFitOr100 = {
-                        if (abs(viewportState.value.zoom - 1f) > 0.04f) resetZoomTo100() else fitBoardToViewport(board)
-                    },
-                    onFitAll = { fitBoardToViewport(board) },
-                    onJumpToPage = { page ->
-                        fitWorldBoxToViewport(
-                            CanvasStrokeBBox(
-                                page.x.toDouble(),
-                                page.y.toDouble(),
-                                (page.x + page.w).toDouble(),
-                                (page.y + page.h).toDouble(),
-                            ),
-                            preferTopAlign = true,
+                val showGuide = showFirstHint && board.isEmptySheet && canWrite && !sheetTouched &&
+                    !showSubDock && !dockHasCustomPos && !dockCollapsed && !held && busyStatus == null &&
+                    activeTool == MobileCanvasTool.PEN && (board.background?.tone ?: "default") == "default"
+                if (showGuide) {
+                    val stageDp = stageSize.height / density
+                    val font = LocalDensity.current.fontScale
+                    if (stageDp > 330f + font * 75) {
+                        FirstStrokeHint(penOnlyDraw, prefTwoFingerUndo, Modifier.align(Alignment.Center).padding(bottom = 58.dp))
+                    }
+                    if (stageDp > 198f + font * 26) {
+                        CanvasQuickAdd(
+                            ready = ready && repo.supportsCanvas,
+                            note = { noteBoard = activeBoardId; noteId = "" },
+                            camera = ::triggerCameraSheet, photo = ::choosePhoto, pdf = ::choosePdf,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .padding(bottom = (dockSize.height / density + 24f).dp, start = 10.dp, end = 10.dp),
                         )
+                    }
+                }
+
+                CanvasNavigator(
+                    board, viewportState, followedItem, stageSize, directoryOpen, { directoryOpen = it }, onActual = ::resetZoomTo100,
+                    thumbnail = { path -> repo.canvasThumbnail(hostId, sessionKey, path) },
+                    onFit = { selection = null; fitBoardToViewport(board) },
+                    onFocus = { id ->
+                        selection = null
+                        board.pages?.firstOrNull { it.id == id }?.let { fitWorldBoxToViewport(it.bounds(), true, id) }
+                        board.nodes.firstOrNull { it.id == id }?.let { fitWorldBoxToViewport(it.bounds(), itemId = id) }
                     },
-                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                    onRead = { id -> board.nodes.firstOrNull { it.id == id }?.let { inspection.open(board.id, it) } },
+                    modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 12.dp, vertical = 10.dp),
                 )
 
                 // Top-Center Transient Stylus Hardware Tool-Switch Pill (non-blocking, auto-fades in 0.95s)
@@ -1574,7 +1621,7 @@ fun CanvasScreen(
                     visible = stylusHudLabel != null,
                     enter = androidx.compose.animation.fadeIn(),
                     exit = androidx.compose.animation.fadeOut(),
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 68.dp),
                 ) {
                     Row(
                         modifier = Modifier
@@ -1638,18 +1685,16 @@ fun CanvasScreen(
                     strokeSize = currentWidth,
                     penOnlyDraw = penOnlyDraw,
                     canWrite = canWrite,
-                    canUndo = canWrite && undoStack.isNotEmpty(),
-                    canRedo = canWrite && redoStack.isNotEmpty(),
+                    stageHeightDp = stageSize.height / densityPx,
+                    onSettings = ::openSettings,
                     userStrokeCount = board.strokes.count { it.author != "ai" && it.layer != "grading" },
-                    hasBoardContent = board.strokes.isNotEmpty() || board.nodes.isNotEmpty() || !board.pages.isNullOrEmpty(),
-                    onUndo = ::performUndo,
-                    onRedo = ::performRedo,
+                    hasBoardContent = !board.isEmptySheet,
                     onClearUserStrokes = {
-                        clearUserStrokes()
+                        pendingAction = CanvasDecision(BoardAction.CLEAR_INK, board.summary())
                         showSubDock = false
                     },
                     onClearBoard = {
-                        clearCurrentBoard()
+                        pendingAction = CanvasDecision(BoardAction.CLEAR, board.summary())
                         showSubDock = false
                     },
                     onToggleCollapsed = {
@@ -1688,8 +1733,8 @@ fun CanvasScreen(
                         } else {
                             if (t.isGeometricShape) lastShapeTool = t
                             activeTool = t
-                            // 1st tap on Eraser selects cleanly without popping a drawer; 2nd tap opens Eraser Studio Card
-                            showSubDock = !dockCollapsed && t.isFreehandInk
+                            // Switching tools must not cover the drawing or move the dock.
+                            showSubDock = false
                         }
                     },
                     onOpenShapeMenu = { shapePickerOpen = true },
@@ -1697,7 +1742,7 @@ fun CanvasScreen(
                     onSelectStabilize = { stabilizeLevel = it },
                     onToggleRawInput = {
                         rawInputMode = !rawInputMode
-                        stylusHudLabel = if (rawInputMode) "原生输入 · 1:1 直通" else "已开启笔迹优化"
+                        stylusHudLabel = if (rawInputMode) resources.getString(R.string.ink_native) else resources.getString(R.string.ink_smooth)
                     },
                     onToggleHlStraight = { highlighterStraight = !highlighterStraight },
                     onSelectEraserMode = { eraserMode = it },
@@ -1714,234 +1759,171 @@ fun CanvasScreen(
                         val nextPenOnly = !penOnlyDraw
                         val nextMode = if (nextPenOnly) 1 else 2
                         stylusBridge?.prefs?.setPenFingerMode(nextMode)
-                        stylusHudLabel = if (nextPenOnly) "仅手写笔 · 手指平移与点选" else "手写笔与手指均可书写"
+                        stylusHudLabel = if (nextPenOnly) resources.getString(R.string.ink_stylus_only) else resources.getString(R.string.ink_finger_on)
                     },
                     onOpenInsert = { insertSheetOpen = true },
                     modifier = dockModifier,
                 )
             }
-        }
-    }
-
-    // ── Sheet 1: Board Switcher, Rename, Paper Settings, Clear & Delete ──
-    if (boardPickerOpen) {
-        PiSheet(onDismiss = { boardPickerOpen = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.canvas_open), style = Pi.t.title.copy(color = Pi.c.fg), modifier = Modifier.weight(1f))
-                    if (canWrite) {
-                        QuietButton(
-                            text = stringResource(R.string.canvas_new_blank),
-                            icon = PiIcons.Plus,
-                            onClick = {
-                                boardPickerOpen = false
-                                createBlankBoard()
-                            },
-                        )
-                    }
+            toastBanner?.let { message ->
+                val link = onConversation?.takeIf { message == sent || message == complete || message == queuedPrompt || message == reviewPrompt }
+                Row(
+                    Modifier.align(Alignment.TopCenter).padding(start = 14.dp, end = 14.dp, top = 70.dp)
+                        .clip(RoundedCornerShape(14.dp)).background(Pi.c.fg)
+                        .clickable { toastBanner = null }.heightIn(min = 48.dp).padding(start = 16.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(message, style = Pi.t.secondary, color = Pi.c.bg,
+                        modifier = Modifier.weight(1f, false).padding(end = 8.dp, top = 12.dp, bottom = 12.dp))
+                    if (link != null) QuietButton(stringResource(R.string.workspace_go_chat), {
+                        toastBanner = null
+                        link()
+                    }, color = Pi.c.bg, icon = PiIcons.ChevronRight)
                 }
-
-                activeBoard?.let { cur ->
-                    // Inline board title rename row
-                    if (canWrite) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(9.dp))
-                                .border(1.dp, Pi.c.line, RoundedCornerShape(9.dp))
-                                .padding(horizontal = 11.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            BasicTextField(
-                                value = editingBoardTitle,
-                                onValueChange = { editingBoardTitle = it },
-                                textStyle = Pi.t.body.copy(color = Pi.c.fg),
-                                cursorBrush = SolidColor(Pi.c.blue),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            val trimmed = editingBoardTitle.trim()
-                            if (trimmed.isNotEmpty() && trimmed != cur.title) {
-                                Text(
-                                    text = "保存",
-                                    style = Pi.t.meta.copy(color = Pi.c.blue),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { dispatchPatch(CanvasPatchBody(title = trimmed)) }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    // Paper pattern selector
-                    val curPattern = cur.background?.pattern ?: "dots"
-                    Segmented(
-                        options = listOf("dots" to "点阵", "grid" to "方格", "ruled" to "横线", "blank" to "空白"),
-                        selected = curPattern,
-                        fill = true,
-                        onSelect = { pat ->
-                            if (canWrite) dispatchPatch(CanvasPatchBody(background = CanvasBoardBg(pattern = pat)))
-                        },
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.canvas_pen_only), style = Pi.t.body.copy(color = Pi.c.fg))
-                            Text(
-                                text = if (prefPenFingerMode == 0 && stylusDetected) "已自动识别手写笔 · 手指平移与长按抓卡片" else "手指滑动仅平移画布，长按抓取卡片",
-                                style = Pi.t.meta.copy(color = Pi.c.fg3),
-                            )
-                        }
-                        QuietSwitch(
-                            on = penOnlyDraw,
-                            onChange = { next -> stylusBridge?.prefs?.setPenFingerMode(if (next) 1 else 2) },
-                            description = stringResource(R.string.canvas_pen_only),
-                        )
-                    }
-
-                    if (!cur.pages.isNullOrEmpty() && canWrite) {
-                        val invertNow = cur.pages!!.any { it.invertInDark == true }
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(stringResource(R.string.canvas_dark_paper), style = Pi.t.body.copy(color = Pi.c.fg), modifier = Modifier.weight(1f))
-                            QuietSwitch(
-                                on = invertNow,
-                                onChange = { nextInv ->
-                                    val updatedPages = cur.pages!!.map { it.copy(invertInDark = nextInv) }
-                                    dispatchPatch(CanvasPatchBody(upsertPages = updatedPages))
-                                },
-                                description = stringResource(R.string.canvas_dark_paper),
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        QuietButton(
-                            text = "适应视图",
-                            icon = PiIcons.Expand,
-                            onClick = {
-                                boardPickerOpen = false
-                                fitBoardToViewport(cur)
-                            },
-                        )
-                        if (canWrite && cur.strokes.any { it.author == "ai" || it.layer == "grading" }) {
-                            QuietButton(
-                                text = stringResource(R.string.canvas_clear_grading),
-                                icon = PiIcons.Eraser,
-                                onClick = {
-                                    boardPickerOpen = false
-                                    dispatchPatch(CanvasPatchBody(clearAuthorStrokes = "ai"))
-                                },
-                            )
-                        }
-                        val hasAnyItems = cur.strokes.isNotEmpty() || cur.nodes.isNotEmpty() || !cur.pages.isNullOrEmpty()
-                        if (canWrite && hasAnyItems) {
-                            QuietButton(
-                                text = "清空画布",
-                                color = Pi.c.bad,
-                                icon = PiIcons.Trash,
-                                onClick = {
-                                    boardPickerOpen = false
-                                    clearCurrentBoard()
-                                },
-                            )
-                        }
-                    }
-                }
-
-                if (boards.isNotEmpty()) {
-                    Spacer(Modifier.height(2.dp))
-                    Hairline()
-                    Text("画板列表 (${boards.size})", style = Pi.t.meta.copy(color = Pi.c.fg3), modifier = Modifier.padding(top = 4.dp))
-                    for (b in boards) {
-                        val isCurrent = b.id == activeBoardId
-                        val metaParts = ArrayList<String>(3)
-                        if (b.pageCount > 0) metaParts += "${b.pageCount} 页"
-                        if (b.nodeCount > 0) metaParts += "${b.nodeCount} 卡片"
-                        metaParts += "${b.strokeCount} 笔迹"
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isCurrent) Pi.c.surface else Color.Transparent)
-                                .clickable {
-                                    boardPickerOpen = false
-                                    if (!isCurrent) {
-                                        selection = null
-                                        scope.launch { openAndHydrateBoard(b.id, useCursor = false) }
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            PiIcon(PiIcons.Board, if (isCurrent) Pi.c.blue else Pi.c.fg2, 17.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(b.title, style = Pi.t.body.copy(color = Pi.c.fg), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(metaParts.joinToString(" · "), style = Pi.t.meta.copy(color = Pi.c.fg3))
-                            }
-                            if (canWrite) {
-                                IconAction(
-                                    icon = PiIcons.Trash,
-                                    description = "删除画板",
-                                    tint = Pi.c.fg3,
-                                    size = 16.dp,
-                                    onClick = {
-                                        scope.launch {
-                                            if (b.id == activeBoardId) {
-                                                activeBoard = null
-                                                activeBoardId = null
-                                                selection = null
-                                            }
-                                            repo.removeLocalCanvasBoard(sessionKey, b.id)
-                                            boards = boards.filterNot { it.id == b.id }
-                                            repo.canvasClose(sessionKey, boardId = b.id)
-                                            if (ready) refreshBoards(autoOpen = true)
-                                            if (boards.isEmpty()) boardPickerOpen = false
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
             }
         }
     }
 
-    // ── Sheet 2: Insert Object (`便签` / `拍照` / `图片` / `PDF`) ──
+    if (boardPickerOpen) {
+        fun closeShelf() {
+            boardPickerOpen = false
+            additions = emptyList()
+        }
+        CanvasShelf(
+            rows = boards, active = activeBoardId, held = heldIds, added = additions.toSet(),
+            onConversation = onConversation?.let { open -> ({ closeShelf(); open() }) },
+            pending = pending.groupingBy { it.boardId }.eachCount(), canWrite = canWrite,
+            onDismiss = ::closeShelf,
+            onSelect = { id ->
+                closeShelf()
+                if (activeBoardId != id) {
+                    refreshAfterInput = false
+                    scope.launch {
+                        openAndHydrateBoard(id, manual = true)
+                        if (activeBoardId != id && noLongerShared) refreshBoards()
+                    }
+                }
+            },
+            onNew = { closeShelf(); createBlankBoard() },
+            onSettings = { closeShelf(); openSettings() },
+            onRecover = { closeShelf(); recoveryBoard = it },
+            onClose = { item ->
+                closeShelf()
+                if (pending.any { it.boardId == item.id }) toastBanner = resources.getString(R.string.canvas_close_pending)
+                else if (!ready) toastBanner = resources.getString(R.string.canvas_close_error)
+                else pendingAction = CanvasDecision(BoardAction.CLOSE, item)
+            },
+        )
+    }
+    if (boardSettingsOpen()) activeBoard?.let { cur ->
+        CanvasSettings(
+            board = cur, canWrite = canWrite, editing = editingBoardTitle, onEdit = { editingBoardTitle = it },
+            onSave = { dispatchPatch(CanvasPatchBody(title = it)) },
+            penOnly = penOnlyDraw, autoPen = prefPenFingerMode == 0 && stylusDetected, showGrading = showGradingLayer,
+            onPen = { stylusBridge?.prefs?.setPenFingerMode(if (it) 1 else 2) },
+            onToggleAi = {
+                showGradingLayer = it
+                if (canWrite) dispatchPatch(CanvasPatchBody(hideGradingLayer = !it))
+            },
+            onInvert = { invert ->
+                dispatchPatch(CanvasPatchBody(upsertPages = cur.pages.orEmpty().map { it.copy(invertInDark = invert) }))
+            },
+            onPaper = { dispatchPatch(CanvasPatchBody(background = it)) },
+            onStylus = { settingsId = null; onOpenStylusSettings() },
+            onFit = { settingsId = null; fitBoardToViewport(cur) },
+            onClear = { settingsId = null; pendingAction = CanvasDecision(it, cur.summary()) },
+            onDismiss = { settingsId = null },
+        )
+    }
+    recoveryBoard?.let { id ->
+        val edits = pending.filter { it.boardId == id }
+        val source = activeBoard?.takeIf { it.id == id } ?: availableLocal().firstOrNull { it.id == id }
+        if (source != null) {
+            RecoverySheet(
+                title = source.title, canWrite = canWrite, onDismiss = { recoveryBoard = null },
+                onSave = {
+                    val copy = source.asRecoveredCopy(resources.getString(R.string.canvas_copy_name, source.title.take(240)))
+                    recoveryBoard = null
+                    if (repo.resolveCanvasRecovery(hostId, sessionKey, id, edits, copy)) {
+                        boards = listOf(copy.summary()) + boards.filterNot { it.id == id }
+                        activate(copy)
+                        toastBanner = resources.getString(R.string.canvas_saved_copy)
+                    } else toastBanner = resources.getString(R.string.canvas_changed)
+                },
+                onDiscard = {
+                    recoveryBoard = null
+                    pendingAction = CanvasDecision(BoardAction.DISCARD, source.summary(), edits)
+                },
+            )
+        }
+    }
+    pendingAction?.let { decision ->
+        val item = decision.board
+        val label = stringResource(decision.action.label)
+        ConfirmActionSheet(
+            title = label, message = stringResource(decision.action.hint, item.title), confirm = label,
+            destructive = decision.action != BoardAction.CLOSE, onDismiss = { pendingAction = null },
+            onConfirm = {
+                pendingAction = null
+                val cur = activeBoard
+                val changed = resources.getString(R.string.canvas_changed)
+                when {
+                    !repo.owns(visit) -> Unit
+                    decision.action == BoardAction.DISCARD -> {
+                        if (repo.resolveCanvasRecovery(hostId, sessionKey, item.id, decision.edits)) {
+                            boards = boards.filterNot { it.id == item.id }
+                            if (activeBoardId == item.id) {
+                                activate(null)
+                                if (ready) scope.launch { refreshBoards() }
+                                else activate(availableLocal().firstOrNull { it.id != item.id } ?: makeBlankLocalBoard(),
+                                    draft = boards.isEmpty())
+                            }
+                        } else toastBanner = changed
+                    }
+                    !repo.canWrite -> toastBanner = changed
+                    decision.action == BoardAction.CLOSE -> {
+                        if (repo.canvasOutbox.value.any { it.sessionKey == sessionKey && it.boardId == item.id }) {
+                            toastBanner = resources.getString(R.string.canvas_close_pending)
+                        } else scope.launch {
+                            val result = repo.canvasClose(visit, item.id)
+                            if (item.id !in result.getOrNull()?.removed.orEmpty()) {
+                                toastBanner = resources.getString(R.string.canvas_close_error)
+                            } else refreshBoards(autoOpen = true)
+                        }
+                    }
+                    cur == null || cur.id != item.id || cur.updatedAt != item.updatedAt -> toastBanner = changed
+                    decision.action == BoardAction.CLEAR -> clearCurrentBoard()
+                    decision.action == BoardAction.CLEAR_INK -> clearUserStrokes()
+                    decision.action == BoardAction.CLEAR_AI -> {
+                        val marks = cur.strokes.filter { it.author == "ai" || it.layer == "grading" }
+                        recordHistoryAndPatch(BoardHistoryEdit(removedStrokes = marks))
+                        toastBanner = resources.getString(R.string.canvas_cleared)
+                    }
+                }
+            },
+        )
+    }
+
+    if (pdfCount > 0 && firstPage == 0) {
+        PdfPageSheet(pdfCount, onImport = { firstPage = it.first; lastPage = it.last }, onDismiss = ::dismissImport)
+    }
+
     if (insertSheetOpen && canWrite) {
         PiSheet(onDismiss = { insertSheetOpen = false }) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("插入到画板", style = Pi.t.title.copy(color = Pi.c.fg))
+                Text(stringResource(R.string.canvas_insert), style = Pi.t.title.copy(color = Pi.c.fg))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SheetActionCard(
                         icon = PiIcons.Note,
-                        label = "文字便签",
+                        label = stringResource(R.string.canvas_note_add),
                         modifier = Modifier.weight(1f),
                         onClick = {
                             insertSheetOpen = false
-                            editingNoteTarget = null
-                            creatingNewNote = true
+                            noteBoard = activeBoardId
+                            noteId = ""
                         },
                     )
                     SheetActionCard(
@@ -1961,7 +1943,7 @@ fun CanvasScreen(
                         modifier = Modifier.weight(1f),
                         onClick = {
                             insertSheetOpen = false
-                            pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            choosePhoto()
                         },
                     )
                     SheetActionCard(
@@ -1970,7 +1952,7 @@ fun CanvasScreen(
                         modifier = Modifier.weight(1f),
                         onClick = {
                             insertSheetOpen = false
-                            pickPdf.launch(arrayOf("application/pdf"))
+                            choosePdf()
                         },
                     )
                 }
@@ -1979,149 +1961,72 @@ fun CanvasScreen(
         }
     }
 
-    // ── Sheet 3: Note Card Creator / Editor ──
-    if (creatingNewNote || editingNoteTarget != null) {
-        val target = editingNoteTarget
-        var noteTitle by remember(target?.id, creatingNewNote) { mutableStateOf(target?.title ?: "") }
-        var noteBody by remember(target?.id, creatingNewNote) { mutableStateOf(target?.markdown ?: target?.caption ?: "") }
-        var noteTone by remember(target?.id, creatingNewNote) { mutableStateOf(target?.tone ?: "neutral") }
-
-        PiSheet(onDismiss = {
-            creatingNewNote = false
-            editingNoteTarget = null
-        }) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (target != null) "编辑便签" else "新建便签", style = Pi.t.title.copy(color = Pi.c.fg), modifier = Modifier.weight(1f))
-                    PrimaryButton(
-                        text = "确定",
-                        onClick = {
-                            upsertNoteCard(target, noteTitle, noteBody, noteTone)
-                            creatingNewNote = false
-                            editingNoteTarget = null
-                        },
-                    )
-                }
-                Segmented(
-                    options = NOTE_TONE_PRESETS,
-                    selected = noteTone,
-                    fill = true,
-                    onSelect = { noteTone = it },
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(9.dp))
-                        .border(1.dp, Pi.c.line, RoundedCornerShape(9.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                ) {
-                    if (noteTitle.isEmpty()) Text("标题", style = Pi.t.bodyMedium.copy(color = Pi.c.fg3))
-                    BasicTextField(
-                        value = noteTitle,
-                        onValueChange = { noteTitle = it },
-                        textStyle = Pi.t.bodyMedium.copy(color = Pi.c.fg),
-                        cursorBrush = SolidColor(Pi.c.blue),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 120.dp, max = 260.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .border(1.dp, Pi.c.line, RoundedCornerShape(9.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    if (noteBody.isEmpty()) Text("输入内容…", style = Pi.t.body.copy(color = Pi.c.fg3))
-                    BasicTextField(
-                        value = noteBody,
-                        onValueChange = { noteBody = it },
-                        textStyle = Pi.t.body.copy(color = Pi.c.fg),
-                        cursorBrush = SolidColor(Pi.c.blue),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-        }
-    }
-
-    // ── Sheet 4: Full-Text Card Inspector (for AI Diagram / Code / Markdown Cards) ──
-    inspectingNode?.let { node ->
-        val fullText = listOfNotNull(
-            node.markdown?.takeIf { it.isNotBlank() },
-            node.caption?.takeIf { it.isNotBlank() },
-            node.code?.takeIf { it.isNotBlank() },
-        ).joinToString("\n\n")
-
-        PiSheet(onDismiss = { inspectingNode = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 460.dp)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = node.title?.takeIf { it.isNotBlank() } ?: node.type,
-                        style = Pi.t.title.copy(color = Pi.c.fg),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (fullText.isNotBlank()) {
-                        QuietButton(
-                            text = "复制",
-                            icon = PiIcons.Copy,
-                            onClick = {
-                                val cm = context.getSystemService(ClipboardManager::class.java)
-                                cm?.setPrimaryClip(ClipData.newPlainText(node.title ?: "card", fullText))
-                                toastBanner = "已复制"
-                            },
-                        )
+    noteId?.let { id ->
+        val stopped = noLongerShared && !held
+        NoteSheet(
+            creating = id.isEmpty(), live = activeBoard?.nodes?.firstOrNull { it.id == id && noteBoard == activeBoardId },
+            canSave = canWrite && activeBoard != null && noteBoard == activeBoardId, stopped = stopped,
+            onSave = { current, title, text, tone ->
+                val board = activeBoard
+                if (board != null && board.id == noteBoard && noteId == id && repo.canWrite && repo.owns(visit)) {
+                    if (stopped) {
+                        // Never retarget edits to a successor. The user chose a new board for this note.
+                        refreshAfterInput = false
+                        createBlankBoard(resources.getString(R.string.canvas_copy_name, board.title.take(220)))
                     }
+                    upsertNoteCard(current, title, text, tone)
+                    noteId = null
                 }
-                Hairline()
-                SelectionContainer(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(
-                        text = fullText.ifBlank { node.filePath ?: "(无文本内容)" },
-                        style = if (node.code != null) Pi.t.mono.copy(color = Pi.c.fg) else Pi.t.body.copy(color = Pi.c.fg),
-                    )
+            },
+            onDismiss = { noteId = null },
+        )
+    }
+    if (inspection.reading(activeBoardId)) inspection.node?.let { node ->
+        val board = activeBoard
+        val live = board?.nodes?.firstOrNull { it.id == node.id && !noLongerShared }
+        CanvasCardReader(
+            node, live, remember(repo) { dev.pi.remote.app.ui.rich.MermaidSource { repo.mermaidScript() } },
+            onDismiss = inspection::close,
+            onRefresh = { if (live != null) inspection.open(board.id, live) },
+            onLocate = {
+                if (live != null) {
+                    inspection.close()
+                    selection = null
+                    fitWorldBoxToViewport(live.bounds(), itemId = live.id)
                 }
-                Spacer(Modifier.height(10.dp))
-            }
+            },
+            onEdit = if (canWrite && live?.type == "note" && live.locked != true) ({
+                inspection.close()
+                noteBoard = activeBoardId
+                noteId = live.id
+            }) else null,
+            onAsk = if (canWrite && live != null) ({
+                inspection.close()
+                ask(AiAskRequest(live.bounds(), focusNodeIds = listOf(live.id)))
+            }) else null,
+        ) { path ->
+            repo.canvasPicture(hostId, sessionKey, path, media.images[path], node.imageMode == "compare")
         }
     }
 
-    // ── Sheet 5: Geometric Shape Tool Picker ──
     if (shapePickerOpen) {
         PiSheet(onDismiss = { shapePickerOpen = false }) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("图形", style = Pi.t.title.copy(color = Pi.c.fg))
-                        Text("手绘停顿亦可自动规整", style = Pi.t.meta.copy(color = Pi.c.fg3))
+                        Text(stringResource(R.string.ink_shape), style = Pi.t.title.copy(color = Pi.c.fg))
+                        Text(stringResource(R.string.ink_shape_hint), style = Pi.t.meta.copy(color = Pi.c.fg3))
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("虚线", style = Pi.t.secondary.copy(color = Pi.c.fg2))
-                        QuietSwitch(shapeDashed, { shapeDashed = it }, "虚线")
+                        Text(stringResource(R.string.ink_dashed), style = Pi.t.secondary.copy(color = Pi.c.fg2))
+                        QuietSwitch(shapeDashed, { shapeDashed = it }, stringResource(R.string.ink_dashed))
                     }
                 }
                 val items = listOf(
-                    MobileCanvasTool.LINE to "直线",
-                    MobileCanvasTool.ARROW to "箭头",
-                    MobileCanvasTool.RECT to "矩形",
-                    MobileCanvasTool.ELLIPSE to "椭圆",
+                    MobileCanvasTool.LINE to stringResource(R.string.ink_shape_line),
+                    MobileCanvasTool.ARROW to stringResource(R.string.ink_shape_arrow),
+                    MobileCanvasTool.RECT to stringResource(R.string.ink_shape_rect),
+                    MobileCanvasTool.ELLIPSE to stringResource(R.string.ink_shape_ellipse),
                 )
                 for ((tool, label) in items) {
                     Row(
@@ -2134,7 +2039,7 @@ fun CanvasScreen(
                                 activeTool = tool
                                 shapePickerOpen = false
                             }
-                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                            .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(label, style = Pi.t.body.copy(color = Pi.c.fg), modifier = Modifier.weight(1f))
@@ -2146,200 +2051,24 @@ fun CanvasScreen(
         }
     }
 
-    // ── Sheet 6: Ask AI Sheet ──
-    aiSubmitTarget?.let { req ->
-        PiSheet(onDismiss = { aiSubmitTarget = null }) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val scopeLabel = when {
-                    req.page != null -> "提问 · P${req.page.index + 1}"
-                    req.region != null -> "提问 · 选中区域"
-                    else -> stringResource(R.string.canvas_submit_ai)
+    if (question != null) activeBoard?.let { board ->
+        CanvasAskSheet(
+            board, question, showGradingLayer, noLongerShared || !canWrite,
+            ready, questions.sending, questions::edit, questions::attach, onConversation,
+            onCapture = { request ->
+                questions.capture(question, repo, visit, board, request, linkQuality.tier, HashMap(media.images))
+            },
+            onRefresh = { ask(askTarget()) }, onRetry = repo::retry,
+            onSend = { image ->
+                if (repo.owns(visit) && ready && !questions.sending && !noLongerShared && repo.canWrite &&
+                    activeBoard?.let { question.matches(it, showGradingLayer) } == true) {
+                    ensureAutoDraftPromoted(board)
+                    questions.submit(repo, visit, board, image, linkQuality.tier,
+                        if (image) HashMap(media.images) else emptyMap())
                 }
-                Text(scopeLabel, style = Pi.t.title.copy(color = Pi.c.fg))
-                val presets = listOf(
-                    "grade" to stringResource(R.string.canvas_submit_grade),
-                    "hint" to stringResource(R.string.canvas_submit_hint),
-                    "ui" to stringResource(R.string.canvas_submit_ui),
-                    "diagram" to stringResource(R.string.canvas_submit_diagram),
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((mode, label) in presets.take(2)) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Pi.c.surface)
-                                .clickable {
-                                    aiSubmitTarget = null
-                                    submitRegionOrBoardToAi(req, presetInstruction(mode))
-                                }
-                                .padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(label, style = Pi.t.secondary.copy(color = Pi.c.fg), modifier = Modifier.weight(1f))
-                            PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 14.dp)
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((mode, label) in presets.drop(2)) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Pi.c.surface)
-                                .clickable {
-                                    aiSubmitTarget = null
-                                    submitRegionOrBoardToAi(req, presetInstruction(mode))
-                                }
-                                .padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(label, style = Pi.t.secondary.copy(color = Pi.c.fg), modifier = Modifier.weight(1f))
-                            PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 14.dp)
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(1.dp, Pi.c.line, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        if (customAiPrompt.isEmpty()) {
-                            Text("输入问题或说明…", style = Pi.t.body.copy(color = Pi.c.fg3))
-                        }
-                        BasicTextField(
-                            value = customAiPrompt,
-                            onValueChange = { customAiPrompt = it },
-                            textStyle = Pi.t.body.copy(color = Pi.c.fg),
-                            cursorBrush = SolidColor(Pi.c.blue),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (customAiPrompt.isNotBlank()) {
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Pi.c.fg)
-                                .clickable {
-                                    val text = customAiPrompt.trim()
-                                    customAiPrompt = ""
-                                    aiSubmitTarget = null
-                                    submitRegionOrBoardToAi(req, text)
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            PiIcon(PiIcons.ArrowUp, Pi.c.bg, 15.dp)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun StageViewportHud(
-    viewportState: State<CanvasViewport>,
-    pages: List<CanvasPageFrame>,
-    stageHeight: Int,
-    onToggleZoomFitOr100: () -> Unit,
-    onFitAll: () -> Unit,
-    onJumpToPage: (CanvasPageFrame) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val zoomPct by remember(viewportState) {
-        derivedStateOf { (viewportState.value.zoom * 100f).roundToInt() }
-    }
-    val sortedPages = remember(pages) { pages.sortedBy { it.index } }
-    val currentPageIdx by remember(sortedPages, stageHeight, viewportState) {
-        derivedStateOf {
-            if (sortedPages.size < 2) 0
-            else {
-                val vp = viewportState.value
-                val viewCenterY = ((if (stageHeight > 0) stageHeight * 0.42f else 320f) - vp.panY) / vp.zoom
-                sortedPages.indices.minByOrNull { idx ->
-                    val p = sortedPages[idx]
-                    abs((p.y + p.h * 0.5f) - viewCenterY)
-                } ?: 0
-            }
-        }
-    }
-
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Pi.c.bg.copy(alpha = 0.92f))
-                .border(0.8.dp, Pi.c.line, RoundedCornerShape(8.dp)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "$zoomPct%",
-                style = Pi.t.small.copy(color = Pi.c.fg2),
-                modifier = Modifier
-                    .clickable(onClick = onToggleZoomFitOr100)
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-            )
-            Box(Modifier.width(0.8.dp).height(13.dp).background(Pi.c.line))
-            Box(
-                modifier = Modifier
-                    .clickable(onClick = onFitAll)
-                    .padding(horizontal = 7.dp, vertical = 5.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                PiIcon(PiIcons.Expand, Pi.c.fg3, 12.dp, contentDescription = "适应视图")
-            }
-        }
-
-        if (sortedPages.size >= 2) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Pi.c.bg.copy(alpha = 0.92f))
-                    .border(0.8.dp, Pi.c.line, RoundedCornerShape(8.dp)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clickable(enabled = currentPageIdx > 0) {
-                            onJumpToPage(sortedPages[(currentPageIdx - 1).coerceAtLeast(0)])
-                        }
-                        .padding(horizontal = 6.dp, vertical = 5.dp),
-                ) {
-                    PiIcon(PiIcons.ChevronLeft, if (currentPageIdx > 0) Pi.c.fg2 else Pi.c.fg3.copy(alpha = 0.4f), 13.dp)
-                }
-                Text(
-                    text = "${currentPageIdx + 1} / ${sortedPages.size}",
-                    style = Pi.t.small.copy(color = Pi.c.fg2),
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                )
-                Box(
-                    modifier = Modifier
-                        .clickable(enabled = currentPageIdx < sortedPages.lastIndex) {
-                            onJumpToPage(sortedPages[(currentPageIdx + 1).coerceAtMost(sortedPages.lastIndex)])
-                        }
-                        .padding(horizontal = 6.dp, vertical = 5.dp),
-                ) {
-                    PiIcon(PiIcons.ChevronRight, if (currentPageIdx < sortedPages.lastIndex) Pi.c.fg2 else Pi.c.fg3.copy(alpha = 0.4f), 13.dp)
-                }
-            }
-        }
+            },
+            onDismiss = questions::dismiss,
+        )
     }
 }
 
@@ -2392,636 +2121,11 @@ private fun SheetActionCard(
             .clip(RoundedCornerShape(10.dp))
             .background(Pi.c.surface)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         PiIcon(icon, Pi.c.fg, 16.dp)
         Text(label, style = Pi.t.secondary.copy(color = Pi.c.fg), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun BottomCanvasToolDock(
-    activeTool: MobileCanvasTool,
-    lastShapeTool: MobileCanvasTool,
-    collapsed: Boolean,
-    openSubBelow: Boolean,
-    showSubDock: Boolean,
-    inkBrush: String,
-    stabilizeLevel: Int,
-    rawInputMode: Boolean,
-    highlighterStraight: Boolean,
-    eraserMode: String,
-    eraserRadius: Float,
-    allowEraseAi: Boolean,
-    scribbleErase: Boolean,
-    inkColorHex: String,
-    strokeSize: Float,
-    penOnlyDraw: Boolean,
-    canWrite: Boolean,
-    canUndo: Boolean,
-    canRedo: Boolean,
-    userStrokeCount: Int,
-    hasBoardContent: Boolean,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onClearUserStrokes: () -> Unit,
-    onClearBoard: () -> Unit,
-    onToggleCollapsed: () -> Unit,
-    onDragDelta: (Float, Float) -> Unit,
-    onResetPosition: () -> Unit,
-    onSelectTool: (MobileCanvasTool) -> Unit,
-    onOpenShapeMenu: () -> Unit,
-    onSelectBrush: (String) -> Unit,
-    onSelectStabilize: (Int) -> Unit,
-    onToggleRawInput: () -> Unit,
-    onToggleHlStraight: () -> Unit,
-    onSelectEraserMode: (String) -> Unit,
-    onSelectEraserRadius: (Float) -> Unit,
-    onToggleAllowEraseAi: () -> Unit,
-    onToggleScribbleErase: () -> Unit,
-    onSelectColor: (String) -> Unit,
-    onSelectWidth: (Float) -> Unit,
-    onTogglePenOnly: () -> Unit,
-    onOpenInsert: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    @Composable
-    fun SubDockPopoverCard() {
-        if (!canWrite || !showSubDock) return
-        val hasContent = activeTool == MobileCanvasTool.ERASER || activeTool.isFreehandInk || activeTool.isGeometricShape
-        if (!hasContent) return
-
-        if (activeTool == MobileCanvasTool.ERASER) {
-            // Dedicated High-Density Eraser Studio Popover Card (floating independently without shifting dock width!)
-            Column(
-                modifier = Modifier
-                    .widthIn(min = 276.dp, max = 312.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Pi.c.bg.copy(alpha = 0.98f))
-                    .border(1.dp, Pi.c.line, RoundedCornerShape(14.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // 1. Two-card visual mode switcher
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val strokeSel = eraserMode == "stroke"
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (strokeSel) Pi.c.surface else Pi.c.bg)
-                            .border(
-                                width = if (strokeSel) 1.2.dp else 0.8.dp,
-                                color = if (strokeSel) Pi.c.fg else Pi.c.line,
-                                shape = RoundedCornerShape(10.dp),
-                            )
-                            .clickable { onSelectEraserMode("stroke") }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            PiIcon(PiIcons.Eraser, if (strokeSel) Pi.c.fg else Pi.c.fg2, 14.dp)
-                            Text("笔画擦除", style = Pi.t.bodyMedium.copy(color = if (strokeSel) Pi.c.fg else Pi.c.fg2))
-                        }
-                        Text("划过整笔即清", style = Pi.t.small.copy(color = Pi.c.fg3))
-                    }
-
-                    val areaSel = eraserMode == "area"
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (areaSel) Pi.c.surface else Pi.c.bg)
-                            .border(
-                                width = if (areaSel) 1.2.dp else 0.8.dp,
-                                color = if (areaSel) Pi.c.fg else Pi.c.line,
-                                shape = RoundedCornerShape(10.dp),
-                            )
-                            .clickable { onSelectEraserMode("area") }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .border(1.3.dp, if (areaSel) Pi.c.bad else Pi.c.fg3, CircleShape),
-                            )
-                            Text("局部擦除", style = Pi.t.bodyMedium.copy(color = if (areaSel) Pi.c.fg else Pi.c.fg2))
-                        }
-                        Text("按圆环切分笔迹", style = Pi.t.small.copy(color = Pi.c.fg3))
-                    }
-                }
-
-                // 2. Physical radius preview + wide smooth slider + 4 quick size pills (only in Area mode)
-                if (eraserMode == "area") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Pi.c.surface)
-                            .border(0.8.dp, Pi.c.line, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(Pi.c.bg)
-                                    .border(0.6.dp, Pi.c.line, RoundedCornerShape(7.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                val previewDp = (eraserRadius * 0.42f).coerceIn(5f, 24f).dp
-                                Box(
-                                    Modifier
-                                        .size(previewDp)
-                                        .clip(CircleShape)
-                                        .border(1.3.dp, Pi.c.bad, CircleShape)
-                                        .background(Pi.c.bad.copy(alpha = 0.16f)),
-                                )
-                            }
-                            Slider(
-                                value = eraserRadius.coerceIn(8f, 64f),
-                                onValueChange = { onSelectEraserRadius(it.roundToInt().toFloat()) },
-                                valueRange = 8f..64f,
-                                modifier = Modifier.weight(1f).height(26.dp),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Pi.c.fg,
-                                    activeTrackColor = Pi.c.fg,
-                                    inactiveTrackColor = Pi.c.line,
-                                ),
-                            )
-                            Text(
-                                text = "${eraserRadius.roundToInt()}dp",
-                                style = Pi.t.monoSmall.copy(color = Pi.c.fg),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            for (r in ERASER_RADIUS_PRESETS) {
-                                val isSel = abs(eraserRadius - r) <= 2f
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isSel) Pi.c.fg else Pi.c.bg)
-                                        .border(0.6.dp, if (isSel) Pi.c.fg else Pi.c.line, RoundedCornerShape(6.dp))
-                                        .clickable { onSelectEraserRadius(r) }
-                                        .padding(vertical = 4.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "${r.toInt()}",
-                                        style = Pi.t.monoSmall.copy(color = if (isSel) Pi.c.bg else Pi.c.fg2),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 3. Strategy toggles row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    SubDockChip(
-                        label = "折返涂抹擦",
-                        selected = scribbleErase,
-                        activeTint = Pi.c.blue,
-                        onClick = onToggleScribbleErase,
-                    )
-                    SubDockChip(
-                        label = "可擦批注",
-                        selected = allowEraseAi,
-                        activeTint = Pi.c.warn,
-                        onClick = onToggleAllowEraseAi,
-                    )
-                }
-
-                Hairline()
-
-                // 4. Separated destructive Clear Actions
-                val hasUserStrokes = userStrokeCount > 0
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Pi.c.bad.copy(alpha = if (hasUserStrokes) 0.10f else 0.04f))
-                            .border(0.8.dp, Pi.c.bad.copy(alpha = if (hasUserStrokes) 0.35f else 0.14f), RoundedCornerShape(8.dp))
-                            .clickable(enabled = hasUserStrokes, onClick = onClearUserStrokes)
-                            .padding(vertical = 7.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PiIcon(PiIcons.Trash, Pi.c.bad.copy(alpha = if (hasUserStrokes) 1f else 0.38f), 13.dp)
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "清除手写 ($userStrokeCount)",
-                            style = Pi.t.small.copy(color = Pi.c.bad.copy(alpha = if (hasUserStrokes) 1f else 0.38f)),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Pi.c.bad.copy(alpha = if (hasBoardContent) 0.16f else 0.04f))
-                            .border(0.8.dp, Pi.c.bad.copy(alpha = if (hasBoardContent) 0.45f else 0.14f), RoundedCornerShape(8.dp))
-                            .clickable(enabled = hasBoardContent, onClick = onClearBoard)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PiIcon(PiIcons.Trash, Pi.c.bad.copy(alpha = if (hasBoardContent) 1f else 0.38f), 13.dp)
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "清屏",
-                            style = Pi.t.small.copy(color = Pi.c.bad.copy(alpha = if (hasBoardContent) 1f else 0.38f)),
-                        )
-                    }
-                }
-            }
-            return
-        }
-
-        // Brush / Highlighter / Shape floating studio card
-        Column(
-            modifier = Modifier
-                .clip(RoundedCornerShape(13.dp))
-                .background(Pi.c.bg.copy(alpha = 0.97f))
-                .border(1.dp, Pi.c.line, RoundedCornerShape(13.dp))
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (activeTool == MobileCanvasTool.PEN) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    for ((id, label) in MOBILE_PEN_BRUSHES) {
-                        SubDockChip(label = label, selected = inkBrush == id) { onSelectBrush(id) }
-                    }
-                    Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
-                    if (!rawInputMode) {
-                        Text("防抖", style = Pi.t.small.copy(color = Pi.c.fg3))
-                        for (st in CanvasStrokeEngine.StabilizePreset.entries) {
-                            SubDockChip(label = st.label, selected = stabilizeLevel == st.level) {
-                                onSelectStabilize(st.level)
-                            }
-                        }
-                        Box(Modifier.width(1.dp).height(14.dp).background(Pi.c.line))
-                    }
-                    SubDockChip(
-                        label = "原生输入",
-                        selected = rawInputMode,
-                        activeTint = Pi.c.blue,
-                        onClick = onToggleRawInput,
-                    )
-                }
-            }
-
-            if (activeTool.isFreehandInk || activeTool.isGeometricShape) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val palette = if (activeTool == MobileCanvasTool.HIGHLIGHTER) HIGHLIGHTER_COLOR_PRESETS else INK_COLOR_PRESETS
-                    for ((hex, swatchColor) in palette) {
-                        val resolvedSwatch = if (hex == "ink") Pi.c.fg else swatchColor
-                        val selected = inkColorHex.equals(hex, ignoreCase = true)
-                        Box(
-                            modifier = Modifier
-                                .size(21.dp)
-                                .clip(CircleShape)
-                                .background(resolvedSwatch)
-                                .border(
-                                    width = if (selected) 2.dp else 0.75.dp,
-                                    color = if (selected) Pi.c.blue else Pi.c.line,
-                                    shape = CircleShape,
-                                )
-                                .clickable { onSelectColor(hex) },
-                        )
-                    }
-
-                    Box(Modifier.width(1.dp).height(15.dp).background(Pi.c.line))
-
-                    val widths = if (activeTool == MobileCanvasTool.HIGHLIGHTER) HIGHLIGHTER_WIDTH_PRESETS else PEN_WIDTH_PRESETS
-                    for (w in widths) {
-                        val isSel = abs(strokeSize - w) < 0.45f
-                        Box(
-                            modifier = Modifier
-                                .size(25.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (isSel) Pi.c.surface else Color.Transparent)
-                                .clickable { onSelectWidth(w) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val dotDp = (if (activeTool == MobileCanvasTool.HIGHLIGHTER) w / 2.6f else w * 1.45f).coerceIn(4f, 13f).dp
-                            Box(Modifier.size(dotDp).clip(CircleShape).background(if (isSel) Pi.c.fg else Pi.c.fg3))
-                        }
-                    }
-
-                    if (activeTool == MobileCanvasTool.HIGHLIGHTER) {
-                        Box(Modifier.width(1.dp).height(15.dp).background(Pi.c.line))
-                        SubDockChip("直线", highlighterStraight, activeTint = Pi.c.blue) { onToggleHlStraight() }
-                        SubDockChip("原生输入", rawInputMode, activeTint = Pi.c.blue) { onToggleRawInput() }
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    fun PrimaryToolsRow() {
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            // 6-dot tactile drag grip (drag to move dock anywhere; double-tap to reset to bottom-center)
-            Column(
-                modifier = Modifier
-                    .size(width = 20.dp, height = 36.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .pointerInput(Unit) {
-                        detectTapGestures(onDoubleTap = { onResetPosition() })
-                    }
-                    .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            onDragDelta(dragAmount.x, dragAmount.y)
-                        }
-                    },
-                verticalArrangement = Arrangement.spacedBy(3.5.dp, Alignment.CenterVertically),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                repeat(3) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.5.dp)) {
-                        Box(Modifier.size(2.5.dp).clip(CircleShape).background(Pi.c.fg3))
-                        Box(Modifier.size(2.5.dp).clip(CircleShape).background(Pi.c.fg3))
-                    }
-                }
-            }
-
-            if (collapsed) {
-                // Compact drawing palette: keeps core daily tools (`Select · Pen · Highlighter · Eraser`),
-                // 3 quick-swap ink dots, and Undo/Redo right under hand while hiding sub-dock & management actions.
-                ToolDockButton(PiIcons.Pointer, "选择", activeTool == MobileCanvasTool.SELECT) {
-                    onSelectTool(MobileCanvasTool.SELECT)
-                }
-                if (canWrite) {
-                    ToolDockButton(PiIcons.Pencil, "画笔", activeTool == MobileCanvasTool.PEN) {
-                        onSelectTool(MobileCanvasTool.PEN)
-                    }
-                    ToolDockButton(PiIcons.Highlighter, "荧光笔", activeTool == MobileCanvasTool.HIGHLIGHTER) {
-                        onSelectTool(MobileCanvasTool.HIGHLIGHTER)
-                    }
-                    ToolDockButton(
-                        icon = PiIcons.Eraser,
-                        label = "橡皮",
-                        selected = activeTool == MobileCanvasTool.ERASER,
-                        showMenuDot = activeTool == MobileCanvasTool.ERASER,
-                    ) {
-                        onSelectTool(MobileCanvasTool.ERASER)
-                    }
-                    Box(Modifier.width(1.dp).height(16.dp).background(Pi.c.line))
-                    val quickPalette = if (activeTool == MobileCanvasTool.HIGHLIGHTER) {
-                        HIGHLIGHTER_COLOR_PRESETS.take(3)
-                    } else {
-                        INK_COLOR_PRESETS.take(3)
-                    }
-                    Row(
-                        modifier = Modifier.padding(horizontal = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for ((hex, swatchColor) in quickPalette) {
-                            val resolvedSwatch = if (hex == "ink") Pi.c.fg else swatchColor
-                            val selected = inkColorHex.equals(hex, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(resolvedSwatch)
-                                    .border(
-                                        width = if (selected) 2.dp else 0.75.dp,
-                                        color = if (selected) Pi.c.blue else Pi.c.line,
-                                        shape = CircleShape,
-                                    )
-                                    .clickable {
-                                        onSelectColor(hex)
-                                        if (activeTool != MobileCanvasTool.PEN && activeTool != MobileCanvasTool.HIGHLIGHTER) {
-                                            onSelectTool(MobileCanvasTool.PEN)
-                                        }
-                                    },
-                            )
-                        }
-                    }
-                    Box(Modifier.width(1.dp).height(16.dp).background(Pi.c.line))
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = canUndo, onClick = onUndo),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        PiIcon(PiIcons.Undo, if (canUndo) Pi.c.fg2 else Pi.c.fg3.copy(alpha = 0.35f), 16.dp, contentDescription = "撤销")
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = canRedo, onClick = onRedo),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        PiIcon(PiIcons.Redo, if (canRedo) Pi.c.fg2 else Pi.c.fg3.copy(alpha = 0.35f), 16.dp, contentDescription = "重做")
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .size(width = 28.dp, height = 38.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onToggleCollapsed),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 15.dp, contentDescription = "展开工具栏")
-                }
-            } else {
-                ToolDockButton(PiIcons.Pointer, "选择", activeTool == MobileCanvasTool.SELECT) {
-                    onSelectTool(MobileCanvasTool.SELECT)
-                }
-                ToolDockButton(PiIcons.Hand, "平移", activeTool == MobileCanvasTool.HAND) {
-                    onSelectTool(MobileCanvasTool.HAND)
-                }
-                if (canWrite) {
-                    ToolDockButton(PiIcons.Pencil, "画笔", activeTool == MobileCanvasTool.PEN) {
-                        onSelectTool(MobileCanvasTool.PEN)
-                    }
-                    ToolDockButton(PiIcons.Highlighter, "荧光笔", activeTool == MobileCanvasTool.HIGHLIGHTER) {
-                        onSelectTool(MobileCanvasTool.HIGHLIGHTER)
-                    }
-                    ToolDockButton(
-                        icon = PiIcons.Shapes,
-                        label = "图形",
-                        selected = activeTool.isGeometricShape,
-                        onClick = {
-                            if (activeTool.isGeometricShape) onOpenShapeMenu() else onSelectTool(lastShapeTool)
-                        },
-                    )
-                    ToolDockButton(
-                        icon = PiIcons.Eraser,
-                        label = "橡皮",
-                        selected = activeTool == MobileCanvasTool.ERASER,
-                        showMenuDot = activeTool == MobileCanvasTool.ERASER,
-                    ) {
-                        onSelectTool(MobileCanvasTool.ERASER)
-                    }
-                    ToolDockButton(PiIcons.Lasso, "套索", activeTool == MobileCanvasTool.LASSO) {
-                        onSelectTool(MobileCanvasTool.LASSO)
-                    }
-                    ToolDockButton(
-                        icon = PiIcons.Sparkles,
-                        label = "激光",
-                        selected = activeTool == MobileCanvasTool.LASER,
-                        selectedBg = Pi.c.bad,
-                    ) {
-                        onSelectTool(MobileCanvasTool.LASER)
-                    }
-                    Box(Modifier.width(1.dp).height(18.dp).background(Pi.c.line))
-                    ToolDockButton(
-                        icon = PiIcons.Lock,
-                        label = stringResource(R.string.canvas_pen_only),
-                        selected = penOnlyDraw,
-                        onClick = onTogglePenOnly,
-                    )
-                    ToolDockButton(
-                        icon = PiIcons.Plus,
-                        label = stringResource(R.string.canvas_add_page),
-                        selected = false,
-                        onClick = onOpenInsert,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(width = 28.dp, height = 38.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onToggleCollapsed),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PiIcon(PiIcons.ChevronLeft, Pi.c.fg3, 15.dp, contentDescription = "收起工具栏")
-                }
-            }
-        }
-    }
-
-    @Composable
-    fun PrimaryToolsPill() {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .background(Pi.c.bg.copy(alpha = 0.96f))
-                .border(1.dp, Pi.c.line, RoundedCornerShape(14.dp))
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-        ) {
-            PrimaryToolsRow()
-        }
-    }
-
-    // Independent floating sub-card + rigid primary dock pill -> ZERO width jump when opening/closing sub-dock!
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        if (openSubBelow) {
-            PrimaryToolsPill()
-            SubDockPopoverCard()
-        } else {
-            SubDockPopoverCard()
-            PrimaryToolsPill()
-        }
-    }
-}
-
-@Composable
-private fun SubDockChip(
-    label: String,
-    selected: Boolean,
-    activeTint: Color? = null,
-    textColorOverride: Color? = null,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val bg = if (selected) (activeTint?.copy(alpha = 0.14f) ?: Pi.c.surface) else Color.Transparent
-    val fg = textColorOverride ?: if (selected) (activeTint ?: Pi.c.fg) else Pi.c.fg3
-    Text(
-        text = label,
-        style = Pi.t.small.copy(color = fg),
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bg)
-            .border(
-                width = if (selected) 0.8.dp else 0.dp,
-                color = if (selected) (activeTint ?: Pi.c.line) else Color.Transparent,
-                shape = RoundedCornerShape(6.dp),
-            )
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 4.dp),
-    )
-}
-
-@Composable
-private fun ToolDockButton(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    selectedBg: Color? = null,
-    showMenuDot: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) (selectedBg ?: Pi.c.fg) else Color.Transparent)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        PiIcon(icon, if (selected) Pi.c.bg else Pi.c.fg2, 18.dp, contentDescription = label)
-        if (showMenuDot) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(5.dp)
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(Pi.c.bg.copy(alpha = 0.8f)),
-            )
-        }
     }
 }

@@ -12,8 +12,7 @@ import androidx.activity.compose.BackHandler
 import dev.pi.remote.protocol.ContextStats
 import dev.pi.remote.protocol.ReviewDiffResult
 import dev.pi.remote.protocol.SessionUsage
-import dev.pi.remote.app.data.SharedContent
-import dev.pi.remote.protocol.BranchInfo
+import dev.pi.remote.app.ui.IncomingShare
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +25,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,16 +47,12 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import dev.pi.remote.app.data.Attachment
 import dev.pi.remote.app.data.AttachmentPrep
-import dev.pi.remote.app.data.AttachmentTooLarge
-import dev.pi.remote.app.data.PreparedAttachment
-import dev.pi.remote.app.data.PromptAttachments
 import kotlinx.coroutines.flow.first
 import dev.pi.remote.app.ui.rich.MarkdownCache
 import kotlinx.coroutines.Dispatchers
@@ -78,7 +77,9 @@ import androidx.compose.ui.unit.dp
 import dev.pi.remote.R
 import dev.pi.remote.app.data.LocalUiPrefs
 import dev.pi.remote.app.data.RemoteRepository
-import dev.pi.remote.app.data.SendOutcome
+import dev.pi.remote.app.data.Submission
+import dev.pi.remote.canvas.CanvasQuote
+import dev.pi.remote.app.data.restoreBeforeDraft
 import dev.pi.remote.app.theme.Pi
 import dev.pi.remote.app.theme.PiIcon
 import dev.pi.remote.app.theme.PiIcons
@@ -91,42 +92,30 @@ import dev.pi.remote.app.ui.ConnectionBanner
 import dev.pi.remote.app.ui.Dot
 import dev.pi.remote.app.ui.Hairline
 import dev.pi.remote.app.ui.IconAction
-import dev.pi.remote.app.ui.PiSheet
 import dev.pi.remote.app.ui.QuietButton
 import dev.pi.remote.app.ui.Spinner
 import dev.pi.remote.app.ui.TopBar
 import dev.pi.remote.app.ui.reducedMotion
-import dev.pi.remote.app.ui.rich.FileTarget
 import dev.pi.remote.app.ui.rich.LocalFileOpen
 import dev.pi.remote.app.ui.rich.MermaidSource
 import dev.pi.remote.app.ui.rich.parseFileTarget
+import dev.pi.remote.app.ui.inbox.ChildSessionPicker
+import dev.pi.remote.app.ui.inbox.SessionActions
+import dev.pi.remote.app.ui.inbox.inboxSignals
 import dev.pi.remote.app.ui.useTicker
 import dev.pi.remote.net.HostConnection
-import dev.pi.remote.protocol.CapabilityRow
-import dev.pi.remote.protocol.ModelListResult
-import dev.pi.remote.protocol.PurgeSend
-import dev.pi.remote.protocol.PurgeStateResult
+import dev.pi.remote.app.data.SettingChange
 import dev.pi.remote.protocol.SessionSummary
 import dev.pi.remote.protocol.ToolStep
-import dev.pi.remote.protocol.Turn
 import dev.pi.remote.protocol.UiNotify
-import dev.pi.remote.protocol.UiRequest
 import dev.pi.remote.protocol.UiResponse
 import dev.pi.remote.sync.SessionTimeline
 import dev.pi.remote.text.TimeDividers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-
-/** [block] until it returns non-null, up to 3 tries 1.2 s apart. */
-private suspend fun <T> retrying(block: suspend () -> T?): T? {
-    repeat(3) { i ->
-        block()?.let { return it }
-        if (i < 2) kotlinx.coroutines.delay(1200)
-    }
-    return null
-}
 
 @Composable
 fun SessionScreen(
@@ -136,78 +125,71 @@ fun SessionScreen(
     onOpenSession: (String) -> Unit = {},
     onPushSession: (String) -> Unit = onOpenSession,
     onOpenCanvas: (() -> Unit)? = null,
+    onCanvasReference: ((CanvasQuote) -> Unit)? = null,
 ) {
-    val timeline by remember(sessionKey) {
+    val initialTimeline = remember(repo, sessionKey) { repo.timelines.value[sessionKey] }
+    val timeline by remember(repo, sessionKey) {
         repo.timelines.map { it[sessionKey] }.distinctUntilChanged()
-    }.collectAsState(initial = repo.timelines.value[sessionKey])
+    }.collectAsState(initial = initialTimeline)
     val connection by repo.connection.collectAsState()
+    val openFailed by repo.openFailed.collectAsState()
     val linkQuality by repo.linkQuality.collectAsState()
     val inbox by repo.inbox.collectAsState()
     val settingsVersion by repo.settingsVersion.collectAsState()
     val pendingSends by repo.pendingSends.collectAsState()
     val allOutbox by repo.outbox.collectAsState()
+    val sendingId by repo.sendingId.collectAsState()
+    val hostId = remember(sessionKey, repo) { repo.active.value?.hostId }
+    val attachments by remember(repo, sessionKey) {
+        repo.attachments.files.map { it[sessionKey].orEmpty() }.distinctUntilChanged()
+    }.collectAsState(initial = repo.attachments.list(sessionKey))
     val allCanvasOutbox by repo.canvasOutbox.collectAsState()
     val scope = rememberCoroutineScope()
     val summary = inbox.sessions.firstOrNull { it.sessionKey == sessionKey }
-    val hostMeta by repo.hostMeta.collectAsState()
-    var draft by remember(sessionKey) {
+    // Persist only the caret here. The repository already owns the body, including long drafts.
+    var draftStart by rememberSaveable(hostId, sessionKey) { androidx.compose.runtime.mutableIntStateOf(-1) }
+    var draftEnd by rememberSaveable(hostId, sessionKey) { androidx.compose.runtime.mutableIntStateOf(-1) }
+    var draft by remember(hostId, sessionKey) {
         val initial = repo.draftOf(sessionKey)
-        mutableStateOf(TextFieldValue(initial, androidx.compose.ui.text.TextRange(initial.length)))
+        val selection = if (draftStart in 0..initial.length && draftEnd in 0..initial.length) {
+            androidx.compose.ui.text.TextRange(draftStart, draftEnd)
+        } else androidx.compose.ui.text.TextRange(initial.length)
+        mutableStateOf(TextFieldValue(initial, selection))
+    }
+    androidx.compose.runtime.SideEffect {
+        draftStart = draft.selection.start
+        draftEnd = draft.selection.end
     }
     fun updateDraft(next: TextFieldValue) {
-        draft = next
-        repo.saveDraft(sessionKey, next.text)
+        if (repo.active.value?.hostId == hostId) {
+            draft = next
+            repo.saveDraft(sessionKey, next.text)
+        }
     }
     var notice by remember { mutableStateOf<String?>(null) }
-    var sheet by remember { mutableStateOf<String?>(null) }
-    var caps by remember(sessionKey) { mutableStateOf(hostMeta.capabilitiesBySession[sessionKey].orEmpty()) }
-    var cache by remember(sessionKey) { mutableStateOf(hostMeta.cacheWarming) }
-    var models by remember(sessionKey) { mutableStateOf(hostMeta.models) }
-    var purge by remember(sessionKey) { mutableStateOf(hostMeta.purge) }
-    var purgeEnabled by rememberSaveable(sessionKey) { mutableStateOf(false) }
-    var purgePersonaId by rememberSaveable(sessionKey) { mutableStateOf(hostMeta.purge?.defaultPersonaId.orEmpty()) }
-    var purgeMode by rememberSaveable(sessionKey) { mutableStateOf(hostMeta.purge?.defaultMode ?: "replace") }
-    var deferred by remember { mutableStateOf(setOf<String>()) }
+    var sheet by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    val controls = androidx.lifecycle.viewmodel.compose.viewModel<SessionControls>()
+    val caps = controls.state.capabilities
+    val cache = controls.state.warming
+    val models = controls.state.models
+    val purge = controls.state.purge
+    val purgeEnabled = controls.enabled
+    val purgeMode = controls.mode
+    val questions = androidx.lifecycle.viewmodel.compose.viewModel<QuestionBook>()
     val context = LocalContext.current
-    val attachments = remember(sessionKey) { mutableStateListOf<Attachment>() }
-    val prepared = remember(sessionKey) { HashMap<String, PreparedAttachment>() }
-    var attachSheet by remember { mutableStateOf(false) }
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    var attachSheet by rememberSaveable { mutableStateOf(false) }
     var cameraUri by rememberSaveable { mutableStateOf<String?>(null) }
-    val tooLarge = stringResource(R.string.attach_too_large, "%s")
     val cameraDenied = stringResource(R.string.camera_denied)
-    val attachPending = stringResource(R.string.attach_pending)
-
-    fun update(id: String, f: (Attachment) -> Attachment) {
-        val i = attachments.indexOfFirst { it.id == id }
-        if (i >= 0) attachments[i] = f(attachments[i])
-    }
-    fun upload(id: String, uri: Uri) {
-        update(id) { it.copy(status = Attachment.Status.Uploading, error = null) }
-        scope.launch {
-            val tier = linkQuality.tier
-            val prep = prepared[id] ?: runCatching {
-                withContext(Dispatchers.IO) {
-                    AttachmentPrep.prepare(context, uri, maxEdge = tier.imageMaxEdgePx, quality = tier.imageQuality)
-                }
-            }
-                .onSuccess { prepared[id] = it }
-                .getOrElse { e ->
-                    update(id) { it.copy(status = Attachment.Status.Failed, error = if (e is AttachmentTooLarge) tooLarge.replace("%s", e.name) else e.message) }
-                    return@launch
-                }
-            update(id) { it.copy(name = prep.name, thumb = it.thumb ?: prep.thumb) }
-            repo.upload(prep)
-                .onSuccess { path -> update(id) { it.copy(status = Attachment.Status.Ready, path = path) } }
-                .onFailure { e -> update(id) { it.copy(status = Attachment.Status.Failed, error = e.message) } }
-        }
-    }
+    val attachPending = stringResource(R.string.chat_waiting)
+    val blocked = stringResource(R.string.chat_blocked)
+    val stale = stringResource(R.string.chat_changed)
+    val tooLong = stringResource(R.string.chat_long)
+    val queueFailed = stringResource(R.string.chat_queue_failed)
+    val createError = stringResource(R.string.inbox_create_error)
+    val settingsError = stringResource(R.string.chat_tools_saved_error)
     fun addAll(uris: List<Uri>) {
-        for (uri in uris) {
-            val a = Attachment(uri = uri, name = AttachmentPrep.displayName(context, uri), isImage = AttachmentPrep.mimeOf(context, uri, "").startsWith("image/"))
-            attachments += a
-            if (a.isImage) scope.launch { withContext(Dispatchers.IO) { AttachmentPrep.quickThumb(context, uri) }?.let { t -> update(a.id) { it.copy(thumb = it.thumb ?: t) } } }
-            upload(a.id, uri)
-        }
+        if (hostId == repo.active.value?.hostId) repo.attachments.add(context, sessionKey, uris)
     }
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val uri = cameraUri?.let(Uri::parse)
@@ -215,9 +197,11 @@ fun SessionScreen(
         if (ok && uri != null) addAll(listOf(uri))
     }
     fun launchCamera() {
-        val uri = AttachmentPrep.newCameraUri(context)
-        cameraUri = uri.toString()
-        takePicture.launch(uri)
+        runCatching {
+            val uri = AttachmentPrep.newCameraUri(context)
+            cameraUri = uri.toString()
+            takePicture.launch(uri)
+        }.onFailure { cameraUri = null; notice = cameraDenied }
     }
     // The manifest declares CAMERA (for QR scanning), so ACTION_IMAGE_CAPTURE requires it granted.
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -235,18 +219,12 @@ fun SessionScreen(
             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-    // Content shared from another app lands in the first session opened afterwards.
-    LaunchedEffect(sessionKey) {
-        repo.takeShare()?.let { s ->
-            if (s.text.isNotBlank()) updateDraft(TextFieldValue(listOf(draft.text, s.text).filter { it.isNotBlank() }.joinToString("\n")))
-            addAll(s.uris)
-        }
-    }
     val ready = connection is HostConnection.State.Ready
     val stopFailed = stringResource(R.string.stop_failed)
-    val rewindFailed = stringResource(R.string.msg_rewind_failed, "%s")
-    val forkFailed = stringResource(R.string.msg_fork_failed, "%s")
-    val switchFailed = stringResource(R.string.branches_switch_failed, "%s")
+    val rewindFailed = stringResource(R.string.inspect_restore)
+    val forkFailed = stringResource(R.string.inspect_fork)
+    val switchFailed = stringResource(R.string.inspect_switch)
+    val changingHistory = stringResource(R.string.inspect_busy)
     var stopping by remember(sessionKey) { mutableStateOf(false) }
     val runningNow = timeline?.state?.running == true || timeline?.turns?.lastOrNull()?.running == true
     LaunchedEffect(runningNow, stopping) {
@@ -260,103 +238,124 @@ fun SessionScreen(
     /** Queued texts come back to the composer ahead of whatever is typed (desktop / TUI behaviour). */
     fun restore(texts: List<String>) {
         if (texts.isEmpty()) return
-        val merged = (texts + draft.text.trim()).filter { it.isNotBlank() }.joinToString("\n")
+        val merged = restoreBeforeDraft(texts, draft.text)
         updateDraft(TextFieldValue(merged, androidx.compose.ui.text.TextRange(merged.length)))
     }
-    val maybeLost = stringResource(R.string.maybe_not_sent)
 
-    LaunchedEffect(sessionKey, ready) { repo.openSession(sessionKey) }
-    LaunchedEffect(sessionKey, ready, settingsVersion) {
-        if (ready) {
-            caps = repo.capabilities(sessionKey)
-            cache = repo.cacheWarming()
-            repo.purgeState(sessionKey)?.let { p ->
-                purge = p
-                val sess = p.session
-                if (sess?.locked == "on") {
-                    purgeEnabled = true
-                    sess.personaId?.takeIf { it.isNotEmpty() }?.let { purgePersonaId = it }
-                    sess.mode?.takeIf { it.isNotEmpty() }?.let { purgeMode = it }
-                } else if (sess?.locked == "off") {
-                    purgeEnabled = false
-                }
-                if (purgePersonaId.isEmpty() || p.personas.none { it.id == purgePersonaId }) purgePersonaId = p.defaultPersonaId
-                if (purgeMode.isEmpty()) purgeMode = p.defaultMode
-            }
-            repo.models(sessionKey)?.let { models = it }
-        }
+    LaunchedEffect(sessionKey, hostId) { repo.openSession(sessionKey) }
+    LaunchedEffect(sessionKey, hostId, ready, settingsVersion) {
+        controls.bind(repo, sessionKey)
+        if (ready) controls.request(repo)
+    }
+    val changeable = ready && repo.canWrite && !controls.saving
+    val settingsNotice = when {
+        controls.failed -> settingsError
+        controls.saving -> stringResource(R.string.settings_saving)
+        !ready -> stringResource(R.string.settings_need_connection)
+        !repo.canWrite -> stringResource(R.string.readonly)
+        else -> null
     }
     var commands by remember(sessionKey) { mutableStateOf(repo.cachedCommands(sessionKey)) }
-    var commandSheet by remember { mutableStateOf(false) }
-    var filePicker by remember { mutableStateOf(false) }
-    var previewTarget by remember { mutableStateOf<FileTarget?>(null) }
-    var subagentSheet by remember { mutableStateOf(false) }
-    var usageSheet by remember { mutableStateOf(false) }
-    var stats by remember(sessionKey) { mutableStateOf<ContextStats?>(null) }
-    var usage by remember(sessionKey) { mutableStateOf<SessionUsage?>(null) }
-    var changes by remember(sessionKey) { mutableStateOf<ReviewDiffResult?>(null) }
-    var review by remember { mutableStateOf<ReviewTarget?>(null) }
-    val reviewComments = remember(sessionKey) { androidx.compose.runtime.mutableStateListOf<LineComment>() }
-    var branches by remember(sessionKey) { mutableStateOf<List<BranchInfo>?>(null) }
-    var branchesFailed by remember(sessionKey) { mutableStateOf(false) }
-    var branchSheet by remember { mutableStateOf(false) }
-    fun loadBranches() {
-        branchesFailed = false
-        scope.launch { repo.branches(sessionKey).onSuccess { branches = it }.onFailure { branchesFailed = true } }
-    }
-    var statsLoading by remember { mutableStateOf(false) }
-    var creating by remember { mutableStateOf(false) }
-    LaunchedEffect(sessionKey, ready) { if (ready) repo.commands(sessionKey)?.let { commands = it } }
-    LaunchedEffect(commandSheet) { if (commandSheet && ready) repo.commands(sessionKey, maxAgeMs = 3_000)?.let { commands = it } }
-    val builtinDesc = builtinSlashDesc()
-    val slash = remember(commands, builtinDesc) { commands?.let { slashItems(it, builtinDesc) } }
-    fun runBuiltin(name: String) {
-        when (name) {
-            "/canvas" -> onOpenCanvas?.invoke()
-            "/model" -> { sheet = "model"; scope.launch { models = repo.models(sessionKey) } }
-            "/thinking" -> { sheet = "thinking"; scope.launch { models = repo.models(sessionKey) } }
-            "/tools" -> sheet = "tools"
-            "/persona" -> { sheet = "purge"; scope.launch { repo.purgeState(sessionKey)?.let { purge = it } } }
-            "/new" -> {
-                val project = summary?.projectId
-                if (project != null && !creating) {
-                    creating = true
-                    scope.launch {
-                        val key = repo.createSession(project, null)
-                        creating = false
-                        if (key != null) onOpenSession(key)
-                    }
-                }
+    var commandSheet by rememberSaveable { mutableStateOf(false) }
+    val project = androidx.lifecycle.viewmodel.compose.viewModel<ProjectFiles>(key = "files:$hostId:$sessionKey")
+    var subagentSheet by rememberSaveable { mutableStateOf(false) }
+    var usageSheet by rememberSaveable { mutableStateOf(false) }
+    val review = androidx.lifecycle.viewmodel.compose.viewModel<ReviewBook>(key = "review:$hostId:$sessionKey")
+    val inspector = androidx.lifecycle.viewmodel.compose.viewModel<SessionInspector>(key = "inspect:$hostId:$sessionKey")
+    val editingHistory = inspector.action != null
+    LaunchedEffect(inspector.result) {
+        val result = inspector.result ?: return@LaunchedEffect
+        inspector.consume()
+        if (repo.active.value?.hostId != hostId) return@LaunchedEffect
+        if (result.ok) {
+            notice = null
+            result.restore?.takeIf { it.isNotBlank() }?.let { restore(listOf(it)) }
+            result.open?.let(onOpenSession)
+        } else {
+            notice = when (result.action) {
+                HistoryAction.REWIND -> rewindFailed
+                HistoryAction.FORK -> forkFailed
+                HistoryAction.SWITCH -> switchFailed
             }
         }
     }
-    fun pickSlash(item: SlashItem) {
-        if (item.category == "builtin") {
-            updateDraft(stripSlash(draft))
-            runBuiltin(item.name)
-        } else updateDraft(insertSlash(draft, item.name))
+    LaunchedEffect(ready, inspector.branchSheet) {
+        if (ready && inspector.branchSheet && inspector.branches == null) {
+            inspector.refreshBranches(repo, hostId, sessionKey)
+        }
     }
-    androidx.compose.runtime.DisposableEffect(sessionKey) { onDispose { repo.closeSession(sessionKey) } }
-
+    val sessionActions = androidx.lifecycle.viewmodel.compose.viewModel<SessionActions>(key = "new:$hostId:$sessionKey")
+    LaunchedEffect(sessionActions.result) {
+        val result = sessionActions.result ?: return@LaunchedEffect
+        sessionActions.consume()
+        if (result.host == hostId && repo.active.value?.hostId == hostId) {
+            if (result.open != null) onOpenSession(result.open) else notice = createError
+        }
+    }
+    var commandsRefresh by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var commandsLoading by remember { mutableStateOf(false) }
+    var commandsFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(sessionKey, hostId, ready, commandSheet, commandsRefresh) {
+        commandsFailed = false
+        commandsLoading = ready
+        if (ready) {
+            val list = repo.commands(sessionKey, maxAgeMs = if (commandSheet) 3_000 else 15_000)
+            if (list == null) commandsFailed = true else commands = list
+            commandsLoading = false
+        }
+    }
+    val builtinDesc = builtinSlashDesc()
     val hasPurgeSupport = purge?.personas?.isNotEmpty() == true
-    val selectedPersona = purge?.personas?.firstOrNull { it.id == purgePersonaId } ?: purge?.personas?.firstOrNull { it.id == purge?.defaultPersonaId } ?: purge?.personas?.firstOrNull()
+    val slash = remember(commands, builtinDesc, hasPurgeSupport, onOpenCanvas != null) {
+        slashItems(commands.orEmpty(), builtinDesc).filterNot {
+            (it.name == "/canvas" && onOpenCanvas == null) || (it.name == "/persona" && !hasPurgeSupport)
+        }
+    }
+    fun runBuiltin(name: String): Boolean {
+        fun blockedWith(message: Int): Boolean {
+            notice = resources.getString(message)
+            return false
+        }
+        when (name) {
+            "/canvas" -> if (onOpenCanvas != null) onOpenCanvas() else return false
+            "/model" -> sheet = "model"
+            "/thinking" -> sheet = "thinking"
+            "/tools" -> sheet = "tools"
+            "/persona" -> if (hasPurgeSupport) sheet = "purge" else return blockedWith(R.string.slash_persona_unavailable)
+            "/new" -> {
+                val projectId = summary?.projectId
+                if (!ready) return blockedWith(R.string.slash_new_online)
+                if (!repo.canWrite) return blockedWith(R.string.readonly)
+                if (projectId == null) return blockedWith(R.string.inbox_unavailable)
+                if (sessionActions.busy) return false
+                sessionActions.create(repo, projectId)
+            }
+            else -> return false
+        }
+        notice = null
+        return true
+    }
+    fun pickSlash(item: SlashItem, suggestion: Boolean) {
+        if (item.category == "builtin") {
+            if (runBuiltin(item.name) && suggestion) updateDraft(stripSlash(draft))
+        } else updateDraft(insertSlash(draft, item.name, slash))
+    }
+    androidx.compose.runtime.DisposableEffect(sessionKey, hostId) { onDispose { repo.closeSession(sessionKey, hostId) } }
+
+    val selectedPersona = controls.selected
     val draftModeLabel = purgeModeLabel(purgeMode)
     val draftPurgeSummary = selectedPersona?.let { "${it.name} · $draftModeLabel" }
+    val boundPersona = purge?.session
     val lockedPersonaSummary = if (purgeEnabled && selectedPersona != null) {
         "${selectedPersona.name} · $draftModeLabel"
-    } else if (purge?.session?.locked == "on") {
-        val name = purge?.session?.personaName ?: purge?.session?.personaId.orEmpty()
-        val m = purgeModeLabel(purge?.session?.mode)
+    } else if (boundPersona?.locked == "on") {
+        val name = boundPersona.personaName ?: boundPersona.personaId.orEmpty()
+        val m = purgeModeLabel(boundPersona.mode)
         if (name.isNotBlank()) "$name · $m" else null
     } else null
 
     fun applyPurge(enabled: Boolean, personaId: String? = selectedPersona?.id, mode: String = purgeMode) {
-        purgeEnabled = enabled
-        if (!personaId.isNullOrEmpty()) purgePersonaId = personaId
-        purgeMode = mode
-        scope.launch {
-            repo.setPurge(sessionKey, enabled, personaId, mode)?.let { purge = it }
-        }
+        if (changeable) controls.request(repo, SettingChange.Persona(enabled, personaId, mode))
     }
     val activeSessions = remember(inbox.sessions, sessionKey) {
         inbox.sessions.filter { it.sessionKey != sessionKey && it.status != "idle" && it.parentSessionKey == null }
@@ -374,97 +373,87 @@ fun SessionScreen(
     val sessionCanvasOutboxCount = remember(allCanvasOutbox, sessionKey) {
         allCanvasOutbox.count { it.sessionKey == sessionKey }
     }
-    val linkHint = remember(connection, linkQuality, sessionOutbox.size, sessionCanvasOutboxCount) {
-        val isReady = connection is HostConnection.State.Ready
-        when {
-            !isReady && (sessionOutbox.isNotEmpty() || sessionCanvasOutboxCount > 0) ->
-                buildList {
-                    if (sessionOutbox.isNotEmpty()) add("消息待发 ${sessionOutbox.size}")
-                    if (sessionCanvasOutboxCount > 0) add("画板待同 $sessionCanvasOutboxCount")
-                }.joinToString(" / ")
-            isReady && linkQuality.tier.level >= 3 -> "${linkQuality.rttMs}ms · 弱网保活"
-            isReady && linkQuality.tier.level == 2 -> "${linkQuality.rttMs}ms · 省流合帧"
-            else -> null
-        }
+    val canvasHeld = allCanvasOutbox.any { it.sessionKey == sessionKey && it.needsRecovery }
+    val linkHint = when {
+        canvasHeld -> stringResource(R.string.chat_canvas_held)
+        sessionCanvasOutboxCount > 0 -> stringResource(R.string.chat_canvas_pending, sessionCanvasOutboxCount)
+        ready && linkQuality.tier.level >= 2 -> stringResource(R.string.chat_busy_network, linkQuality.rttMs)
+        else -> null
     }
     val projectRoot = summary?.projectId.orEmpty()
     val parentUriHandler = LocalUriHandler.current
-    val sessionUriHandler = remember(parentUriHandler, projectRoot) {
+    val sessionUriHandler = remember(parentUriHandler, projectRoot, project) {
         object : UriHandler {
             override fun openUri(uri: String) {
                 val ft = parseFileTarget(uri, projectRoot)
-                if (ft != null) previewTarget = ft else parentUriHandler.openUri(uri)
+                if (ft != null) project.show(ft) else parentUriHandler.openUri(uri)
             }
         }
     }
-    val commitPromptText = stringResource(R.string.review_commit_prompt)
 
     CompositionLocalProvider(
         LocalFileOpen provides { ft ->
             val norm = parseFileTarget(ft.path, projectRoot)
-            previewTarget = if (norm != null) norm.copy(lineStart = ft.lineStart, lineEnd = ft.lineEnd) else ft
+            project.show(if (norm != null) norm.copy(lineStart = ft.lineStart, lineEnd = ft.lineEnd) else ft)
         },
         LocalUriHandler provides sessionUriHandler,
     ) {
+    val chatName = timeline?.title?.ifEmpty { null } ?: summary?.title?.ifEmpty { null } ?: stringResource(R.string.session_untitled)
     SessionContent(
-        title = timeline?.title?.ifEmpty { null } ?: summary?.title?.ifEmpty { null } ?: stringResource(R.string.session_untitled),
+        title = chatName,
+        incoming = {
+            IncomingShare(repo, hostId, chatName, onDraft = { id ->
+                val merged = hostId?.let { repo.acceptShare(context, it, sessionKey, id) }
+                if (merged == null) notice = stale else updateDraft(TextFieldValue(merged, androidx.compose.ui.text.TextRange(merged.length)))
+            }, onSwitch = onOpenCanvas?.takeIf { repo.supportsCanvas })
+        },
         project = summary?.projectId?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\').orEmpty(),
         timeline = timeline,
         connection = connection,
         canWrite = repo.canWrite,
         draft = draft,
         onDraft = ::updateDraft,
-        notice = notice,
+        notice = when {
+            editingHistory -> changingHistory
+            sessionActions.creating != null -> stringResource(R.string.slash_running)
+            controls.failed -> settingsError
+            else -> notice
+        },
+        selectedModel = models?.current,
+        selectedThinking = models?.thinking,
+        savingSettings = controls.saving,
         toolsOn = caps.count { it.enabled },
-        deferredUi = deferred,
+        questions = questions,
         pendingText = pendingSends[sessionKey],
         attachments = attachments,
         onAttach = { attachSheet = true },
-        onRemoveAttachment = { id ->
-            attachments.removeAll { it.id == id }
-            prepared.remove(id)
-        },
-        onRetryAttachment = { id -> attachments.firstOrNull { it.id == id }?.let { upload(it.id, it.uri) } },
+        onRemoveAttachment = { repo.attachments.remove(sessionKey, it) },
+        onRetryAttachment = { repo.attachments.retry(context, sessionKey, it) },
         onReceiveUris = { addAll(it) },
         mermaid = remember(repo) { MermaidSource { repo.mermaidScript() } },
         onBack = onBack,
         onRetry = repo::retry,
-        onLoadOlder = { scope.launch { repo.loadOlder(sessionKey) } },
+        openFailed = openFailed == sessionKey,
+        onReload = { scope.launch { repo.openSession(sessionKey) } },
+        onLoadOlder = { repo.loadOlder(sessionKey) },
         onSend = { mode ->
             val typed = draft.text.trim()
-            if (typed in BUILTIN_SLASH && attachments.isEmpty()) {
-                updateDraft(TextFieldValue(""))
-                runBuiltin(typed)
+            val command = builtinSlash(typed)
+            if (command != null) {
+                if (runBuiltin(command)) updateDraft(TextFieldValue(""))
             } else if (typed.isNotEmpty() || attachments.isNotEmpty()) {
-                askNotificationsOnce()
-                scope.launch {
-                    // Uploads started when each file was added; wait only for the ones still in flight.
-                    snapshotFlow { attachments.none { it.status == Attachment.Status.Uploading } }.first { it }
-                    if (attachments.any { it.status == Attachment.Status.Failed }) {
-                        notice = attachPending
-                        return@launch
+                val payload = if (mode == "prompt") controls.sendOptions() else null
+                when (repo.submitDraft(hostId, sessionKey, draft.text, attachments.map { it.id }, mode, payload)) {
+                    Submission.ACCEPTED -> {
+                        // The repository already transferred this exact draft to durable outbound work.
+                        draft = TextFieldValue("")
+                        notice = null
+                        askNotificationsOnce()
                     }
-                    val sent = attachments.toList()
-                    val text = PromptAttachments.compose(typed, sent.mapNotNull { it.path })
-                    if (text.isEmpty()) return@launch
-                    val purgePayload = if (mode == "prompt" && hasPurgeSupport) {
-                        PurgeSend(enabled = purgeEnabled, personaId = selectedPersona?.id, mode = purgeMode)
-                    } else null
-                    updateDraft(TextFieldValue(""))
-                    attachments.clear()
-                    when (val r = repo.send(sessionKey, text, mode, purgePayload)) {
-                        SendOutcome.Sent -> {
-                            notice = null
-                            if (purgePayload != null) repo.purgeState(sessionKey)?.let { purge = it }
-                        }
-                        SendOutcome.Queued -> notice = null
-                        SendOutcome.Unknown -> notice = maybeLost
-                        is SendOutcome.Failed -> {
-                            notice = r.message
-                            updateDraft(TextFieldValue(typed))
-                            attachments.addAll(sent)
-                        }
-                    }
+                    Submission.STALE -> notice = stale
+                    Submission.BLOCKED -> notice = blocked
+                    Submission.TOO_LONG -> notice = tooLong
+                    Submission.WAITING -> notice = attachPending
                 }
             }
         },
@@ -481,82 +470,45 @@ fun SessionScreen(
                 }
             }
         },
-        slashItems = slash.orEmpty(),
-        onSlashPick = ::pickSlash,
+        slashItems = slash,
+        onSlashPick = { pickSlash(it, suggestion = true) },
         onCommands = { commandSheet = true },
-        onFiles = { filePicker = true },
+        onFiles = { project.browsing = true },
         projectPath = summary?.projectId.orEmpty(),
-        stats = stats,
-        usage = usage,
-        statsLoading = statsLoading,
-        onPanelOpened = {
-            statsLoading = true
-            scope.launch {
-                // Opened right after launch or a reconnect: wait for the session to be reachable first.
-                withTimeoutOrNull(10_000) { repo.connection.first { it is HostConnection.State.Ready } }
-                // The first calls after a (re)connect can race the session's own open: retry briefly.
-                launch { retrying { repo.reviewDiff(sessionKey, "git").getOrNull() }?.let { changes = it } }
-                launch { retrying { repo.branches(sessionKey).getOrNull() }?.let { branches = it; branchesFailed = false } }
-                retrying { repo.sessionStats(sessionKey)?.takeIf { it.context != null } }?.let { r ->
-                    r.context?.let { stats = it }
-                    usage = r.usage
-                }
-                statsLoading = false
-            }
-        },
-        branchCount = branches?.size,
-        onBranches = {
-            branchSheet = true
-            loadBranches()
-        },
-        onFork = { anchor ->
-            scope.launch {
-                repo.fork(sessionKey, anchor)
-                    .onSuccess { r ->
-                        val body = PromptAttachments.split(r.editorText.orEmpty()).first
-                        if (body.isNotBlank()) repo.share(SharedContent(body, emptyList()))
-                        onOpenSession(r.sessionKey)
-                    }
-                    .onFailure { notice = forkFailed.replace("%s", it.message ?: "") }
-            }
-        },
-        changes = changes,
-        onReview = { review = it },
-        onRewind = { anchor ->
-            scope.launch {
-                repo.rewind(sessionKey, anchor)
-                    .onSuccess { text ->
-                        val body = PromptAttachments.split(text).first
-                        if (body.isNotBlank()) updateDraft(TextFieldValue(body, androidx.compose.ui.text.TextRange(body.length)))
-                        notice = null
-                    }
-                    .onFailure { notice = rewindFailed.replace("%s", it.message ?: "") }
-            }
-        },
-        onDequeue = { scope.launch { repo.dequeue(sessionKey)?.let(::restore) } },
-        onEditQueued = { idx -> scope.launch { repo.dequeue(sessionKey, idx)?.let(::restore) } },
-        onRemoveQueued = { idx -> scope.launch { repo.dequeue(sessionKey, idx) } },
+        stats = inspector.stats?.context,
+        usage = inspector.stats?.usage,
+        statsLoading = inspector.loading,
+        statsFailed = inspector.statsFailed,
+        changingHistory = editingHistory,
+        onPanelOpened = { inspector.refresh(repo, hostId, sessionKey) },
+        branchCount = inspector.branches?.size,
+        onBranches = { inspector.branchSheet = true },
+        onFork = { inspector.change(repo, hostId, sessionKey, HistoryAction.FORK, it) },
+        changes = inspector.changes,
+        onReview = review::open,
+        onRewind = { inspector.change(repo, hostId, sessionKey, HistoryAction.REWIND, it) },
+        onDequeue = { scope.launch { repo.dequeue(sessionKey)?.let(::restore) ?: run { notice = queueFailed } } },
+        onEditQueued = { idx -> scope.launch { repo.dequeue(sessionKey, idx)?.let(::restore) ?: run { notice = queueFailed } } },
+        onRemoveQueued = { idx -> scope.launch { if (repo.dequeue(sessionKey, idx) == null) notice = queueFailed } },
         outbox = sessionOutbox,
+        sendingId = sendingId,
         onEditOutbox = { id ->
-            repo.removeOutbox(id)?.let { entry ->
-                val body = PromptAttachments.split(entry.text).first
-                restore(listOf(body))
+            val merged = repo.editOutbox(sessionKey, id)
+            if (merged == null) notice = queueFailed else {
+                draft = TextFieldValue(merged, androidx.compose.ui.text.TextRange(merged.length))
+                notice = null
             }
         },
-        onCancelOutbox = { id -> repo.removeOutbox(id) },
-        onModel = {
-            sheet = "model"
-            scope.launch { models = repo.models(sessionKey) }
-        },
-        onThinkingSheet = {
-            sheet = "thinking"
-            scope.launch { models = repo.models(sessionKey) }
-        },
+        onCancelOutbox = { id -> if (repo.removeOutbox(id) == null) notice = queueFailed else notice = null },
+        onRetryOutbox = { id -> notice = null; repo.retryOutbox(id) },
+        onDismissNotice = { if (controls.failed) controls.clearError() else notice = null },
+        onModel = { sheet = "model" },
+        onThinkingSheet = { sheet = "thinking" },
         onTools = { sheet = "tools" },
         purgeDraft = purgeEnabled,
         purgeLabel = draftPurgeSummary,
-        onTogglePurge = if (hasPurgeSupport) ({ applyPurge(!purgeEnabled) }) else null,
-        onOpenPurge = if (hasPurgeSupport) ({ sheet = "purge"; scope.launch { repo.purgeState(sessionKey)?.let { purge = it } } }) else null,
+        onTogglePurge = if (hasPurgeSupport && changeable) ({ applyPurge(!purgeEnabled) }) else null,
+        onOpenPurge = if (hasPurgeSupport) ({ sheet = "purge" }) else null,
         lockedPersona = lockedPersonaSummary,
         activeSessions = activeSessions,
         onSwitchSession = onOpenSession,
@@ -566,127 +518,114 @@ fun SessionScreen(
         onOpenSubagents = if (childSessions.isNotEmpty()) ({ subagentSheet = true }) else null,
         onOpenUsage = { usageSheet = true },
         onOpenCanvas = onOpenCanvas,
+        onCanvasReference = onCanvasReference,
         linkHint = linkHint,
-        onAnswer = { resp -> scope.launch { repo.respondUi(sessionKey, resp) } },
-        onSkip = { id -> scope.launch { repo.cancelUi(sessionKey, id) } },
-        onDefer = { id -> deferred = deferred + id },
+        onAnswer = { resp -> questions.submit(repo, hostId, sessionKey, resp.id, resp) },
+        onSkip = { id -> questions.submit(repo, hostId, sessionKey, id, null) },
         loadDetail = { step -> repo.toolDetail(sessionKey, step.toolCallId)?.output },
     )
     }
 
-    if (branchSheet) {
+    if (inspector.branchSheet) {
         BranchSheet(
-            branches = branches,
-            failed = branchesFailed,
-            canSwitch = repo.canWrite,
-            running = timeline?.state?.running == true || timeline?.turns?.lastOrNull()?.running == true,
+            branches = inspector.branches,
+            failed = inspector.branchesFailed,
+            write = repo.canWrite,
+            connected = ready,
+            running = runningNow,
+            busy = editingHistory,
+            hasQueue = sessionOutbox.isNotEmpty() || timeline?.state?.queue?.let {
+                it.steering.isNotEmpty() || it.followUp.isNotEmpty()
+            } == true,
+            switchFailed = notice == switchFailed,
+            onRetry = {
+                notice = null
+                inspector.refreshBranches(repo, hostId, sessionKey)
+            },
             onSwitch = { leaf ->
-                scope.launch {
-                    repo.switchBranch(sessionKey, leaf)
-                        .onSuccess { notice = null; branches = null; loadBranches() }
-                        .onFailure { notice = switchFailed.replace("%s", it.message ?: "") }
-                }
+                notice = null
+                inspector.change(repo, hostId, sessionKey, HistoryAction.SWITCH, leaf)
             },
-            onDismiss = { branchSheet = false },
+            onDismiss = { inspector.branchSheet = false },
         )
     }
 
-    review?.let { target ->
+    fun addToDraft(text: String): Boolean {
+        if (!repo.canWrite || repo.active.value?.hostId != hostId) return false
+        if (text.startsWith("@")) {
+            updateDraft(insertReferences(draft, listOf(text)))
+        } else {
+            val merged = if (draft.text.isBlank()) text else "${draft.text}\n\n$text"
+            updateDraft(TextFieldValue(merged, androidx.compose.ui.text.TextRange(merged.length)))
+        }
+        return true
+    }
+    if (review.target != null) {
         ReviewScreen(
-            target = target,
-            canComment = repo.canWrite,
-            comments = reviewComments,
+            book = review, canComment = repo.canWrite, connected = ready,
             load = { sc, turn, path -> repo.reviewDiff(sessionKey, sc, turn, path) },
-            onInsert = { text ->
-                val base = draft.text.trimEnd()
-                val merged = if (base.isEmpty()) text else "$base\n\n$text"
-                updateDraft(TextFieldValue(merged, androidx.compose.ui.text.TextRange(merged.length)))
-            },
-            onDismiss = { review = null },
-            onGenerateCommit = if (repo.canWrite) ({
-                scope.launch {
-                    val mode = if (runningNow) "followUp" else "prompt"
-                    repo.send(sessionKey, commitPromptText, mode)
-                }
-            }) else null,
+            onInsert = ::addToDraft,
         )
     }
-
-    previewTarget?.let { target ->
-        FilePreviewScreen(
-            target = target,
-            canWrite = repo.canWrite,
-            load = { path -> repo.readFile(sessionKey, path) },
-            onInsert = { text ->
-                val base = draft.text.trimEnd()
-                val sep = if (base.isEmpty()) "" else if (text.startsWith("@")) " " else "\n\n"
-                val merged = "$base$sep$text"
-                updateDraft(TextFieldValue(merged, androidx.compose.ui.text.TextRange(merged.length)))
-            },
-            onDismiss = { previewTarget = null },
-        )
-    }
-
-    if (filePicker) {
+    if (project.browsing) {
         FilePicker(
             projectName = summary?.projectId?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\').orEmpty(),
+            book = project, canWrite = repo.canWrite, connected = ready,
             load = { path -> repo.listFiles(sessionKey, path) },
             search = { q -> repo.searchFiles(sessionKey, q) },
-            onInsert = { paths -> updateDraft(insertMentions(draft, paths)) },
-            onDismiss = { filePicker = false },
-            onPreview = { path -> previewTarget = FileTarget(path) },
+            onInsert = { paths ->
+                if (!repo.canWrite || repo.active.value?.hostId != hostId) false else {
+                    updateDraft(insertMentions(draft, paths))
+                    true
+                }
+            },
+        )
+    }
+    if (project.preview != null) {
+        FilePreviewScreen(
+            book = project, canWrite = repo.canWrite, connected = ready,
+            load = { path -> repo.readFile(sessionKey, path) }, onInsert = ::addToDraft,
         )
     }
 
-    if (subagentSheet && childSessions.isNotEmpty()) {
-        PiSheet(onDismiss = { subagentSheet = false }) {
-            Column(Modifier.padding(bottom = 18.dp)) {
-                Text(stringResource(R.string.subagents_count, childSessions.size), style = Pi.t.bodyMedium.copy(color = Pi.c.fg), modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                Hairline()
-                for (c in childSessions) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) {
-                            subagentSheet = false
-                            onPushSession(c.sessionKey)
-                        }.padding(horizontal = 20.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        when (c.status) {
-                            "needsInput" -> PiIcon(PiIcons.Question, Pi.c.warn, 14.dp)
-                            "failed" -> PiIcon(PiIcons.Alert, Pi.c.bad, 14.dp)
-                            "running" -> Spinner(Pi.c.blue, 14.dp)
-                            else -> Dot(Pi.c.fg3, 6.dp)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(c.title.ifEmpty { stringResource(R.string.session_untitled) }, style = Pi.t.body.copy(color = Pi.c.fg), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val sub = (if (c.status == "running") c.live else c.preview)?.takeIf { it.isNotBlank() }
-                            if (sub != null) Text(sub, style = Pi.t.meta.copy(color = Pi.c.fg3), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 14.dp)
-                    }
-                }
-            }
-        }
+    if (subagentSheet) {
+        if (childSessions.isEmpty()) LaunchedEffect(Unit) { subagentSheet = false }
+        else ChildSessionPicker(childSessions, inboxSignals(repo),
+            onOpen = { key -> subagentSheet = false; onPushSession(key) },
+            onDismiss = { subagentSheet = false },
+        )
     }
 
     if (usageSheet) {
         UsageSheet(
+            host = hostId, connected = ready,
             load = { days -> repo.usageSummary(days) },
-            cached30d = hostMeta.usage30d,
+            cached30d = repo.hostMeta.collectAsState().value.usage30d,
             onDismiss = { usageSheet = false },
         )
     }
 
     if (commandSheet) {
-        CommandSheet(slash, onPick = { item ->
+        val status = when {
+            !ready && commands.isNullOrEmpty() -> stringResource(R.string.slash_offline)
+            !ready -> stringResource(R.string.slash_cached)
+            commandsFailed -> stringResource(R.string.slash_failed)
+            else -> null
+        }
+        CommandSheet(slash, commandsLoading, status, if (ready && commandsFailed) ({ commandsRefresh++ }) else null, onPick = { item ->
             commandSheet = false
-            pickSlash(item)
+            pickSlash(item, suggestion = false)
         }, onDismiss = { commandSheet = false })
     }
 
     if (attachSheet) {
-        AttachSheet(
+        ComposerMenu(
+            online = ready, model = (models?.current ?: timeline?.state?.model)?.substringAfter('/'),
+            thinking = thinkingLabel(models?.thinking ?: timeline?.state?.thinking), tools = caps.count { it.enabled },
+            persona = lockedPersonaSummary, onProject = { project.browsing = true },
+            onCommands = { commandSheet = true }, onCanvas = onOpenCanvas, onModel = { runBuiltin("/model") },
+            onThinking = { runBuiltin("/thinking") }, onTools = { runBuiltin("/tools") },
+            onPersona = if (hasPurgeSupport) ({ runBuiltin("/persona") }) else null,
             onCamera = {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
                 else cameraPermission.launch(Manifest.permission.CAMERA)
@@ -699,23 +638,11 @@ fun SessionScreen(
 
     when (sheet) {
         "tools" -> ToolsSheet(
-            caps, cache, repo.canWrite,
-            onCapability = { id, on ->
-                caps = caps.map {
-                    when {
-                        it.id == id -> it.copy(enabled = on)
-                        on && id == "browser" && it.id == "chrome" -> it.copy(enabled = false)
-                        on && id == "chrome" && it.id == "browser" -> it.copy(enabled = false)
-                        else -> it
-                    }
-                }
-                scope.launch { repo.setCapability(sessionKey, id, on) }
-            },
-            onCache = { mode ->
-                cache = mode
-                scope.launch { repo.setCacheWarming(mode) }
-            },
+            caps, cache, changeable,
+            onCapability = { id, on -> controls.request(repo, SettingChange.Capability(id, on)) },
+            onCache = { mode -> controls.request(repo, SettingChange.Warming(mode)) },
             onDismiss = { sheet = null },
+            notice = settingsNotice,
             purgeSummary = if (purgeEnabled) draftPurgeSummary else null,
             onOpenPurge = if (hasPurgeSupport) ({ sheet = "purge" }) else null,
         )
@@ -724,7 +651,7 @@ fun SessionScreen(
             draftEnabled = purgeEnabled,
             draftPersonaId = selectedPersona?.id.orEmpty(),
             draftMode = purgeMode,
-            canWrite = repo.canWrite,
+            canWrite = changeable, notice = settingsNotice,
             onToggle = { on -> applyPurge(on) },
             onSelectPersona = { id ->
                 applyPurge(true, id, purgeMode)
@@ -735,18 +662,22 @@ fun SessionScreen(
             midSession = !timeline?.turns.isNullOrEmpty() || runningNow,
         )
         "model" -> ModelSheet(
-            models, repo.canWrite,
+            models, changeable, loading = controls.loading, notice = settingsNotice,
+            onRetry = { controls.request(repo) },
             onModel = { id ->
-                models = models?.copy(current = id)
-                scope.launch { repo.setModel(sessionKey, id) }
+                controls.request(repo, SettingChange.Model(id))
+                sheet = null
             },
             onDismiss = { sheet = null },
         )
         "thinking" -> ThinkingSheet(
-            models?.thinking ?: timeline?.state?.thinking, models?.availableThinking.orEmpty(), repo.canWrite,
+            models?.thinking ?: timeline?.state?.thinking,
+            models?.availableThinking ?: timeline?.state?.availableThinking.orEmpty(),
+            changeable && models != null,
+            notice = settingsNotice,
             onCommit = { level ->
-                models = models?.copy(thinking = level)
-                scope.launch { repo.setThinking(sessionKey, level) }
+                controls.request(repo, SettingChange.Thinking(level))
+                sheet = null
             },
             onDismiss = { sheet = null },
         )
@@ -755,7 +686,7 @@ fun SessionScreen(
 
 /** Stateless session screen (screenshot tests drive it directly). */
 @Composable
-fun SessionContent(
+internal fun SessionContent(
     title: String,
     project: String,
     timeline: SessionTimeline?,
@@ -765,7 +696,10 @@ fun SessionContent(
     onDraft: (TextFieldValue) -> Unit,
     notice: String?,
     toolsOn: Int,
-    deferredUi: Set<String>,
+    selectedModel: String? = null,
+    selectedThinking: String? = null,
+    savingSettings: Boolean = false,
+    questions: QuestionBook = remember { QuestionBook() },
     pendingText: String? = null,
     attachments: List<Attachment> = emptyList(),
     onAttach: () -> Unit = {},
@@ -775,7 +709,9 @@ fun SessionContent(
     mermaid: MermaidSource?,
     onBack: () -> Unit,
     onRetry: () -> Unit,
-    onLoadOlder: () -> Unit,
+    openFailed: Boolean = false,
+    onReload: () -> Unit = onRetry,
+    onLoadOlder: suspend () -> Boolean,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     stopping: Boolean = false,
@@ -785,6 +721,9 @@ fun SessionContent(
     outbox: List<OutboxEntry> = emptyList(),
     onEditOutbox: ((String) -> Unit)? = null,
     onCancelOutbox: ((String) -> Unit)? = null,
+    onRetryOutbox: ((String) -> Unit)? = null,
+    sendingId: String? = null,
+    onDismissNotice: () -> Unit = {},
     slashItems: List<SlashItem> = emptyList(),
     onSlashPick: (SlashItem) -> Unit = {},
     onCommands: () -> Unit = {},
@@ -794,6 +733,8 @@ fun SessionContent(
     stats: ContextStats? = null,
     usage: SessionUsage? = null,
     statsLoading: Boolean = false,
+    statsFailed: Boolean = false,
+    changingHistory: Boolean = false,
     onPanelOpened: () -> Unit = {},
     changes: ReviewDiffResult? = null,
     onReview: (ReviewTarget) -> Unit = {},
@@ -805,7 +746,6 @@ fun SessionContent(
     onTools: () -> Unit,
     onAnswer: (UiResponse) -> Unit,
     onSkip: (String) -> Unit,
-    onDefer: (String) -> Unit,
     loadDetail: suspend (ToolStep) -> String?,
     listState: LazyListState = rememberLazyListState(),
     initialExpanded: Set<String> = emptySet(),
@@ -822,52 +762,105 @@ fun SessionContent(
     onOpenSubagents: (() -> Unit)? = null,
     onOpenUsage: (() -> Unit)? = null,
     onOpenCanvas: (() -> Unit)? = null,
+    onCanvasReference: ((CanvasQuote) -> Unit)? = null,
     linkHint: String? = null,
+    incoming: @Composable () -> Unit = {},
 ) {
     val showIntermediateMessages = LocalUiPrefs.current?.showIntermediateMessages?.collectAsState()?.value ?: false
     val turns = timeline?.turns.orEmpty()
+    val ready = connection is HostConnection.State.Ready
+    val slots = remember(turns.size, pendingText != null) { ThreadSlots(turns.size, pendingText != null) }
+    var outline by rememberSaveable { mutableStateOf(false) }
+    var loadingOlder by remember { mutableStateOf(false) }
+    val firstAnchor = turns.firstOrNull()?.anchor
+    var olderFailed by remember(firstAnchor, ready) { mutableStateOf(false) }
     val state = timeline?.state
     val running = state?.running == true || turns.lastOrNull()?.running == true
-    val expanded = remember { mutableStateMapOf<String, Boolean>().apply { initialExpanded.forEach { put(it, true) } } }
+    val expanded = rememberSaveable(saver = listSaver(
+        save = { it.keys.toList().takeLast(32) },
+        restore = { ids -> mutableStateMapOf<String, Boolean>().apply { ids.forEach { put(it, true) } } },
+    )) { mutableStateMapOf<String, Boolean>().apply { initialExpanded.forEach { put(it, true) } } }
     val now = useTicker(running)
     val scope = rememberCoroutineScope()
-    var detail by remember { mutableStateOf<Pair<List<ToolStep>, Int>?>(null) }
-    var viewing by remember { mutableStateOf<Pair<String, MessagePart>?>(null) }
-    var acting by remember { mutableStateOf<Pair<String, MessagePart>?>(null) }
-    val question: UiRequest? = timeline?.pendingUi?.firstOrNull { it !is UiNotify && it.id !in deferredUi }
+    // Save stable ids, never full turns or tool output. On rotate, resolve against the live timeline.
+    var logTurn by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailTurn by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailStep by rememberSaveable { mutableStateOf<String?>(null) }
+    var messagePart by rememberSaveable { mutableStateOf(MessagePart.User) }
+    var viewing by rememberSaveable { mutableStateOf<String?>(null) }
+    var acting by rememberSaveable { mutableStateOf<String?>(null) }
+    val requests = remember(timeline?.pendingUi) { timeline?.pendingUi.orEmpty().filterNot { it is UiNotify } }
+    LaunchedEffect(requests, timeline != null) { if (timeline != null) questions.retain(requests) }
+    val question = if (canWrite) requests.firstOrNull { it.id !in questions.deferred } else null
     val offset = remember { java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()).toLong() }
     val reviewNow by androidx.compose.runtime.rememberUpdatedState(onReview)
     // One instance for the screen's lifetime: a fresh object per recomposition would defeat skipping on every turn.
     val callbacks = remember {
         TurnCallbacks(
-            onToggle = { id -> expanded[id] = expanded[id] != true },
+            onToggle = { id -> if (expanded[id] == true) expanded.remove(id) else expanded[id] = true },
+            onActivity = { id -> logTurn = id },
             onStep = { turn, step ->
-                val tools = turn.steps.filterIsInstance<ToolStep>()
-                detail = tools to tools.indexOfFirst { it.id == step.id }
+                detailTurn = turn.id
+                detailStep = step.id
             },
             // A file under the answer opens this turn's change to it (review, comment).
             onFile = { turn, path -> reviewNow(ReviewTarget("turn", turn.id, path)) },
-            onOpen = { turn, part -> viewing = turn.id to part },
-            onActions = { turn, part -> acting = turn.id to part },
+            onOpen = { turn, part -> messagePart = part; viewing = turn.id },
+            onActions = { turn, part -> messagePart = part; acting = turn.id },
+            onCanvas = onCanvasReference,
         )
     }
-    // Parse settled markdown off the main thread so items entering the viewport render from cache.
-    LaunchedEffect(turns) {
-        withContext(Dispatchers.Default) { for (t in turns) if (!t.running) MarkdownCache.prewarm(t.answer) }
-    }
-
-    val atBottom by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 } }
-    LaunchedEffect(listState, timeline?.hasOlder) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }.distinctUntilChanged().collect { last ->
-            if (last != null && timeline?.hasOlder == true && last >= turns.size) onLoadOlder()
+    // Only prewarm a small window near the reader. Appending a partial token must not
+    // rescan the entire session or evict frequently-read answers from MarkdownCache.
+    LaunchedEffect(listState, firstAnchor, turns.size, turns.lastOrNull()?.status, slots) {
+        snapshotFlow { slots.index(listState.firstVisibleItemIndex) / 6 }.collectLatest { window ->
+            withContext(Dispatchers.Default) {
+                for (i in (window * 6 - 6).coerceAtLeast(0) until minOf(turns.size, window * 6 + 6)) {
+                    ensureActive()
+                    if (!turns[i].running) MarkdownCache.prewarm(turns[i].answer)
+                }
+            }
         }
     }
+    val atBottom by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 } }
+    fun loadOlder() {
+        if (!ready || loadingOlder || timeline?.hasOlder != true) return
+        loadingOlder = true
+        olderFailed = false
+        scope.launch {
+            try { olderFailed = !onLoadOlder() } finally { loadingOlder = false }
+        }
+    }
+    LaunchedEffect(listState, timeline?.hasOlder, firstAnchor, ready) {
+        if (timeline?.hasOlder != true || !ready) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == "older" } }
+            .collect { if (it && !olderFailed) loadOlder() }
+    }
+    fun jumpToTurn(index: Int) { scope.launch { slots.reveal(index, listState) } }
+    if (outline) ThreadOutline(
+        turns, turns.getOrNull(slots.index(listState.firstVisibleItemIndex))?.id,
+        timeline?.hasOlder == true, loadingOlder, olderFailed, ready, ::loadOlder,
+        onJump = { id -> outline = false; jumpToTurn(turns.indexOfFirst { it.id == id }) },
+        onDismiss = { outline = false },
+    )
 
     val density = LocalDensity.current
     val still = reducedMotion()
-    val panel = remember { Animatable(0f) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-    val panelWidth = minOf(maxWidth * 0.86f, 340.dp)
+    var panelOpen by rememberSaveable { mutableStateOf(false) }
+    val panel = remember { Animatable(if (panelOpen) 1f else 0f) }
+    val panelVisible by remember { derivedStateOf { panel.targetValue > 0f || panel.value > 0.001f } }
+    val panelRequest by androidx.compose.runtime.rememberUpdatedState(onPanelOpened)
+    val panelFocus = androidx.compose.ui.platform.LocalFocusManager.current
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+    // A landscape IME can leave just 108 dp. Keep the editor and controls in the same
+    // composition slot, and reclaim nonessential chrome before measuring the composer.
+    val typing = WindowInsets.ime.getBottom(density) > 0
+    val compactTyping = typing && maxHeight < 196.dp
+    val showContext = maxHeight >= 258.dp
+    val showHeader = !compactTyping && maxHeight >= 128.dp
+    val contextHeight = (maxHeight - if (canWrite) 206.dp else 128.dp).coerceIn(0.dp, maxHeight * .4f)
+    val labelCanvas = maxWidth >= 355.dp && density.fontScale <= 1.25f
+    val panelWidth = minOf(maxWidth - 42.dp, 408.dp).coerceAtLeast(1.dp)
     val panelPx = with(density) { panelWidth.toPx() }
     fun settlePanel(velocity: Float) {
         val target = when {
@@ -875,6 +868,8 @@ fun SessionContent(
             velocity > 700f -> 0f
             else -> if (panel.value > 0.5f) 1f else 0f
         }
+        panelOpen = target == 1f
+        if (panelOpen) panelFocus.clearFocus()
         scope.launch {
             if (still) panel.snapTo(target)
             else panel.animateTo(
@@ -885,78 +880,97 @@ fun SessionContent(
         }
     }
     val dragState = rememberDraggableState { delta -> scope.launch { panel.snapTo((panel.value - delta / panelPx).coerceIn(0f, 1f)) } }
-    LaunchedEffect(panel) {
-        snapshotFlow { panel.value > 0.5f }.distinctUntilChanged().collect { if (it) onPanelOpened() }
-    }
-    BackHandler(enabled = panel.targetValue > 0f || panel.value > 0f) { settlePanel(1000f) }
+    LaunchedEffect(panelOpen, ready) { if (panelOpen && ready) panelRequest() }
+    BackHandler(enabled = panelVisible) { settlePanel(1000f) }
     var todoOpen by rememberSaveable(timeline?.sessionKey) { mutableStateOf(false) }
-    BackHandler(enabled = todoOpen) { todoOpen = false }
+    val todo = state?.todo?.takeIf { it.items.isNotEmpty() }
+    LaunchedEffect(todo == null, question?.id) {
+        if (question != null || timeline != null && todo == null) todoOpen = false
+    }
+    val (statusColor, statusText) = when {
+        !ready -> Pi.c.fg3 to stringResource(R.string.inbox_offline)
+        openFailed -> Pi.c.warn to stringResource(R.string.chat_session_load_failed)
+        timeline == null -> Pi.c.fg3 to stringResource(R.string.chat_session_loading)
+        requests.isNotEmpty() -> Pi.c.warn to stringResource(R.string.status_needs)
+        running -> Pi.c.blue to stringResource(R.string.status_running)
+        turns.lastOrNull()?.error != null -> Pi.c.warn to stringResource(R.string.status_failed)
+        turns.isEmpty() -> Pi.c.fg3 to stringResource(R.string.thread_new)
+        else -> Pi.c.fg3 to stringResource(R.string.status_idle)
+    }
     // Swipe left anywhere (not from the edges: those are system back) pulls the panel in; right closes it.
-    Column(Modifier.fillMaxSize().background(Pi.c.bg).imePadding().draggable(dragState, Orientation.Horizontal, onDragStopped = { v -> settlePanel(v) })) {
-        TopBar(
+    Column(Modifier.fillMaxSize().background(Pi.c.bg).draggable(dragState, Orientation.Horizontal, enabled = question == null, onDragStopped = { v -> settlePanel(v) })) {
+        if (showHeader) TopBar(
             title = title,
             subtitle = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val (color, text) = when {
-                        question != null -> Pi.c.warn to stringResource(R.string.status_needs)
-                        running -> Pi.c.blue to stringResource(R.string.status_running)
-                        else -> Pi.c.fg3 to stringResource(R.string.status_idle)
-                    }
-                    Dot(color, 6.dp)
+                    Dot(statusColor, 6.dp)
                     Spacer(Modifier.width(6.dp))
                     val personaShort = lockedPersona?.substringBefore(" · ")?.takeIf { it.isNotBlank() }
-                    Text(listOfNotNull(project.takeIf { it.isNotEmpty() }, personaShort, text, linkHint).joinToString(" · "), style = Pi.t.meta.copy(color = Pi.c.fg3), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(linkHint ?: statusText, project.takeIf { it.isNotEmpty() }, personaShort).joinToString(" · "),
+                        style = Pi.t.meta, color = if (linkHint != null) Pi.c.fg2 else statusColor,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             },
             onBack = onBack,
             backLabel = stringResource(R.string.back),
+            onTitle = if (turns.isEmpty()) null else ({ outline = true }),
+            titleActionLabel = stringResource(R.string.thread_anchor),
         ) {
             if (onOpenCanvas != null) {
-                IconAction(PiIcons.Board, stringResource(R.string.canvas_open), onOpenCanvas)
+                if (labelCanvas) {
+                    QuietButton(stringResource(R.string.canvas_open), onOpenCanvas, color = Pi.c.blue, icon = PiIcons.Board)
+                } else IconAction(PiIcons.Board, stringResource(R.string.canvas_open), onOpenCanvas, tint = Pi.c.blue)
             }
             IconAction(PiIcons.More, stringResource(R.string.panel_title), { settlePanel(-1000f) })
         }
-        ConnectionBanner(connection, onRetry)
-        if (parentSummary != null && onOpenParent != null) {
-            Row(
-                Modifier.fillMaxWidth().background(Pi.c.surface).clickable(role = Role.Button, onClick = onOpenParent).padding(horizontal = 16.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PiIcon(PiIcons.ChevronLeft, Pi.c.fg3, 13.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    stringResource(R.string.subagent_parent_bar, parentSummary.title.ifEmpty { stringResource(R.string.session_untitled) }),
-                    style = Pi.t.meta.copy(color = Pi.c.fg2),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        if (showContext) Column(Modifier.heightIn(max = contextHeight).verticalScroll(rememberScrollState())) {
+            notice?.let { Banner(it, stringResource(R.string.close), onDismissNotice) }
+            ConnectionBanner(connection, onRetry)
+            incoming()
+            if (openFailed && ready && turns.isNotEmpty()) Banner(stringResource(R.string.thread_partial), stringResource(R.string.conn_retry), onReload)
+            if (parentSummary != null && onOpenParent != null) {
+                Row(
+                    Modifier.fillMaxWidth().background(Pi.c.surface).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onOpenParent).padding(horizontal = 16.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PiIcon(PiIcons.ChevronLeft, Pi.c.fg3, 13.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        stringResource(R.string.subagent_parent_bar, parentSummary.title.ifEmpty { stringResource(R.string.session_untitled) }),
+                        style = Pi.t.meta.copy(color = Pi.c.fg2),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Hairline()
             }
-            Hairline()
-        }
-        if (childSessions.isNotEmpty() && onOpenSubagents != null) {
-            val childRunning = childSessions.count { it.status == "running" }
-            Row(
-                Modifier.fillMaxWidth().background(Pi.c.surface).clickable(role = Role.Button, onClick = onOpenSubagents).padding(horizontal = 16.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (childRunning > 0) Spinner(Pi.c.blue, 12.dp) else PiIcon(PiIcons.Branch, Pi.c.fg3, 13.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    if (childRunning > 0) stringResource(R.string.subagents_running, childSessions.size, childRunning)
-                    else stringResource(R.string.subagents_count, childSessions.size),
-                    style = Pi.t.meta.copy(color = if (childRunning > 0) Pi.c.fg else Pi.c.fg2),
-                    modifier = Modifier.weight(1f),
-                )
-                PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 13.dp)
+            if (childSessions.isNotEmpty() && onOpenSubagents != null) {
+                val childRunning = childSessions.count { it.status == "running" }
+                Row(
+                    Modifier.fillMaxWidth().background(Pi.c.surface).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onOpenSubagents).padding(horizontal = 16.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (childRunning > 0) Spinner(Pi.c.blue, 12.dp) else PiIcon(PiIcons.Branch, Pi.c.fg3, 13.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (childRunning > 0) stringResource(R.string.subagents_running, childSessions.size, childRunning)
+                        else stringResource(R.string.subagents_count, childSessions.size),
+                        style = Pi.t.meta.copy(color = if (childRunning > 0) Pi.c.fg else Pi.c.fg2),
+                        modifier = Modifier.weight(1f),
+                    )
+                    PiIcon(PiIcons.ChevronRight, Pi.c.fg3, 13.dp)
+                }
+                Hairline()
             }
-            Hairline()
+            if (!canWrite) Banner(stringResource(R.string.readonly))
         }
-        notice?.let { Banner(it) }
-        if (!canWrite) Banner(stringResource(R.string.readonly))
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (turns.isEmpty() && pendingText == null && question == null) {
+                ThreadStart(ready, timeline != null, openFailed && ready, canWrite, running, onReload, onOpenCanvas, onFiles)
+            }
             val reversed = remember(turns) { turns.asReversed() }
-            LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(28.dp)) {
+            if (turns.isNotEmpty() || pendingText != null) LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(28.dp)) {
                 item("pad-bottom") { Spacer(Modifier.height(4.dp)) }
                 pendingText?.let { text -> item("pending-send", contentType = "pending") { PendingBubble(text) } }
                 itemsIndexed(reversed, key = { _, t -> t.id }, contentType = { _, t -> if (t.running) "live" else "turn" }) { ri, t ->
@@ -968,50 +982,60 @@ fun SessionContent(
                 }
                 if (timeline?.hasOlder == true) {
                     item("older") {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QuietButton(stringResource(R.string.older), onLoadOlder, color = Pi.c.fg3) }
+                        OlderTurns(loadingOlder, olderFailed, ready, ::loadOlder)
                     }
                 }
                 item("pad-top") { Spacer(Modifier.height(12.dp)) }
             }
 
-            // Key scrubber marks on turn boundaries & prompt identity (NOT `turns`), avoiding 60fps regex scans during streaming!
-            val marks = remember(turns.size, turns.firstOrNull()?.id, turns.lastOrNull()?.id, turns.lastOrNull()?.user?.text) {
-                turns.mapIndexedNotNull { i, t -> t.user.text.takeIf { it.isNotBlank() }?.let { ScrubMark(i, it.replace(Regex("\\s+"), " ").take(80), t.startedAt) } }
+            val marks = remember(turns.size, firstAnchor, turns.lastOrNull()?.id, turns.lastOrNull()?.user?.text) {
+                turns.mapIndexedNotNull { i, t ->
+                    t.user.text.takeIf { it.isNotBlank() }?.let { ScrubMark(i,
+                        dev.pi.remote.app.ui.inbox.compactPreview(threadPrompt(it)).take(80), t.startedAt) }
+                }
             }
-            val active by remember(marks) {
+            val active by remember(marks, slots, listState) {
                 derivedStateOf {
-                    val bottomTurn = turns.size - 1 - (listState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+                    val bottomTurn = slots.index(listState.firstVisibleItemIndex)
                     marks.indexOfLast { it.turnIndex <= bottomTurn }.coerceAtLeast(0)
                 }
             }
-            ScrubberRail(marks, active, onJump = { turnIndex ->
-                // Instant while dragging: the list follows the finger mark by mark.
-                scope.launch { listState.scrollToItem(turns.size - turnIndex) }
-            }, modifier = Modifier.align(Alignment.CenterEnd).padding(vertical = 12.dp))
-
-            if (question == null) state?.todo?.let { TodoList(it, todoOpen, Modifier.align(Alignment.BottomCenter)) }
+            ScrubberRail(marks, active, onJump = ::jumpToTurn,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(vertical = 12.dp))
 
             if (!atBottom && turns.isNotEmpty() && !todoOpen) {
                 Box(
-                    Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 14.dp).size(36.dp).clip(CircleShape).background(Pi.c.bg).border(1.dp, Pi.c.line, CircleShape)
-                        .clickable(role = Role.Button) { scope.launch { listState.animateScrollToItem(0) } },
+                    Modifier.align(Alignment.BottomEnd).padding(end = 18.dp, bottom = 10.dp).size(48.dp).clip(CircleShape).background(Pi.c.bg).border(1.dp, Pi.c.line, CircleShape)
+                        .clickable(role = Role.Button) { scope.launch { if (still || listState.firstVisibleItemIndex > 8) listState.scrollToItem(0) else listState.animateScrollToItem(0) } },
                     contentAlignment = Alignment.Center,
                 ) { PiIcon(PiIcons.ArrowDown, Pi.c.fg2, 16.dp, contentDescription = stringResource(R.string.jump_latest)) }
             }
         }
 
-        if (question == null) state?.todo?.let { TodoTray(it, todoOpen) { todoOpen = !todoOpen } }
+        if (question == null && todo != null) {
+            if (showContext) TodoTray(todo) { panelFocus.clearFocus(); todoOpen = true }
+            if (todoOpen) TodoList(todo, onDismiss = { todoOpen = false })
+        }
         if (question != null) {
-            QuestionCard(question, enabled = canWrite && connection is HostConnection.State.Ready, onAnswer = onAnswer, onSkip = { onSkip(question.id) }, onDesktop = { onDefer(question.id) })
-        } else {
+            androidx.compose.runtime.key(question.id) {
+                QuestionCard(
+                    question, questions.draft(question), enabled = ready && questions.busy == null,
+                    busy = questions.busy == question.id, error = questions.error?.takeIf { it.first == question.id }?.second,
+                    onAnswer = onAnswer, onSkip = { onSkip(question.id) }, onLater = { questions.later(question.id) },
+                )
+            }
+        } else if (canWrite) {
+            if (showContext && requests.isNotEmpty()) {
+                Banner(stringResource(R.string.thread_pending, requests.size), stringResource(R.string.thread_answer), questions::resume)
+            }
             Composer(
                 text = draft,
                 onText = onDraft,
                 running = running,
-                enabled = canWrite && connection is HostConnection.State.Ready,
-                editable = canWrite,
-                modelLabel = state?.model?.substringAfter('/')?.ifEmpty { null } ?: stringResource(R.string.model),
-                thinkingLabel = thinkingLabel(state?.thinking),
+                enabled = canWrite && ready && questions.busy == null && !savingSettings && !changingHistory,
+                editable = canWrite && questions.busy == null && !changingHistory,
+                modelLabel = (selectedModel ?: state?.model)?.substringAfter('/')?.ifEmpty { null } ?: stringResource(R.string.model),
+                thinkingLabel = thinkingLabel(selectedThinking ?: state?.thinking),
                 onThinking = onThinkingSheet,
                 toolsOn = toolsOn,
                 queue = state?.queue,
@@ -1039,62 +1063,86 @@ fun SessionContent(
                 outbox = outbox,
                 onEditOutbox = onEditOutbox,
                 onCancelOutbox = onCancelOutbox,
-                canQueueOffline = !running,
+                onRetryOutbox = onRetryOutbox,
+                sendingId = sendingId,
+                canQueueOffline = !ready && !running,
             )
         }
     }
 
 
-    val (statusColor, statusText) = when {
-        question != null -> Pi.c.warn to stringResource(R.string.status_needs)
-        running -> Pi.c.blue to stringResource(R.string.status_running)
-        else -> Pi.c.fg3 to stringResource(R.string.status_idle)
+    if (panelVisible) {
+        val facts = remember(title, projectPath, project, statusText, statusColor, timeline, toolsOn, lockedPersona, selectedModel, selectedThinking) {
+            sessionFacts(title, projectPath.ifEmpty { project }, statusText, statusColor, timeline, toolsOn, lockedPersona)
+                .copy(model = selectedModel ?: state?.model, thinking = selectedThinking ?: state?.thinking)
+        }
+        SessionPanel(
+            progress = { panel.value },
+            width = panelWidth,
+            facts = facts,
+            connected = ready,
+            statsFailed = statsFailed,
+            refresh = onPanelOpened,
+            onCanvas = onOpenCanvas,
+            onFiles = onFiles,
+            stats = stats,
+            usage = usage,
+            onOpenUsage = onOpenUsage,
+            statsLoading = statsLoading,
+            onClose = { settlePanel(1000f) },
+            changes = changes,
+            branchCount = branchCount,
+            activeSessions = activeSessions,
+            onSwitchSession = onSwitchSession,
+            onBranches = {
+                settlePanel(1000f)
+                onBranches()
+            },
+            onChanges = {
+                settlePanel(1000f)
+                onReview(ReviewTarget("git", turns.lastOrNull()?.id))
+            },
+            modifier = Modifier.draggable(dragState, Orientation.Horizontal, onDragStopped = { v -> settlePanel(v) }),
+        )
     }
-    SessionPanel(
-        progress = { panel.value },
-        width = panelWidth,
-        facts = sessionFacts(title, projectPath.ifEmpty { project }, statusText, statusColor, timeline, toolsOn, lockedPersona),
-        stats = stats,
-        usage = usage,
-        onOpenUsage = onOpenUsage,
-        statsLoading = statsLoading,
-        onClose = { settlePanel(1000f) },
-        changes = changes,
-        branchCount = branchCount,
-        activeSessions = activeSessions,
-        onSwitchSession = onSwitchSession,
-        onBranches = {
-            settlePanel(1000f)
-            onBranches()
-        },
-        onChanges = {
-            settlePanel(1000f)
-            onReview(ReviewTarget("git", turns.lastOrNull()?.id))
-        },
-        modifier = Modifier.draggable(dragState, Orientation.Horizontal, onDragStopped = { v -> settlePanel(v) }),
-    )
     }
 
-    acting?.let { (id, part) ->
+    val part = messagePart
+    acting?.let { id ->
         turns.firstOrNull { it.id == id }?.let { t ->
             MessageActionsSheet(
                 t, part, canEdit = canWrite,
                 onFullscreen = {
                     acting = null
-                    viewing = id to part
+                    viewing = id
                 },
-                onEdit = { text -> onDraft(TextFieldValue(PromptAttachments.split(text).first).let { it.copy(selection = androidx.compose.ui.text.TextRange(it.text.length)) }) },
+                onEdit = { text ->
+                    val merged = restoreBeforeDraft(listOf(text), draft.text)
+                    onDraft(TextFieldValue(merged, androidx.compose.ui.text.TextRange(merged.length)))
+                },
                 onDismiss = { acting = null },
                 // Saved turns only, and never under a running agent.
-                rewindLater = turns.indexOf(t).takeIf { canWrite && !running && !t.anchor.startsWith("live:") }?.let { turns.size - 1 - it },
+                rewindLater = turns.indexOf(t).takeIf { canWrite && ready && !running && !changingHistory && !t.anchor.startsWith("live:") }?.let { turns.size - 1 - it },
                 onRewind = { onRewind(t.anchor) },
-                onFork = if (part == MessagePart.User && canWrite && !running && !t.anchor.startsWith("live:")) ({ onFork(t.anchor) }) else null,
+                onFork = if (part == MessagePart.User && canWrite && ready && !running && !changingHistory && !t.anchor.startsWith("live:")) ({ onFork(t.anchor) }) else null,
             )
-        } ?: run { acting = null }
+        } ?: LaunchedEffect(timeline != null, id) { if (timeline != null) acting = null }
     }
-    viewing?.let { (id, part) ->
-        turns.firstOrNull { it.id == id }?.let { t -> MessageViewer(t, part, mermaid, onDismiss = { viewing = null }) } ?: run { viewing = null }
+    viewing?.let { id ->
+        turns.firstOrNull { it.id == id }?.let { t ->
+            MessageViewer(t, part, mermaid, onDismiss = { viewing = null }, onCanvas = onCanvasReference)
+        } ?: LaunchedEffect(timeline != null, id) { if (timeline != null) viewing = null }
     }
-
-    detail?.let { (steps, start) -> StepDetailSheet(steps, start, loadDetail, onDismiss = { detail = null }) }
+    logTurn?.let { id ->
+        turns.firstOrNull { it.id == id }?.let { ActivityLog(it, ready, loadDetail) { logTurn = null } }
+            ?: LaunchedEffect(timeline != null, id) { if (timeline != null) logTurn = null }
+    }
+    detailTurn?.let { id ->
+        val source = turns.firstOrNull { it.id == id }?.steps
+        val steps = remember(source) { source.orEmpty().filterIsInstance<ToolStep>() }
+        val start = steps.indexOfFirst { it.id == detailStep }
+        if (start >= 0) {
+            ToolDetails(steps, start, ready, loadDetail, onDismiss = { detailTurn = null }, onSelect = { detailStep = it.id })
+        } else LaunchedEffect(timeline != null, id) { if (timeline != null) detailTurn = null }
+    }
 }

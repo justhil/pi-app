@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
 /** One composer attachment. Uploads start as soon as it is added, so sending rarely waits. */
 data class Attachment(
     val id: String = UUID.randomUUID().toString(),
-    val uri: Uri,
+    val uri: Uri?,
     val name: String,
     val isImage: Boolean,
     val thumb: ImageBitmap? = null,
@@ -29,8 +29,15 @@ data class Attachment(
     /** Host path once uploaded; this is what the prompt references. */
     val path: String? = null,
     val error: String? = null,
+    val tooLarge: Boolean = false,
 ) {
     enum class Status { Uploading, Ready, Failed }
+
+    val source: ImageSource? get() = if (!isImage) null
+        else path?.let { ImageSource.Remote(it) } ?: uri?.let { ImageSource.Local(it) }
+
+    fun stored(): DraftFile? = if (status == Status.Ready && !path.isNullOrEmpty())
+        DraftFile(id, name, isImage, path) else null
 }
 
 class AttachmentTooLarge(val name: String) : Exception("too large")
@@ -89,6 +96,10 @@ object AttachmentPrep {
                     bmp.compress(Bitmap.CompressFormat.JPEG, q, out)
                     "jpg" to "image/jpeg"
                 }
+                if (out.size() > MAX_BYTES) {
+                    bmp.recycle()
+                    throw AttachmentTooLarge(name)
+                }
                 val thumb = thumbnail(bmp)
                 bmp.recycle()
                 return PreparedAttachment(name.substringBeforeLast('.', name) + ".$ext", outMime, out.toByteArray(), thumb)
@@ -106,6 +117,7 @@ object AttachmentPrep {
             buf.toByteArray()
         } ?: error("cannot read $name")
         val thumb = if (mime.startsWith("image/")) runCatching { decode(context, uri, THUMB_EDGE).asImageBitmap() }.getOrNull() else null
+        require(bytes.isNotEmpty())
         return PreparedAttachment(name, mime, bytes, thumb)
     }
 
@@ -128,44 +140,16 @@ object AttachmentPrep {
     }
 }
 
-/** Content shared into the app from another app's share sheet, waiting for a session. */
-data class SharedContent(val text: String, val uris: List<Uri>)
-
-object ShareIntake {
-    /**
-     * Copy shared streams into our cache right away: the sender's uri grant only lives as long as
-     * the receiving activity, and the user may pick a session much later.
-     */
-    fun read(context: Context, intent: android.content.Intent): SharedContent? {
-        if (intent.action != android.content.Intent.ACTION_SEND && intent.action != android.content.Intent.ACTION_SEND_MULTIPLE) return null
-        val text = listOfNotNull(intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT), intent.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT)?.toString())
-            .filter { it.isNotBlank() }.distinct().joinToString("\n")
-        @Suppress("DEPRECATION")
-        val streams: List<Uri> = if (intent.action == android.content.Intent.ACTION_SEND_MULTIPLE) {
-            intent.getParcelableArrayListExtra<Uri>(android.content.Intent.EXTRA_STREAM).orEmpty()
-        } else {
-            listOfNotNull(intent.getParcelableExtra(android.content.Intent.EXTRA_STREAM))
-        }
-        val dir = File(context.cacheDir, "shared").apply { mkdirs() }
-        dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 24 * 3600_000L }?.forEach { it.delete() }
-        val copied = streams.take(9).mapNotNull { uri ->
-            runCatching {
-                val name = AttachmentPrep.displayName(context, uri).replace(Regex("[\\\\/]"), "_")
-                val out = File(dir, "${UUID.randomUUID().toString().take(8)}-$name")
-                context.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } } ?: return@runCatching null
-                FileProvider.getUriForFile(context, "${context.packageName}.files", out)
-            }.getOrNull()
-        }
-        return if (text.isBlank() && copied.isEmpty()) null else SharedContent(text, copied)
-    }
-}
-
 /**
  * Attachment references inside a prompt: host paths under the desktop's clipboard-image dir
  * (`pi-clipboard-…`), from this phone or pasted on the desktop. Used to show them as chips.
  */
 object PromptAttachments {
-    private val pathRe = Regex("""(?:"[^"\n]*pi-clipboard-[^"\n]*"|\S*pi-clipboard-\S+)""")
+    // A marker mentioned in prose, a URL or a code example is not a desktop attachment.
+    // Only start matching at a token boundary, so a long unbroken draft stays linear.
+    private val pathRe = Regex("""(?<!\S)(?:"(?:[a-zA-Z]:|[\\/])[^"\n]*[\\/]pi-clipboard-[^"\\/\n]+"|(?:[a-zA-Z]:|[\\/])[^\s"]*[\\/]pi-clipboard-[^"\\/\s]+)(?=\s|$)""")
+    private val desktopImage = Regex("""^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.""")
+    private val uploaded = Regex("""^[0-9a-f]{8}-(.+)$""")
     private val imageExt = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif")
 
     data class Ref(val name: String, val isImage: Boolean, val path: String = "")
@@ -175,10 +159,11 @@ object PromptAttachments {
         val refs = pathRe.findAll(text).map { m ->
             val base = m.value.trim('"').substringAfterLast('/').substringAfterLast('\\').removePrefix("pi-clipboard-")
             // Phone uploads: "<8 hex>-<original name>"; desktop pastes: "<uuid>.<ext>".
-            val desktopPaste = Regex("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.").containsMatchIn(base)
-            val name = if (desktopPaste) "image.${base.substringAfterLast('.')}" else Regex("^[0-9a-f]{8}-(.+)$").find(base)?.groupValues?.get(1) ?: base
+            val name = if (desktopImage.containsMatchIn(base)) "image.${base.substringAfterLast('.')}"
+                else uploaded.matchEntire(base)?.groupValues?.get(1) ?: base
             Ref(name, name.substringAfterLast('.', "").lowercase() in imageExt, m.value.trim('"'))
         }.toList()
+        if (refs.isEmpty()) return text to refs
         return pathRe.replace(text, "").replace(Regex("[ \\t]+\n"), "\n").trim() to refs
     }
 

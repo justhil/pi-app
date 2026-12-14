@@ -4,132 +4,145 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Bundle
+import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
 import dev.pi.remote.R
-import dev.pi.remote.app.data.HostStore
+import dev.pi.remote.app.PiRemoteApp
+import dev.pi.remote.app.data.ActivityRow
+import dev.pi.remote.app.data.ActivitySummary
+import dev.pi.remote.app.data.AppLocale
 import dev.pi.remote.app.data.RunNotifier
-import dev.pi.remote.app.data.TimelineCache
-import java.io.File
+import dev.pi.remote.app.ui.verbResource
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-/**
- * Native home-screen widget (zero extra dependency): shows active computer, live/waiting session
- * rows (tap to open that exact session), and 30-day usage/cache-hit summary from local cache.
- */
+/** Uses the same snapshot as the inbox, including unsaved activity and child questions.
+ * Updates do not bring up a socket, reload the cache or touch the main thread. */
 class PiRemoteWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        for (id in appWidgetIds) render(context, appWidgetManager, id)
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) = refresh(context)
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle,
+    ) = refresh(context)
+
+    private fun refresh(context: Context) {
+        val pending = goAsync()
+        val app = context.applicationContext as PiRemoteApp
+        app.graph.scope.launch {
+            try {
+                refreshAll(app)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
     companion object {
-        fun refreshAll(context: Context) {
-            val mgr = AppWidgetManager.getInstance(context) ?: return
-            val ids = mgr.getAppWidgetIds(ComponentName(context, PiRemoteWidget::class.java))
-            if (ids.isEmpty()) return
-            for (id in ids) render(context, mgr, id)
-        }
-
-        private fun render(context: Context, mgr: AppWidgetManager, widgetId: Int) {
-            val views = RemoteViews(context.packageName, R.layout.pi_widget)
-            val hostStore = HostStore(File(context.filesDir, "hosts"))
-            val host = hostStore.activeHostId?.let { id -> hostStore.hosts.firstOrNull { it.hostId == id } } ?: hostStore.hosts.firstOrNull()
-            val cache = TimelineCache(File(context.filesDir, "remote-cache"))
-
-            views.setOnClickPendingIntent(R.id.widget_root, RunNotifier.openIntent(context, host?.hostId, null))
-
-            if (host == null) {
-                views.setTextViewText(R.id.widget_host, context.getString(R.string.app_name))
-                views.setTextViewText(R.id.widget_badge, context.getString(R.string.widget_unpaired))
-                views.setViewVisibility(R.id.widget_row1, View.GONE)
-                views.setViewVisibility(R.id.widget_row2, View.GONE)
-                views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
-                views.setTextViewText(R.id.widget_empty, context.getString(R.string.hosts_title))
-                views.setTextViewText(R.id.widget_footer, "")
-                mgr.updateAppWidget(widgetId, views)
-                return
-            }
-
-            val inbox = cache.loadInbox(host.hostId).filter { it.parentSessionKey == null }
-            val meta = cache.loadMeta(host.hostId)
-            val needs = inbox.count { it.status == "needsInput" || it.status == "failed" }
-            val running = inbox.count { it.status == "running" }
-            views.setTextViewText(R.id.widget_host, host.hostName.ifBlank { "pi" })
-            val badge = when {
-                needs > 0 -> "${context.getString(R.string.inbox_needs)} · $needs"
-                running > 0 -> "${context.getString(R.string.inbox_running)} · $running"
-                else -> context.getString(R.string.status_idle)
-            }
-            views.setTextViewText(R.id.widget_badge, badge)
-
-            val prioritized = inbox.sortedWith(
-                compareBy<dev.pi.remote.protocol.SessionSummary> {
-                    when (it.status) {
-                        "needsInput" -> 0
-                        "failed" -> 1
-                        "running" -> 2
-                        else -> 3
+        // Coalesce broadcasts and repository updates without allowing an older render to finish last.
+        private val renderLock = Mutex()
+        internal suspend fun refreshAll(context: Context) = renderLock.withLock {
+            runCatching {
+                val app = context.applicationContext as PiRemoteApp
+                val manager = AppWidgetManager.getInstance(app) ?: return@withLock
+                val ids = manager.getAppWidgetIds(ComponentName(app, PiRemoteWidget::class.java))
+                if (ids.isEmpty()) return@withLock
+                val c = AppLocale.wrap(app)
+                val summary = app.graph.repository.activitySummary(app.graph.prefs.outsideNames.value)
+                // Header and each additional row get at least 48dp. Font scaling can raise that floor.
+                val rowHeight = (c.resources.configuration.fontScale * 40).toInt().coerceIn(48, 80)
+                fun render(n: Int) = layout(c, summary, n)
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val variants = (0..3).associate { n ->
+                        val height = if (n == 0) 48 else 8 + rowHeight * (n + 1).coerceAtMost(3) + if (n == 3) 24 else 0
+                        SizeF(132f, height.toFloat()) to render(n)
                     }
-                }.thenByDescending { it.updatedAt },
-            ).take(2)
-
-            if (prioritized.isEmpty()) {
-                views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
-                views.setTextViewText(R.id.widget_empty, context.getString(R.string.inbox_empty))
-                views.setViewVisibility(R.id.widget_row1, View.GONE)
-                views.setViewVisibility(R.id.widget_row2, View.GONE)
-            } else {
-                views.setViewVisibility(R.id.widget_empty, View.GONE)
-                bindRow(context, views, host.hostId, prioritized.getOrNull(0), R.id.widget_row1, R.id.widget_row1_dot, R.id.widget_row1_title, R.id.widget_row1_sub)
-                bindRow(context, views, host.hostId, prioritized.getOrNull(1), R.id.widget_row2, R.id.widget_row2_dot, R.id.widget_row2_title, R.id.widget_row2_sub)
-            }
-
-            val u = meta.usage30d
-            val footer = if (u != null && u.calls > 0) {
-                val hit = u.cacheHitRate?.let { " · ${context.getString(R.string.cache)} ${(it * 100).toInt()}%" }.orEmpty()
-                "30d · $${"%.2f".format(u.cost)}$hit · ${u.calls} calls"
-            } else {
-                context.getString(R.string.widget_tap_open)
-            }
-            views.setTextViewText(R.id.widget_footer, footer)
-            mgr.updateAppWidget(widgetId, views)
+                    manager.updateAppWidget(ids, RemoteViews(variants))
+                } else {
+                    val landscape = c.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                    val key = if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT
+                    ids.forEach { id ->
+                        val height = manager.getAppWidgetOptions(id).getInt(key, 110) - 8
+                        val rows = if (height >= rowHeight * 3 + 24) 3 else (height / rowHeight - 1).coerceIn(0, 2)
+                        manager.updateAppWidget(id, render(rows))
+                    }
+                }
+            }.onFailure { android.util.Log.w("PiRemote", "Widget refresh failed", it) }
+            Unit
         }
 
-        private fun bindRow(
-            context: Context,
-            views: RemoteViews,
-            hostId: String,
-            s: dev.pi.remote.protocol.SessionSummary?,
-            rowId: Int,
-            dotId: Int,
-            titleId: Int,
-            subId: Int,
-        ) {
-            if (s == null) {
-                views.setViewVisibility(rowId, View.GONE)
-                return
+        private fun layout(c: Context, s: ActivitySummary, size: Int): RemoteViews {
+            val views = RemoteViews(c.packageName, R.layout.pi_widget)
+            fun show(id: Int, on: Boolean) = views.setViewVisibility(id, if (on) View.VISIBLE else View.GONE)
+            fun text(id: Int, text: String) = views.setTextViewText(id, text)
+            views.setOnClickPendingIntent(R.id.widget_root, RunNotifier.openIntent(c, s.hostId, null))
+            views.setOnClickPendingIntent(R.id.widget_canvas, RunNotifier.openIntent(c, s.hostId, null, canvas = true))
+            show(R.id.widget_canvas, s.paired)
+            text(R.id.widget_board_label, c.getString(R.string.workspace_name))
+            views.setContentDescription(R.id.widget_canvas, c.getString(R.string.chat_open_canvas))
+            text(R.id.widget_host, s.computer.ifEmpty { c.getString(R.string.app_name) })
+            text(R.id.widget_badge, when {
+                !s.paired -> c.getString(R.string.widget_unpaired)
+                !s.ready -> c.getString(R.string.outside_cached)
+                s.needs > 0 -> c.getString(R.string.inbox_sub_needs, s.needs)
+                s.running > 0 -> c.getString(R.string.outside_tasks, s.running)
+                s.unread > 0 -> c.getString(R.string.inbox_sub_unread, s.unread)
+                else -> c.getString(R.string.hosts_connected)
+            })
+            show(R.id.widget_empty, s.rows.isEmpty() && size > 0)
+            text(R.id.widget_empty, c.getString(when {
+                !s.paired -> R.string.hosts_title
+                !s.ready -> R.string.inbox_empty_offline
+                else -> R.string.inbox_empty
+            }))
+
+            fun row(index: Int, root: Int, dot: Int, title: Int, sub: Int) {
+                val item = s.rows.getOrNull(index)
+                show(root, index < size && item != null)
+                if (item == null || index >= size) return
+                val (glyph, tint) = when (item.status) {
+                    "needsInput" -> "?" to R.color.widget_warn
+                    "failed" -> "!" to R.color.widget_bad
+                    "running" -> "◉" to R.color.widget_blue
+                    else -> if (item.unread) "●" to R.color.widget_blue else "○" to R.color.widget_idle
+                }
+                text(dot, glyph)
+                views.setTextColor(dot, c.getColor(tint))
+                val label = item.title.ifEmpty { c.getString(R.string.outside_task, index + 1) }
+                val details = details(c, item)
+                text(title, label)
+                text(sub, details)
+                views.setContentDescription(root, "$label, $details")
+                views.setOnClickPendingIntent(root, RunNotifier.openIntent(c, s.hostId, item.sessionKey))
             }
-            views.setViewVisibility(rowId, View.VISIBLE)
-            val dot = when (s.status) {
-                "needsInput" -> "●"
-                "failed" -> "!"
-                "running" -> "◐"
-                else -> "·"
+            row(0, R.id.widget_row1, R.id.widget_row1_dot, R.id.widget_row1_title, R.id.widget_row1_sub)
+            row(1, R.id.widget_row2, R.id.widget_row2_dot, R.id.widget_row2_title, R.id.widget_row2_sub)
+            show(R.id.widget_footer, size == 3 && s.calls > 0)
+            if (size == 3 && s.calls > 0) {
+                val usage = listOfNotNull(
+                    c.getString(R.string.usage_range_30d),
+                    s.cost?.let { "$" + "%.2f".format(it) },
+                    s.hit?.let { c.getString(R.string.outside_hit, (it * 100).toInt()) },
+                    c.getString(R.string.outside_calls, s.calls),
+                ).joinToString("  ·  ")
+                text(R.id.widget_footer, usage)
             }
-            val color = when (s.status) {
-                "needsInput" -> 0xFFD97706.toInt()
-                "failed" -> 0xFFDC2626.toInt()
-                "running" -> 0xFF2563EB.toInt()
-                else -> 0xFF737373.toInt()
-            }
-            views.setTextViewText(dotId, dot)
-            views.setTextColor(dotId, color)
-            views.setTextViewText(titleId, s.title.ifBlank { context.getString(R.string.session_untitled) })
-            val detail = when (s.status) {
-                "running" -> s.live?.takeIf { it.isNotBlank() } ?: context.getString(R.string.status_running)
-                else -> s.preview?.takeIf { it.isNotBlank() } ?: s.projectId.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
-            }
-            views.setTextViewText(subId, detail)
-            views.setOnClickPendingIntent(rowId, RunNotifier.openIntent(context, hostId, s.sessionKey))
+            return views
         }
+
+        private fun details(c: Context, row: ActivityRow) = listOfNotNull(
+            c.getString(when (row.status) {
+                "needsInput" -> R.string.status_needs
+                "failed" -> R.string.status_failed
+                "running" -> R.string.status_running
+                else -> if (row.unread) R.string.inbox_filter_unread else R.string.status_idle
+            }),
+            row.step?.let { c.getString(verbResource(it)) },
+            row.project.takeIf { it.isNotEmpty() },
+        ).joinToString("  ·  ")
     }
 }

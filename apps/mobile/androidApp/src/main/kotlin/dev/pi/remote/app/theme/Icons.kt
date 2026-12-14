@@ -92,7 +92,11 @@ object PiIcons {
     val EyeOff get() = icon("eye-off", paths = arrayOf("M9.88 9.88a3 3 0 1 0 4.24 4.24", "M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68", "M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61", "m2 2 20 20"))
     val Shapes get() = icon("shapes", paths = arrayOf("M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z", "M3 14h7v7H3z", circle(17.5f, 17.5f, 3.5f)))
     val Pointer get() = icon("mouse-pointer-2", paths = arrayOf("M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"))
-    val Note get() = icon("sticky-note", paths = arrayOf("M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z", "M15 3v4a2 2 0 0 0 2 2h4"))
+    val Note get() = icon("sticky-note", paths = arrayOf("M14 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9Z", "M14 21v-5a2 2 0 0 1 2-2h5", "M7 8h10M7 12h4"))
+    val Wrap get() = icon("wrap-line", paths = arrayOf("M3 5h18", "M3 11h14a3.5 3.5 0 0 1 0 7h-4", "m15 15-3 3 3 3", "M3 18h4"))
+    val Lines get() = icon("straight-lines", paths = arrayOf("M3 5h16", "M3 12h18", "M3 19h12"))
+    val Refresh get() = icon("reload", paths = arrayOf("M20.5 10a8.6 8.6 0 1 0-.7 6", "M21 4v6h-6"))
+    val Comment get() = icon("comment", paths = arrayOf("M3 17V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-6 3z", "M8 8h8", "M8 13h5"))
     val Sliders get() = icon("sliders-horizontal", paths = arrayOf("M21 4h-7", "M10 4H3", "M21 12h-9", "M8 12H3", "M21 20h-5", "M12 20H3", "M14 2v4", "M8 10v4", "M16 18v4"))
 }
 

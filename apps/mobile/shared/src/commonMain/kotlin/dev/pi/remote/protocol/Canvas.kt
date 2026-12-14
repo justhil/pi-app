@@ -102,6 +102,7 @@ data class CanvasSummary(
     val activePeerCount: Int,
     val updatedAt: Long,
     val filePath: String? = null,
+    val version: Int? = null,
 )
 
 @Serializable
@@ -121,6 +122,7 @@ data class CanvasBoardSnapshot(
     val expandedNodeId: String? = null,
     val filePath: String? = null,
     val updatedAt: Long,
+    val version: Int? = null,
 )
 
 @Serializable
@@ -202,6 +204,7 @@ data class CanvasCreateParams(
     val nodes: List<CanvasNodeWire>? = null,
     val pages: List<CanvasPageFrame>? = null,
     val strokes: List<CanvasStroke>? = null,
+    val watch: Boolean? = null,
 )
 
 @Serializable

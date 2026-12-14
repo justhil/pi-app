@@ -1,8 +1,6 @@
 package dev.pi.remote.app.ui
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -37,7 +35,7 @@ class PiUriHandler(private val context: Context) : UriHandler {
                 // fall through to copy
             }
         }
-        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("link", trimmed))
+        if (!context.copyText(trimmed, confirmation = false)) return
         Toast.makeText(context, context.getString(R.string.link_copied, trimmed.take(80)), Toast.LENGTH_SHORT).show()
     }
 }

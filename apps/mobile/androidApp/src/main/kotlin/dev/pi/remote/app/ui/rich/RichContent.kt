@@ -8,17 +8,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -46,11 +50,14 @@ import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.ast.getTextInNode
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.parseMarkdown
+import dev.pi.remote.app.ui.copyText
 import dev.pi.remote.R
 import dev.pi.remote.app.theme.Pi
 import dev.pi.remote.app.theme.PiIcons
 import dev.pi.remote.app.theme.Tokens
 import dev.pi.remote.app.ui.IconAction
+import dev.pi.remote.app.ui.QuietButton
+import dev.pi.remote.app.ui.session.CodePreview
 import dev.pi.remote.app.ui.piui.PiUiBlock
 import dev.pi.remote.text.RichText
 import dev.pi.remote.text.Segment
@@ -106,9 +113,28 @@ private val mathMarkRe = Regex("^`$MATH_MARK(\\d+)$MATH_MARK`$")
  * thread by the session screen) keeps scrolling smooth.
  */
 object MarkdownCache {
-    private val cache = android.util.LruCache<String, ParsedMarkdown>(256)
+    // A fixed entry count retained hundreds of very long reports. Charge by input length
+    // with a minimum cost to keep the small-message working set bounded as well.
+    private val budget = (Runtime.getRuntime().maxMemory() / 192).coerceIn(512L * 1024, 2L * 1024 * 1024).toInt()
+    private val cache = object : android.util.LruCache<String, ParsedMarkdown>(budget) {
+        override fun sizeOf(key: String, value: ParsedMarkdown) = maxOf(budget / 256, key.length)
+    }
+    private var host: String? = null
+    @Volatile private var generation = 0
+
+    @Synchronized fun useHost(id: String?) {
+        if (host == id) return
+        host = id
+        clear()
+    }
+
+    @Synchronized fun clear() {
+        generation++
+        cache.evictAll()
+    }
 
     fun parsed(text: String): ParsedMarkdown {
+        val snapshot = generation
         cache.get(text)?.let { return it }
         val maths = ArrayList<String>()
         val source = MathText.inlinePieces(text).joinToString("") { p ->
@@ -117,13 +143,17 @@ object MarkdownCache {
                 is MathText.Piece.Math -> mathMark(maths.size).also { maths += p.tex }
             }
         }
-        return ParsedMarkdown(parseMarkdown(source), maths).also { cache.put(text, it) }
+        return ParsedMarkdown(parseMarkdown(source), maths).also { result ->
+            if (text.length <= budget / 3) synchronized(this) {
+                if (generation == snapshot) cache.put(text, result)
+            }
+        }
     }
 
     /** Parse every settled markdown segment of an answer (call from a background dispatcher). */
     fun prewarm(answer: String) {
         if (answer.isBlank()) return
-        for (s in RichText.segments(answer, false)) if (s is Segment.Markdown) parsed(s.text)
+        for (s in RichText.segments(answer, false)) if (s is Segment.Markdown && s.text.length <= budget / 3) parsed(s.text)
     }
 }
 
@@ -197,20 +227,57 @@ fun MarkdownText(text: String) {
     )
 }
 
-@Composable
-fun CodeBlock(language: String, code: String) {
-    val clipboard = LocalClipboardManager.current
-    val tokens = Pi.c
-    val highlighted = remember(code, language, tokens) { highlight(code, language, tokens) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Pi.c.code)) {
-        Row(Modifier.fillMaxWidth().height(34.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(language.ifEmpty { "text" }, style = Pi.t.meta.copy(color = Pi.c.fg3, fontFamily = FontFamily.Monospace), modifier = Modifier.weight(1f))
-            IconAction(PiIcons.Copy, stringResource(R.string.copy), { clipboard.setText(AnnotatedString(code)) }, tint = Pi.c.fg3, size = 14.dp)
+/** Bound both axes of inline code. A minified file may have a single line and a
+ * generated log may have thousands. The reader and clipboard always use the full value. */
+internal fun codeExcerpt(code: String): String {
+    val limit = minOf(3600, code.length)
+    var end = 0
+    var lines = 1
+    while (end < limit) {
+        val c = code[end]
+        if (c == '\n' || c == '\r' && code.getOrNull(end + 1) != '\n') {
+            if (++lines > 12) break
         }
-        Box(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+        end++
+    }
+    if (end == code.length) return code
+    if (end > 0 && code[end - 1].isHighSurrogate()) end--
+    return code.substring(0, end).trimEnd()
+}
+
+@Composable
+internal fun SourceExcerpt(language: String, code: String, expand: () -> Unit) {
+    val tokens = Pi.c
+    val excerpt = remember(code) { codeExcerpt(code) }
+    val highlighted = remember(excerpt, language, tokens) { highlight(excerpt, language, tokens) }
+    Column(Modifier.fillMaxWidth().background(Pi.c.code)) {
+        Box(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp)) {
             Text(highlighted, style = Pi.t.mono.copy(color = Pi.c.fg), softWrap = false)
         }
+        val longer = remember(code) {
+            excerpt.length < code.length && (excerpt.length until code.length).any { !code[it].isWhitespace() }
+        }
+        if (longer) {
+            QuietButton(stringResource(R.string.code_read_all), expand, Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                color = Pi.c.blue, icon = PiIcons.Lines)
+        }
     }
+}
+
+@Composable
+fun CodeBlock(language: String, code: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var reader by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Pi.c.code)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(language.ifBlank { "text" }, style = Pi.t.meta.copy(color = Pi.c.fg2, fontFamily = FontFamily.Monospace),
+                modifier = Modifier.weight(1f), maxLines = 1)
+            IconAction(PiIcons.Copy, stringResource(R.string.copy), { context.copyText(code) }, size = 16.dp)
+            IconAction(PiIcons.Expand, stringResource(R.string.code_read_all), { reader = true }, size = 16.dp)
+        }
+        SourceExcerpt(language, code) { reader = true }
+    }
+    if (reader) CodePreview(language, code) { reader = false }
 }
 
 private val keywords = setOf(

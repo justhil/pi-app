@@ -17,19 +17,27 @@ class PiRemoteApp : Application() {
         super.attachBaseContext(dev.pi.remote.app.data.AppLocale.wrap(base))
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        graph = AppGraph(this)
-        dev.pi.remote.app.ui.rich.NativeMath.init(this)
-        // The first WebView in a process loads the Chromium provider (~100-300ms on the main thread).
-        // Pay that while idle at startup instead of when the first formula/HTML block scrolls in.
+    private var warmed = false
+    private fun warmReader() {
+        if (warmed) return
+        warmed = true
+        // A widget update can start this process without a reader or an activity.
         android.os.Looper.myQueue().addIdleHandler {
             runCatching { android.webkit.WebView(this).destroy() }
             false
         }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        graph = AppGraph(this)
+        dev.pi.remote.app.ui.rich.NativeMath.init(this)
         // Connected while visible; repository keeps a 180 s quiet grace (and drains outboxes) after backgrounding.
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) = graph.repository.onForeground()
+            override fun onStart(owner: LifecycleOwner) {
+                graph.repository.onForeground()
+                warmReader()
+            }
             override fun onStop(owner: LifecycleOwner) = graph.repository.onBackground()
         })
         runCatching {

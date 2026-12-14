@@ -3,6 +3,8 @@ package dev.pi.remote.canvas
 import dev.pi.remote.protocol.CanvasStroke
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.sqrt
 import kotlin.math.acos
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -16,6 +18,7 @@ import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
+import kotlin.uuid.Uuid
 
 /**
  * KMP shared handwriting dynamics, 1-Euro stabilization, curvature-gated kinematic tip prediction,
@@ -888,6 +891,16 @@ object CanvasStrokeEngine {
         return strokeTouchesSegment(stroke, x, y, x, y, radius)
     }
 
+    fun arrowWings(stroke: CanvasStroke): List<Pair<Double, Double>> {
+        val a = stroke.points.first()
+        val b = stroke.points.last()
+        val angle = atan2(b[1] - a[1], b[0] - a[0])
+        val length = max(10.0, stroke.size * 3.4)
+        return listOf(angle - PI / 6.5, angle + PI / 6.5).map {
+            (b[0] - length * cos(it)) to (b[1] - length * sin(it))
+        }
+    }
+
     /** Exact swept-segment hit test covering freehand polylines, single dots, rectangles, and ellipses. */
     fun strokeTouchesSegment(
         stroke: CanvasStroke,
@@ -907,6 +920,14 @@ object CanvasStrokeEngine {
         val maxEy = max(ay, by) + effR
         if (b.maxX < minEx || b.minX > maxEx || b.maxY < minEy || b.minY > maxEy) return false
 
+        if ((stroke.tool == "line" || stroke.tool == "arrow") && pts.size >= 2) {
+            val a = pts.first()
+            val tip = pts.last()
+            if (segmentToSegDist(a[0], a[1], tip[0], tip[1], ax, ay, bx, by) <= effR) return true
+            return stroke.tool == "arrow" && arrowWings(stroke).any { (x, y) ->
+                segmentToSegDist(x, y, tip[0], tip[1], ax, ay, bx, by) <= effR
+            }
+        }
         if (stroke.tool == "rect" && pts.size >= 2) {
             val p0 = pts.first()
             val p1 = pts.last()
@@ -1097,6 +1118,46 @@ object CanvasStrokeEngine {
         val changed: Boolean get() = removedStrokes.isNotEmpty() || addedFragments.isNotEmpty()
     }
 
+    // Project the swept capsule onto ink-local axes. See cutInterval in ink-engine.ts.
+    private fun cutInterval(a: List<Double>, b: List<Double>, ax: Double, ay: Double, bx: Double, by: Double,
+                            r: Double): Pair<Double, Double>? {
+        val len = hypot(b[0] - a[0], b[1] - a[1])
+        if (len == 0.0) return if (pointToSegDist(a[0], a[1], ax, ay, bx, by) <= r) 0.0 to 1.0 else null
+        val ux = (b[0] - a[0]) / len
+        val uy = (b[1] - a[1]) / len
+        val x = (ax - a[0]) * ux + (ay - a[1]) * uy
+        val y = (ay - a[1]) * ux - (ax - a[0]) * uy
+        val dx = (bx - ax) * ux + (by - ay) * uy
+        val dy = (by - ay) * ux - (bx - ax) * uy
+        var lo = Double.POSITIVE_INFINITY
+        var hi = Double.NEGATIVE_INFINITY
+        fun disk(cx: Double, cy: Double) {
+            if (abs(cy) > r) return
+            val h = sqrt(max(0.0, r * r - cy * cy))
+            lo = min(lo, cx - h)
+            hi = max(hi, cx + h)
+        }
+        disk(x, y)
+        disk(x + dx, y + dy)
+        if (dy != 0.0) {
+            val k = r / hypot(dx, dy)
+            for (side in listOf(-k, k)) {
+                val t = -(y + dx * side) / dy
+                if (t !in 0.0..1.0) continue
+                val u = x + t * dx - dy * side
+                lo = min(lo, u)
+                hi = max(hi, u)
+            }
+        }
+        return if (lo < hi && hi > 0 && lo < len) max(0.0, lo / len) to min(1.0, hi / len) else null
+    }
+
+    private fun cutPoint(a: List<Double>, b: List<Double>, t: Double): List<Double> =
+        List(if (a.size == 5 || b.size == 5) 5 else 3) { i ->
+            val default = if (i == 2) 0.5 else 0.0
+            a.getOrElse(i) { default } * (1 - t) + b.getOrElse(i) { default } * t
+        }
+
     fun partialEraseAlongSegment(
         strokes: List<CanvasStroke>,
         ax: Double,
@@ -1114,78 +1175,55 @@ object CanvasStrokeEngine {
         val minSegY = min(ay, by) - radius - 20.0
         val maxSegY = max(ay, by) + radius + 20.0
 
-        var fragSeq = 0
         for (stroke in strokes) {
             if (!allowEraseAi && (stroke.author == "ai" || stroke.layer == "grading")) continue
             val b = stroke.bbox ?: CanvasBoardReducer.computeStrokeBounds(stroke)
             if (b.maxX < minSegX || b.minX > maxSegX || b.maxY < minSegY || b.minY > maxSegY) continue
 
+            if (stroke.tool != "pen" && stroke.tool != "highlighter") {
+                if (strokeTouchesSegment(stroke, ax, ay, bx, by, radius)) removed.add(stroke)
+                continue
+            }
             val eraseR = radius + stroke.size * 0.3
-            // Check if any stroke segment intersects the eraser sweep segment
-            var hit = false
             if (stroke.points.size == 1) {
-                hit = pointToSegDist(stroke.points[0][0], stroke.points[0][1], ax, ay, bx, by) <= eraseR
-            } else {
-                for (i in 1 until stroke.points.size) {
-                    val p0 = stroke.points[i - 1]
-                    val p1 = stroke.points[i]
-                    if (segmentToSegDist(p0[0], p0[1], p1[0], p1[1], ax, ay, bx, by) <= eraseR) {
-                        hit = true
-                        break
-                    }
+                val p = stroke.points.first()
+                if (pointToSegDist(p[0], p[1], ax, ay, bx, by) <= eraseR) removed.add(stroke)
+                continue
+            }
+            val segments = ArrayList<List<List<Double>>>()
+            var current = ArrayList<List<Double>>()
+            var hit = false
+            for (i in 1 until stroke.points.size) {
+                val a = stroke.points[i - 1]
+                val end = stroke.points[i]
+                val cut = cutInterval(a, end, ax, ay, bx, by, eraseR)
+                if (cut == null) {
+                    if (current.isEmpty()) current.add(a)
+                    current.add(end)
+                    continue
+                }
+                hit = true
+                if (cut.first > 0) {
+                    if (current.isEmpty()) current.add(a)
+                    current.add(cutPoint(a, end, cut.first))
+                }
+                if (current.size >= 2) segments.add(current)
+                current = ArrayList()
+                if (cut.second < 1) {
+                    current.add(cutPoint(a, end, cut.second))
+                    current.add(end)
                 }
             }
             if (!hit) continue
-
             removed.add(stroke)
-            // Geometric shapes delete whole
-            if (stroke.tool != "pen" && stroke.tool != "highlighter") continue
-
-            // Fine subdivision so small brushes & fast long strokes split cleanly
-            val step = max(1.5, radius * 0.25)
-            val dense = ArrayList<List<Double>>(stroke.points.size * 2)
-            for (i in stroke.points.indices) {
-                val curr = stroke.points[i]
-                if (i > 0) {
-                    val prev = stroke.points[i - 1]
-                    val dist = hypot(curr[0] - prev[0], curr[1] - prev[1])
-                    if (dist > step) {
-                        val sub = min(128, ceil(dist / step).toInt())
-                        val pPrev = prev.getOrElse(2) { 0.5 }
-                        val pCurr = curr.getOrElse(2) { 0.5 }
-                        for (k in 1 until sub) {
-                            val t = k.toDouble() / sub.toDouble()
-                            dense.add(
-                                listOf(
-                                    round1(prev[0] + (curr[0] - prev[0]) * t),
-                                    round1(prev[1] + (curr[1] - prev[1]) * t),
-                                    round3(pPrev + (pCurr - pPrev) * t),
-                                ),
-                            )
-                        }
-                    }
-                }
-                dense.add(curr)
-            }
-
-            val segments = ArrayList<List<List<Double>>>()
-            var curSeg = ArrayList<List<Double>>()
-            for (pt in dense) {
-                if (pointToSegDist(pt[0], pt[1], ax, ay, bx, by) <= eraseR) {
-                    if (curSeg.size >= 2) segments.add(curSeg)
-                    curSeg = ArrayList()
-                } else {
-                    curSeg.add(pt)
-                }
-            }
-            if (curSeg.size >= 2) segments.add(curSeg)
+            if (current.size >= 2) segments.add(current)
 
             for (seg in segments) {
                 val compacted = CanvasBoardReducer.compactPoints(seg)
                 if (compacted.size < 2) continue
-                fragSeq++
+                // Recutting a fragment must not grow its ID past the 256-character wire limit.
                 val piece = stroke.copy(
-                    id = "${stroke.id}-f${idSeed}_$fragSeq",
+                    id = "stroke-${idSeed.take(64)}-${Uuid.random()}",
                     points = compacted,
                 )
                 added.add(piece.copy(bbox = CanvasBoardReducer.computeStrokeBounds(piece)))

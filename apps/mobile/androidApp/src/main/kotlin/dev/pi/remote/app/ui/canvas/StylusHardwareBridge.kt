@@ -17,25 +17,41 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import androidx.compose.runtime.staticCompositionLocalOf
+import dev.pi.remote.R
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.lang.reflect.Method
-import kotlin.math.pow
+
+private val penName = Regex("""(?<![a-z])(?:pen(?:cil)?|stylus|s[- ]?pen)(?![a-z])""", RegexOption.IGNORE_CASE)
+internal fun looksLikePen(name: String): Boolean = penName.containsMatchIn(name)
+
+// A built-in touchscreen can advertise SOURCE_STYLUS without an active pen.
+// Only an accessory or an actual pen contact should switch fingers to navigation.
+private val InputDevice.isExternalCompat: Boolean
+    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isExternal
+
+internal fun InputDevice.isPenAccessory() = !isVirtual && (looksLikePen(name) ||
+    (isExternalCompat && (sources and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS))
 
 /**
  * User-configurable actions for stylus hardware buttons & Lenovo Tab Pen Pro capacitive gestures.
  */
-enum class StylusButtonAction(val id: String, val label: String, val subtitle: String) {
-    TOGGLE_ERASER("toggle_eraser", "画笔 ↔ 橡皮擦互切", "在当前笔刷与橡皮擦之间一键往返切换"),
-    CYCLE_BRUSH("cycle_brush", "循环切换笔刷", "在钢笔、书法尖、走珠笔、毛笔、针管笔间依次切换"),
-    TOGGLE_HIGHLIGHTER("toggle_highlighter", "画笔 ↔ 荧光笔互切", "在当前画笔与荧光标记笔之间快速切换"),
-    UNDO("undo", "撤销上一笔", "立即撤销最近一次书写或编辑"),
-    REDO("redo", "重做", "恢复刚撤销的书写或编辑"),
-    LASSO("lasso", "切换套索圈选", "切入自由套索工具圈选笔迹或题图"),
-    LASER("laser", "切换激光教鞭", "切入 0.7 秒自动渐隐的演示激光笔"),
-    NONE("none", "不执行操作", "忽略该按键动作"),
+interface PenShortcut {
+    val label: Int
+    val subtitle: Int
+}
+
+enum class StylusButtonAction(val id: String, override val label: Int, override val subtitle: Int) : PenShortcut {
+    TOGGLE_ERASER("toggle_eraser", R.string.pen_toggle_eraser, R.string.pen_toggle_eraser_hint),
+    CYCLE_BRUSH("cycle_brush", R.string.pen_cycle_brush, R.string.pen_cycle_brush_hint),
+    TOGGLE_HIGHLIGHTER("toggle_highlighter", R.string.pen_toggle_highlighter, R.string.pen_toggle_highlighter_hint),
+    UNDO("undo", R.string.pen_undo, R.string.pen_undo_hint),
+    REDO("redo", R.string.pen_redo, R.string.pen_redo_hint),
+    LASSO("lasso", R.string.pen_lasso, R.string.pen_lasso_hint),
+    LASER("laser", R.string.pen_laser, R.string.pen_laser_hint),
+    NONE("none", R.string.pen_none, R.string.pen_none_hint),
     ;
 
     companion object {
@@ -44,11 +60,11 @@ enum class StylusButtonAction(val id: String, val label: String, val subtitle: S
     }
 }
 
-enum class StylusHoldAction(val id: String, val label: String, val subtitle: String) {
-    HOLD_ERASER("hold_eraser", "按住临时擦除", "按住侧键落笔即擦除，松开自动恢复原画笔"),
-    HOLD_LASSO("hold_lasso", "按住临时套索", "按住侧键落笔圈选对象，松开恢复原画笔"),
-    HOLD_LASER("hold_laser", "按住临时激光笔", "按住侧键划出渐隐激光轨迹，松开恢复原画笔"),
-    NONE("none", "关闭按住临时工具", "侧键仅响应点击切换，不触发按住临时模式"),
+enum class StylusHoldAction(val id: String, override val label: Int, override val subtitle: Int) : PenShortcut {
+    HOLD_ERASER("hold_eraser", R.string.pen_hold_eraser, R.string.pen_hold_eraser_hint),
+    HOLD_LASSO("hold_lasso", R.string.pen_hold_lasso, R.string.pen_hold_lasso_hint),
+    HOLD_LASER("hold_laser", R.string.pen_hold_laser, R.string.pen_hold_laser_hint),
+    NONE("none", R.string.pen_none, R.string.pen_none_hint),
     ;
 
     companion object {
@@ -57,11 +73,11 @@ enum class StylusHoldAction(val id: String, val label: String, val subtitle: Str
     }
 }
 
-enum class StylusSlideAction(val id: String, val label: String, val subtitle: String) {
-    ADJUST_SIZE("adjust_size", "微调当前笔刷/橡皮粗细", "上滑加粗、下滑变细"),
-    UNDO_REDO("undo_redo", "上滑重做 / 下滑撤销", "通过笔身上下轻滑快速回退或重做"),
-    CYCLE_BRUSH("cycle_brush", "上下切换笔刷款式", "在 6 款实感笔刷间前后切换"),
-    NONE("none", "关闭滑动手势", "忽略触控区滑动事件"),
+enum class StylusSlideAction(val id: String, override val label: Int, override val subtitle: Int) : PenShortcut {
+    ADJUST_SIZE("adjust_size", R.string.pen_adjust_size, R.string.pen_adjust_size_hint),
+    UNDO_REDO("undo_redo", R.string.pen_undo_redo, R.string.pen_undo_redo_hint),
+    CYCLE_BRUSH("cycle_brush", R.string.pen_slide_brush, R.string.pen_slide_brush_hint),
+    NONE("none", R.string.pen_none, R.string.pen_none_hint),
     ;
 
     companion object {
@@ -220,10 +236,26 @@ class StylusPrefs(context: Context) {
         sp.edit().putBoolean("defaultRawInput", v).apply()
     }
 
-    fun applyPressureCurve(rawPressure: Float): Float {
-        val p = rawPressure.coerceIn(0.02f, 1f)
-        val gamma = _pressureGamma.value
-        return if (gamma in 0.98f..1.02f) p else p.pow(gamma).coerceIn(0.02f, 1f)
+    fun applyPressureCurve(rawPressure: Float): Float = inkPressure(rawPressure, _pressureGamma.value)
+
+    fun restoreDefaults() {
+        setDoubleTapAction(StylusButtonAction.TOGGLE_ERASER)
+        setSingleClickAction(StylusButtonAction.TOGGLE_ERASER)
+        setTripleClickAction(StylusButtonAction.UNDO)
+        setLongPressAction(StylusButtonAction.LASSO)
+        setHoldAction(StylusHoldAction.HOLD_ERASER)
+        setSlideAction(StylusSlideAction.ADJUST_SIZE)
+        setCustomRecordedKeyCode(-1)
+        setHapticsEnabled(true)
+        setWritingFrictionHaptics(true)
+        setWritingFrictionSound(false)
+        setHapticLevel(3)
+        setPenFingerMode(0)
+        setPressureGamma(.92f)
+        setTwoFingerUndo(true)
+        setHoldShapeSnap(true)
+        setDefaultStabilizeLevel(0)
+        setDefaultRawInput(false)
     }
 }
 
@@ -290,11 +322,7 @@ class LenovoPenHapticDriver(context: Context) {
         val im = appContext.getSystemService(Context.INPUT_SERVICE) as? InputManager ?: return null
         for (id in im.inputDeviceIds) {
             val dev = im.getInputDevice(id) ?: continue
-            val isPen = (dev.sources and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
-                dev.vendorId == 0x17ef ||
-                dev.name.contains("Pen", ignoreCase = true) ||
-                dev.name.contains("Stylus", ignoreCase = true)
-            if (!isPen) continue
+            if (!dev.isPenAccessory()) continue
             val vib = runCatching { dev.vibratorManager.defaultVibrator }.getOrNull()
             if (vib?.hasVibrator() == true) return vib
         }
@@ -404,7 +432,7 @@ data class ConnectedStylusDeviceInfo(
     val id: Int,
     val name: String,
     val vendorProduct: String,
-    val isBluetooth: Boolean,
+    val external: Boolean,
     val supportsPressure: Boolean,
     val supportsTilt: Boolean,
 )
@@ -428,7 +456,7 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
     private val _gestures = MutableSharedFlow<StylusHardwareGesture>(extraBufferCapacity = 16)
     val gestures: SharedFlow<StylusHardwareGesture> = _gestures
 
-    private val _lastDiagnosticEvent = MutableStateFlow<String>("等待手写笔按键或落笔信号…")
+    private val _lastDiagnosticEvent = MutableStateFlow("")
     val lastDiagnosticEvent: StateFlow<String> = _lastDiagnosticEvent
 
     // Latch state for physical hold-while-drawing side buttons (MotionEvent + KeyEvent)
@@ -440,8 +468,40 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
     private var lastDispatchedGestureAtMs = 0L
     private var lastDispatchedKind = ""
 
-    /** When true (on the Stylus Settings Live Tester card), next non-system keyCode can be captured for custom binding. */
-    var captureNextCustomKey: Boolean = false
+    internal enum class Surface { CANVAS, SETTINGS }
+    internal var surface: Surface? = null
+        private set
+    private val candidate = MutableStateFlow<Int?>(null)
+    internal val keyCandidate: StateFlow<Int?> = candidate
+    private var recordingKeyUp: Int? = null
+
+    internal fun enter(target: Surface) {
+        if (surface != target) {
+            record(false)
+            recordingKeyUp = null
+            lastDispatchedKind = ""
+        }
+        releaseHeldKeys()
+        surface = target
+    }
+
+    internal fun leave(target: Surface) {
+        if (surface != target) return
+        surface = null
+        record(false)
+        recordingKeyUp = null
+        releaseHeldKeys()
+        haptics.stopContinuous()
+    }
+
+    internal fun record(waiting: Boolean) {
+        candidate.value = if (waiting && surface == Surface.SETTINGS) KeyEvent.KEYCODE_UNKNOWN else null
+    }
+
+    internal fun confirmButton() {
+        candidate.value?.takeIf { it > 0 }?.let(prefs::setCustomRecordedKeyCode)
+        record(false)
+    }
 
     // Dynamically resolved Lenovo ZUI KeyEvent integer codes via `KeyEvent.keyCodeFromString` (0 / UNKNOWN if absent on ROM)
     private val kcPenOneClick = resolveKeyCode("KEYCODE_PEN_ONE_CLICK")
@@ -461,6 +521,7 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
     private var receiverRegistered = false
     private val zuiPenReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (surface == null) return
             val action = intent?.action ?: return
             when (action) {
                 ACTION_LENOVO_CLICK_STATE_CHANGED -> {
@@ -468,7 +529,7 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
                     val touchFilmHandler = intent.getIntExtra(EXTRA_LENOVO_HANDLER, -1)
                     val devType = intent.getIntExtra(EXTRA_LENOVO_DEVICE_TYPE, -1)
                     val keyType = intent.getIntExtra(EXTRA_LENOVO_KEY_TYPE, -1)
-                    val summary = "ZUI广播: keyTimes=$keyTimes, touchFilm=$touchFilmHandler, keyType=$keyType"
+                    val summary = "ZUI · keyTimes=$keyTimes, touchFilm=$touchFilmHandler, keyType=$keyType"
                     _lastDiagnosticEvent.value = summary
                     when {
                         // InputDeviceClickInfo (BtPenEvents.kt): 1 = PEN_KEY_CLICK_TWO, 11 = PEN_KEY_DOUBLE_TAP_OR_CLICK (Lenovo Tab Pen Pro PARKER!)
@@ -488,7 +549,7 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
                     }
                 }
                 ACTION_LENOVO_PEN_ERASER_FIRST -> {
-                    val summary = "ZUI笔尾擦广播: PEN_ERASER_FIRST"
+                    val summary = "ZUI · PEN_ERASER_FIRST"
                     _lastDiagnosticEvent.value = summary
                     emitDedup("tail", StylusHardwareGesture.TailEraserFirst(summary))
                 }
@@ -522,6 +583,7 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
     }
 
     private fun emitDedup(kind: String, gesture: StylusHardwareGesture) {
+        if (surface != Surface.CANVAS) return
         val now = SystemClock.uptimeMillis()
         // Prevent double-firing if an OEM ROM delivers BOTH a KeyEvent AND a Broadcast for the same physical tap
         if (kind == lastDispatchedKind && now - lastDispatchedGestureAtMs < 160L) return
@@ -535,10 +597,7 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
         get() = (motionHeldMask or keyHeldMask) != 0
 
     fun isSideButtonHeldForMotion(e: MotionEvent): Boolean {
-        val tool = e.getToolType(0)
-        if (tool != MotionEvent.TOOL_TYPE_STYLUS && (e.source and InputDevice.SOURCE_STYLUS) != InputDevice.SOURCE_STYLUS) {
-            return false
-        }
+        if (!e.penAt(0)) return false
         return (buttonsInMotion(e.buttonState) or motionHeldMask or keyHeldMask) != 0
     }
 
@@ -546,18 +605,14 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
         if (e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS || (e.source and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS) {
             val mask = buttonsInMotion(e.buttonState)
             if (mask != motionHeldMask && mask != 0) {
-                _lastDiagnosticEvent.value = "悬停侧键按住: buttonState=0x${e.buttonState.toString(16)}"
+                _lastDiagnosticEvent.value = "HOVER · buttonState=0x${e.buttonState.toString(16)}"
             }
             motionHeldMask = mask
         }
     }
 
     fun onStylusTouchMotion(e: MotionEvent) {
-        val idx = e.actionIndex
-        val tool = e.getToolType(idx)
-        val isPen = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER ||
-            (e.source and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
-        if (!isPen) return
+        if (!e.penAt(e.actionIndex) && e.actionMasked != MotionEvent.ACTION_CANCEL) return
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 penTipTouching = true
@@ -578,6 +633,8 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
         motionHeldMask = 0
         keyHeldMask = 0
         keyPressedAtMs = -1L
+        penTipTouching = false
+        penTouchedDuringHold = false
     }
 
     /**
@@ -586,35 +643,37 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
      */
     fun onActivityKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
-        if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_VOLUME_UP ||
+        if (surface == null || code == KeyEvent.KEYCODE_UNKNOWN || code == KeyEvent.KEYCODE_ESCAPE ||
+            code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_VOLUME_UP ||
             code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_POWER
         ) {
             return false
         }
 
         val dev = event.device
-        val fromPenDevice = dev != null && (
-            (dev.sources and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
-                dev.vendorId == 0x17ef ||
-                dev.name.contains("Pen", ignoreCase = true) ||
-                dev.name.contains("Stylus", ignoreCase = true)
-            )
+        val fromPenDevice = dev?.isPenAccessory() == true
         val keyName = KeyEvent.keyCodeToString(code)
 
-        if (captureNextCustomKey && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            captureNextCustomKey = false
-            prefs.setCustomRecordedKeyCode(code)
-            val msg = "已录制自定义笔键: $keyName ($code)"
-            _lastDiagnosticEvent.value = msg
-            _gestures.tryEmit(StylusHardwareGesture.RawKeyObserved(code, keyName, msg))
+        if (recordingKeyUp == code) {
+            if (event.action == KeyEvent.ACTION_UP) recordingKeyUp = null
+            return true
+        }
+        val shortcut = !KeyEvent.isModifierKey(code) && code != KeyEvent.KEYCODE_ENTER &&
+            code != KeyEvent.KEYCODE_TAB && code != KeyEvent.KEYCODE_DEL &&
+            code != KeyEvent.KEYCODE_SPACE && !event.isPrintingKey
+        if (candidate.value == KeyEvent.KEYCODE_UNKNOWN && shortcut &&
+            event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            recordingKeyUp = code
+            candidate.value = code
+            _lastDiagnosticEvent.value = "$keyName ($code)"
             return true
         }
 
         // 1. User-recorded custom stylus keyCode
         val customCode = prefs.customRecordedKeyCode.value
-        if (customCode > 0 && code == customCode) {
+        if (shortcut && customCode > 0 && code == customCode) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                val msg = "自定义笔键: $keyName ($code)"
+                val msg = "CUSTOM · $keyName ($code)"
                 _lastDiagnosticEvent.value = msg
                 emitDedup("double", StylusHardwareGesture.DoubleTap(msg))
             }
@@ -637,8 +696,8 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
                 kcPenDSlideDown ->
                     "slide_down" to StylusHardwareGesture.SlideDown("KeyEvent: $keyName")
                 // Common Bluetooth pen F19/F20 shortcut codes from Lenovo/Xiaomi/OnePlus Bluetooth Consumer Control
-                KeyEvent.KEYCODE_F20 -> if (fromPenDevice) "double" to StylusHardwareGesture.DoubleTap("蓝牙笔键: F20") else null
-                KeyEvent.KEYCODE_F19 -> if (fromPenDevice) "single" to StylusHardwareGesture.SingleClick("蓝牙笔键: F19") else null
+                KeyEvent.KEYCODE_F20 -> if (fromPenDevice) "double" to StylusHardwareGesture.DoubleTap("BT · F20") else null
+                KeyEvent.KEYCODE_F19 -> if (fromPenDevice) "single" to StylusHardwareGesture.SingleClick("BT · F19") else null
                 else -> null
             }
             if (clickGesture != null) {
@@ -666,18 +725,20 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
                     keyHeldMask = keyHeldMask or holdBit
                     keyPressedAtMs = event.eventTime
                     penTouchedDuringHold = penTipTouching
-                    _lastDiagnosticEvent.value = "侧键按下: $keyName"
+                    _lastDiagnosticEvent.value = "DOWN · $keyName"
                 }
             } else if (event.action == KeyEvent.ACTION_UP) {
                 keyHeldMask = keyHeldMask and holdBit.inv()
                 val elapsed = event.eventTime - keyPressedAtMs
                 val tapTimeout = ViewConfiguration.getLongPressTimeout().toLong().coerceAtLeast(350L)
                 // Air-click (released quickly without touching screen during hold) -> trigger tap action!
-                if (keyPressedAtMs > 0L && !penTouchedDuringHold && elapsed in 0..tapTimeout) {
-                    val msg = "侧键悬空单击: $keyName"
+                if (keyPressedAtMs > 0L && !penTouchedDuringHold && !event.isCanceled && elapsed >= 0) {
+                    val msg = "UP · $keyName"
                     _lastDiagnosticEvent.value = msg
                     if (code == KeyEvent.KEYCODE_STYLUS_BUTTON_TAIL) {
                         emitDedup("tail", StylusHardwareGesture.TailEraserFirst(msg))
+                    } else if (elapsed > tapTimeout) {
+                        emitDedup("long", StylusHardwareGesture.LongPress(msg))
                     } else {
                         emitDedup("single", StylusHardwareGesture.SingleClick(msg))
                     }
@@ -687,8 +748,8 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
             return true
         }
 
-        if (fromPenDevice && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            val msg = "识别到未绑定笔键: $keyName ($code)"
+        if (shortcut && fromPenDevice && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val msg = "$keyName ($code)"
             _lastDiagnosticEvent.value = msg
             _gestures.tryEmit(StylusHardwareGesture.RawKeyObserved(code, keyName, msg))
         }
@@ -702,23 +763,20 @@ class StylusHardwareBridge(context: Context, val prefs: StylusPrefs) {
             val dev = im.getInputDevice(id) ?: continue
             if (dev.isVirtual) continue
             val isStylusSource = (dev.sources and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS
-            val isLenovoBtPen = dev.vendorId == 0x17ef && (
-                dev.name.contains("Pen", ignoreCase = true) || dev.name.contains("Stylus", ignoreCase = true)
-                )
-            if (!isStylusSource && !isLenovoBtPen) continue
+            if (!isStylusSource && !dev.isPenAccessory()) continue
             val hasPressure = dev.getMotionRange(MotionEvent.AXIS_PRESSURE) != null
             val hasTilt = dev.getMotionRange(MotionEvent.AXIS_TILT) != null
             val vp = if (dev.vendorId > 0 || dev.productId > 0) {
                 "%04X:%04X".format(dev.vendorId, dev.productId)
             } else {
-                "内置触控采样层"
+                ""
             }
             out.add(
                 ConnectedStylusDeviceInfo(
                     id = id,
                     name = dev.name,
                     vendorProduct = vp,
-                    isBluetooth = dev.isExternal,
+                    external = dev.isExternalCompat,
                     supportsPressure = hasPressure,
                     supportsTilt = hasTilt,
                 ),
