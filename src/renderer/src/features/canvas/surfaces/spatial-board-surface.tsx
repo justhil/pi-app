@@ -3749,6 +3749,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
         data-board-stage=""
         data-board-pattern={bgConfig.pattern}
         data-board-tone={bgConfig.tone}
+        data-board-surface={isDarkSurface ? 'dark' : 'light'}
         onPointerDownCapture={handleStagePointerDownCapture}
         onPointerDown={handleStagePointerDown}
         onPointerMove={handleStagePointerMove}
@@ -4061,7 +4062,7 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
                 }}
                 className={cn(
                   'group/card absolute flex flex-col overflow-visible rounded-xl border bg-[var(--bg-base)] text-[var(--text-primary)] shadow-[var(--composer-shell-shadow)] transition-shadow',
-                  selected ? 'z-20 border-[var(--text-primary)]/45 ring-2 ring-[var(--text-primary)]/15' : cn('z-10', TONE_CARD_ACCENT[tone]),
+                  selected ? 'canvas-node-selected z-20' : cn('z-10', TONE_CARD_ACCENT[tone]),
                 )}
               >
                 <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl"
@@ -4423,9 +4424,11 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
               {/* Floating action bar anchored above lasso selection */}
               <div
                 data-lasso-toolbar="true"
+                data-board-surface={isDarkSurface ? 'dark' : 'light'}
+                data-board-tone-mode={bgConfig.tone === 'slate' || bgConfig.tone === 'blueprint' ? 'dark-paper' : bgConfig.tone === 'paper' ? 'light-paper' : 'theme'}
                 onPointerDown={(e) => e.stopPropagation()}
                 style={{ transform: `scale(${1 / zoom})`, transformOrigin: 'bottom left' }}
-                className="absolute -top-9 left-0 flex items-center gap-1 whitespace-nowrap rounded-lg border border-[color:var(--border-base)] bg-[var(--bg-base)]/96 px-1.5 py-1 text-[11px] text-[var(--text-primary)] shadow-xl backdrop-blur-md"
+                className="canvas-floating-shell absolute -top-9 left-0 flex items-center gap-1 whitespace-nowrap rounded-lg border px-1.5 py-1 text-[11px]"
               >
                 <span className="px-1 text-[10px] text-[var(--text-secondary)]">
                   {t('canvas:board.selectedCount', { n: selectedIds.length + selectedStrokeIds.length })}
@@ -4718,11 +4721,14 @@ export function SpatialBoardSurface({ surface }: { surface: CanvasSurface }) {
           filePath={payload.filePath}
           saveState={saveState}
           canvasPromptPending={canvasPromptPending}
+          isDarkSurface={isDarkSurface}
+          tone={bgConfig.tone}
         />
 
         {/* Draggable & collapsible floating tool dock */}
         <BoardFloatingHud
           surfaceId={surface.id}
+          isDarkSurface={isDarkSurface}
           toolMode={toolMode}
           spacePressed={spacePressed}
           onToolModeChange={setToolMode}

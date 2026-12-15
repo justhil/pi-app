@@ -166,9 +166,38 @@ test.describe('Canvas v3 Ink, Lasso, Background, Stay-on-Canvas AI Loop & Pop-ou
         const ink = light(band.subarray(i - 3, i))
         return Math.max(bg, ink) / Math.min(bg, ink)
       })
+      const hudContrast = () => win.evaluate(() => {
+        const shell = document.querySelector<HTMLElement>('[data-canvas-hud="true"] .canvas-floating-primary')
+        const btn = shell?.querySelector<HTMLElement>('button[aria-pressed="false"]')
+        if (!shell || !btn) return { alpha: 0, ratio: 0 }
+        const parseRgba = (s: string) => {
+          const c = document.createElement('canvas')
+          c.width = 1; c.height = 1
+          const ctx = c.getContext('2d')!
+          ctx.fillStyle = s
+          ctx.fillRect(0, 0, 1, 1)
+          const d = ctx.getImageData(0, 0, 1, 1).data
+          return [d[0], d[1], d[2], d[3] / 255] as const
+        }
+        const lum = (rgb: readonly [number, number, number, number]) => {
+          const [r, g, b] = [rgb[0], rgb[1], rgb[2]].map(v => {
+            const n = v / 255
+            return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4
+          })
+          return 0.05 + 0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+        const bg = parseRgba(getComputedStyle(shell).backgroundColor)
+        const fg = parseRgba(getComputedStyle(btn).color)
+        const l1 = lum(bg), l2 = lum(fg)
+        return { alpha: bg[3], ratio: Math.max(l1, l2) / Math.min(l1, l2) }
+      })
       for (const [tone, label] of [['default', '跟随主题'], ['paper', '暖白稿纸'], ['slate', '深灰黑板'], ['blueprint', '工程蓝图']]) {
         await tool(label).click()
         await expect(stage).toHaveAttribute('data-board-tone', tone)
+        if (tone !== 'default') {
+          await expect.poll(async () => (await hudContrast()).alpha).toBeGreaterThanOrEqual(0.9)
+          await expect.poll(async () => (await hudContrast()).ratio).toBeGreaterThanOrEqual(7)
+        }
         const change = async (base: string, layer: string, text: string) => {
           await win.evaluate(async ([base, layer, text]) => {
             const { style } = document.documentElement

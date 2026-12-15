@@ -264,6 +264,7 @@ export interface BoardHudProps {
 
   // Background
   background?: CanvasBoardBackground
+  isDarkSurface?: boolean
   onBackgroundChange: (bg: CanvasBoardBackground) => void
 
   // Layers & history
@@ -522,8 +523,13 @@ export function BoardFloatingHud(props: BoardHudProps) {
   const drawerSpace = anchor ? parentSize.h * (openBelow ? 1 - anchor.ry : anchor.ry) - (barSize.h || 36) / 2 - 24
     : parentSize.h - (barSize.h || 36) - 32
 
-  const shellSurfaceCls =
-    'border-[color:var(--border-base)] bg-[var(--bg-base)]/95 text-[var(--text-primary)] shadow-md backdrop-blur-md dark:border-white/15 dark:shadow-black/30'
+  const surfaceMode = props.isDarkSurface ? 'dark' : 'light'
+  const toneMode = currentTone === 'slate' || currentTone === 'blueprint'
+    ? 'dark-paper'
+    : currentTone === 'paper'
+      ? 'light-paper'
+      : 'theme'
+  const shellSurfaceCls = 'canvas-floating-shell'
 
   const secondaryDrawers = openDrawer !== null ? (
     <>
@@ -739,7 +745,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
                   className={cn(
                     'flex h-5 w-5 items-center justify-center rounded-full border transition-transform hover:scale-110',
                     active
-                      ? 'border-[var(--text-primary)] ring-2 ring-[var(--text-primary)]/25'
+                      ? 'canvas-hud-swatch-active'
                       : 'border-[color:var(--border-base)]',
                   )}
                 >
@@ -797,7 +803,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
               className={cn(
                 'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs transition-colors',
                 props.highlighterStraight
-                  ? 'border-[var(--text-primary)]/45 bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
+                  ? 'canvas-hud-chip-active font-medium'
                   : 'border-[color:var(--border-base)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
               )}
             >
@@ -836,7 +842,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
             className={cn(
               'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs transition-colors',
               props.rawInputMode
-                ? 'border-[var(--brand)] bg-[var(--brand)]/15 font-medium text-[var(--text-primary)]'
+                ? 'canvas-hud-brand-active font-medium'
                 : 'border-[color:var(--border-base)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
             )}
           >
@@ -849,7 +855,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
             className={cn(
               'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs transition-colors',
               props.penOnlyDraw
-                ? 'border-[var(--text-primary)]/45 bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
+                ? 'canvas-hud-chip-active font-medium'
                 : 'border-[color:var(--border-base)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
             )}
           >
@@ -901,7 +907,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
             className={cn(
               'inline-flex h-6 items-center rounded-md border px-2 text-xs',
               props.shapeDashed
-                ? 'border-[var(--text-primary)]/45 bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
+                ? 'canvas-hud-chip-active font-medium'
                 : 'border-[color:var(--border-base)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
             )}
           >
@@ -917,7 +923,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
                 onClick={() => props.onInkColorChange(c.value)}
                 className={cn(
                   'flex h-4 w-4 items-center justify-center rounded-full border',
-                  props.inkColor === c.value ? 'border-[var(--text-primary)] ring-1 ring-[var(--text-primary)]/30' : 'border-[color:var(--border-base)]',
+                  props.inkColor === c.value ? 'canvas-hud-swatch-active' : 'border-[color:var(--border-base)]',
                 )}
               >
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: c.swatch }} />
@@ -943,7 +949,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
               className={cn(
                 'flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors',
                 props.eraserMode === 'stroke'
-                  ? 'border-[var(--text-primary)]/45 bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  ? 'canvas-hud-chip-active'
                   : 'border-[color:var(--border-base)] bg-[var(--bg-1)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
               )}
             >
@@ -957,7 +963,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
               className={cn(
                 'flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors',
                 props.eraserMode === 'brush'
-                  ? 'border-[var(--text-primary)]/45 bg-[var(--bg-active)] text-[var(--text-primary)]'
+                  ? 'canvas-hud-chip-active'
                   : 'border-[color:var(--border-base)] bg-[var(--bg-1)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
               )}
             >
@@ -1147,7 +1153,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
                 className={cn(
                   'inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-xs',
                   currentTone === tone.id
-                    ? 'border-[var(--text-primary)]/45 bg-[var(--bg-active)] font-medium text-[var(--text-primary)]'
+                    ? 'canvas-hud-chip-active font-medium'
                     : 'border-[color:var(--border-base)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
                 )}
               >
@@ -1274,9 +1280,11 @@ export function BoardFloatingHud(props: BoardHudProps) {
     <div
       ref={hudRootRef}
       data-canvas-hud="true"
+      data-board-surface={surfaceMode}
+      data-board-tone-mode={toneMode}
       style={positionedStyle}
       className={cn(
-        'canvas-hide-on-capture pointer-events-none absolute z-30 flex items-center gap-2',
+        'canvas-floating-hud canvas-hide-on-capture pointer-events-none absolute z-30 flex items-center gap-2',
         openBelow ? 'flex-col-reverse' : 'flex-col',
         !positionedStyle && 'inset-x-3 bottom-3',
       )}
@@ -1293,7 +1301,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
           bar.scrollLeft += event.deltaY
         }}
         className={cn(
-          'pointer-events-auto flex w-max max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] items-center  gap-0.5 rounded-xl border px-1.5 py-1 text-[11px] text-[var(--text-secondary)]',
+          'canvas-floating-primary pointer-events-auto flex w-max max-w-full flex-nowrap overflow-x-auto [scrollbar-width:none] items-center gap-0.5 rounded-xl border px-1.5 py-1 text-[11px]',
           shellSurfaceCls,
         )}
       >
@@ -1318,7 +1326,7 @@ export function BoardFloatingHud(props: BoardHudProps) {
           }}
           onPointerDown={startHudDrag}
           onDoubleClick={() => saveAnchor(null)}
-          className="flex h-7 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded text-[var(--text-secondary)]/65 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] active:cursor-grabbing"
+          className="flex h-7 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded text-[var(--text-secondary)] opacity-75 hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] hover:opacity-100 active:cursor-grabbing"
         >
           <DragGripGlyph className="h-3.5 w-2.5" />
         </div>
@@ -1532,11 +1540,17 @@ export function BoardFloatingHud(props: BoardHudProps) {
 export function BoardTopStatusOverlay({
   saveState,
   canvasPromptPending = false,
+  isDarkSurface = false,
+  tone,
 }: {
   filePath?: string
   saveState: 'idle' | 'saving' | 'saved' | 'error'
   canvasPromptPending?: boolean
+  isDarkSurface?: boolean
+  tone?: CanvasBoardPaperTone
 }) {
+  const surfaceMode = isDarkSurface ? 'dark' : 'light'
+  const toneMode = tone === 'slate' || tone === 'blueprint' ? 'dark-paper' : tone === 'paper' ? 'light-paper' : 'theme'
   const { t } = useTranslation()
   const isPopout = isCanvasPopoutWindowMode()
   const mainRunStatus = useUIStore((s) => s.runState.status)
@@ -1576,14 +1590,14 @@ export function BoardTopStatusOverlay({
     >
       <div className="pointer-events-auto flex items-center gap-1.5">
         {saveState === 'error' ? (
-          <span className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-destructive/40 bg-[var(--bg-base)]/95 px-2.5 text-[11px] font-medium text-destructive shadow-sm backdrop-blur-md">
+          <span data-board-surface={surfaceMode} data-board-tone-mode={toneMode} className="canvas-floating-shell inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-destructive/50 px-2.5 text-[11px] font-medium text-destructive">
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" />
             <span>{t('canvas:hud.saveError')}</span>
           </span>
         ) : null}
 
         {showBusyPill || (isPopout && latestReply) ? (
-          <div className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[color:var(--border-base)] bg-[var(--bg-base)]/95 px-2.5 text-[11px] text-[var(--text-primary)] shadow-sm backdrop-blur-md">
+          <div data-board-surface={surfaceMode} data-board-tone-mode={toneMode} className="canvas-floating-shell inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px]">
             {isPopout && latestReply ? (
               <button
                 type="button"
@@ -1617,7 +1631,7 @@ export function BoardTopStatusOverlay({
       </div>
 
       {isPopout && expanded && latestReply ? (
-        <div className="pointer-events-auto max-h-[210px] w-[300px] overflow-y-auto rounded-xl border border-[color:var(--border-base)] bg-[var(--bg-base)]/96 p-2.5 text-[11.5px] leading-relaxed text-[var(--text-primary)] shadow-xl backdrop-blur-md">
+        <div data-board-surface={surfaceMode} data-board-tone-mode={toneMode} className="canvas-floating-shell pointer-events-auto max-h-[210px] w-[300px] overflow-y-auto rounded-xl border p-2.5 text-[11.5px] leading-relaxed">
           <div className="mb-1 flex items-center justify-between text-[10.5px] text-[var(--text-secondary)]">
             <span>{t('canvas:hud.lastReply')}</span>
             <button
