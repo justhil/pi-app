@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   PROVIDER_PRESETS,
   clonePresetConfig,
+  guessPresetForProvider,
+  headersForPreset,
   isBuiltInSdkProviderId,
   validateProviderKey,
 } from './model-provider-presets'
@@ -39,6 +41,26 @@ describe('Zero-pollution model channel presets, creation & rename', () => {
     expect(isBuiltInSdkProviderId('openrouter')).toBe(true)
     expect(isBuiltInSdkProviderId('cpa')).toBe(false)
     expect(isBuiltInSdkProviderId('openai-custom')).toBe(false)
+  })
+
+  it('offers TrustedRouter as an isolated relay and names the app only there', () => {
+    const preset = PROVIDER_PRESETS.find((p) => p.id === 'trustedrouter')!
+    expect(preset.category).toBe('relay')
+    expect(isBuiltInSdkProviderId(preset.defaultKey)).toBe(false)
+    expect(clonePresetConfig(preset)).toEqual({
+      baseUrl: 'https://api.trustedrouter.com/v1',
+      api: 'openai-completions',
+      headers: { 'X-Title': 'pi Desktop' },
+      models: [],
+    })
+    expect(guessPresetForProvider('my-relay', { baseUrl: 'https://api.trustedrouter.com/v1' })?.id).toBe('trustedrouter')
+
+    const openrouter = PROVIDER_PRESETS.find((p) => p.id === 'openrouter')!
+    const own = { 'X-Team': 'docs' }
+    expect(headersForPreset(own, preset)).toEqual({ 'X-Title': 'pi Desktop', 'X-Team': 'docs' })
+    expect(headersForPreset({ 'X-Title': 'pi Desktop', ...own }, openrouter)).toEqual(own)
+    expect(headersForPreset({ 'X-Title': 'pi Desktop' }, openrouter)).toBeUndefined()
+    expect(headersForPreset({ 'X-Title': 'Mine' }, preset)).toEqual({ 'X-Title': 'Mine' })
   })
 
   it('creates a clean custom channel with user-chosen ID and 0 default models, and warns on built-in collision', () => {
