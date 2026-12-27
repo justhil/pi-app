@@ -36,4 +36,22 @@ describe('fetchRemoteModelIds', () => {
 
     expect(res).toEqual({ ok: true, ids: ['model-a', 'model-b'] })
   })
+
+  it('reads the TrustedRouter model list', async () => {
+    const fetchMock = vi.fn(async (_url: string) =>
+      respond(200, {
+        object: 'list',
+        data: [
+          { id: 'z-ai/glm-5.3', name: 'GLM 5.3', context_length: 1048576, pricing: { prompt: '0.000001' } },
+          { id: 'anthropic/claude-sonnet-5.5', name: 'Claude Sonnet 5.5', architecture: { modality: 'text+image->text' } },
+        ],
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await fetchRemoteModelIds({ baseUrl: 'https://api.trustedrouter.com/v1' })
+
+    expect(res).toEqual({ ok: true, ids: ['anthropic/claude-sonnet-5.5', 'z-ai/glm-5.3'] })
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['https://api.trustedrouter.com/v1/models'])
+  })
 })

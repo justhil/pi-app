@@ -16,6 +16,7 @@ export type ProviderPresetId =
   | 'siliconflow'
   | 'groq'
   | 'atlascloud'
+  | 'trustedrouter'
   | 'ollama'
 
 export type ProviderPresetCategory = 'official' | 'relay' | 'local'
@@ -324,6 +325,22 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     },
   },
   {
+    id: 'trustedrouter',
+    category: 'relay',
+    label: 'TrustedRouter',
+    tagline: 'OpenAI-compatible aggregator',
+    taglineKey: 'settings:models.presetTaglines.openrouter',
+    aliases: ['聚合', 'aggregator', 'tr'],
+    defaultKey: 'trustedrouter-custom',
+    apiKeyPlaceholder: '$TRUSTEDROUTER_API_KEY',
+    accentClass: 'bg-green-700',
+    config: {
+      baseUrl: 'https://api.trustedrouter.com/v1',
+      api: 'openai-completions',
+      headers: { 'X-Title': 'pi Desktop' },
+    },
+  },
+  {
     id: 'ollama',
     category: 'local',
     label: 'Ollama',
@@ -362,6 +379,7 @@ export function guessPresetForProvider(
   if (url.includes('openrouter')) return PROVIDER_PRESETS.find((p) => p.id === 'openrouter')
   if (url.includes('siliconflow')) return PROVIDER_PRESETS.find((p) => p.id === 'siliconflow')
   if (url.includes('atlascloud')) return PROVIDER_PRESETS.find((p) => p.id === 'atlascloud')
+  if (url.includes('trustedrouter')) return PROVIDER_PRESETS.find((p) => p.id === 'trustedrouter')
   if (url.includes('moonshot')) return PROVIDER_PRESETS.find((p) => p.id === 'moonshot')
   if (url.includes('zhipu') || url.includes('bigmodel')) return PROVIDER_PRESETS.find((p) => p.id === 'zhipu')
   if (url.includes('dashscope') || url.includes('aliyuncs')) return PROVIDER_PRESETS.find((p) => p.id === 'qwen')
@@ -392,6 +410,21 @@ export function clonePresetConfig(
   delete c.name
   c.models = []
   return c
+}
+
+/** Headers after switching a channel to `next`: the user's own stay, ones another preset filled in go. */
+export function headersForPreset(
+  current: PiModelsProviderConfig['headers'],
+  next: ProviderPreset,
+): PiModelsProviderConfig['headers'] {
+  const headers = { ...current }
+  for (const preset of PROVIDER_PRESETS) {
+    for (const [name, value] of Object.entries(preset.config.headers ?? {})) {
+      if (headers[name] === value) delete headers[name]
+    }
+  }
+  const merged = { ...next.config.headers, ...headers }
+  return Object.keys(merged).length > 0 ? merged : undefined
 }
 
 export function presetLabel(preset: ProviderPreset | undefined, t: TFunction): string {

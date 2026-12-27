@@ -11,6 +11,7 @@ import { notifySettingsDirtyChanged } from '@renderer/features/settings/settings
 import type { PiModelsConfigPayload, PiModelsProviderConfig, ModelInfo } from '@shared/ipc-contract'
 import {
   clonePresetConfig,
+  headersForPreset,
   isBuiltInSdkProviderId,
   presetLabel,
   validateProviderKey,
@@ -288,8 +289,11 @@ export function ModelsSettingsPanel() {
     patchDraft((c) => {
       const prev = c.providers[providerId]
       const templ = clonePresetConfig(preset)
+      const { headers: prevHeaders, ...rest } = prev
+      const headers = headersForPreset(prevHeaders, preset)
       c.providers[providerId] = {
-        ...prev,
+        ...rest,
+        ...(headers ? { headers } : {}),
         api: templ.api || prev.api,
         baseUrl: templ.baseUrl || prev.baseUrl,
         ...(templ.compat ? { compat: templ.compat } : {}),
