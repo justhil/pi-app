@@ -296,6 +296,11 @@ function MarkdownImage({ src, alt }: ComponentPropsWithoutRef<'img'>) {
   return <TimelineImage src={src} alt={alt} baseDirectory={baseDirectory} insideLink={insideLink} />
 }
 
+function MarkdownParagraph({ children }: ComponentPropsWithoutRef<'p'>) {
+  const { baseDirectory } = useContext(MarkdownRenderContext)
+  return <p>{typeof children === 'string' ? <MarkdownPathText text={children} baseDirectory={baseDirectory} /> : children}</p>
+}
+
 /** Module-level stable component map: prevents unmount/remount flash when `streaming` toggles false. */
 const MARKDOWN_COMPONENTS: Components = {
   code: MarkdownCode,
@@ -317,16 +322,7 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   ul: ({ children: ch }: ComponentPropsWithoutRef<'ul'>) => <ul className="list-disc">{ch}</ul>,
   ol: ({ children: ch }: ComponentPropsWithoutRef<'ol'>) => <ol className="list-decimal">{ch}</ol>,
-  p: ({ children: ch }: ComponentPropsWithoutRef<'p'>) => {
-    if (typeof ch === 'string') {
-      return (
-        <p>
-          <MarkdownPathText text={ch} />
-        </p>
-      )
-    }
-    return <p>{ch}</p>
-  },
+  p: MarkdownParagraph,
   hr: () => <hr />,
 }
 

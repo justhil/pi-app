@@ -1,7 +1,8 @@
 import { memo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { openReviewGitForPath } from '@renderer/lib/open-workspace-path'
-import { openTimelineFile } from './open-timeline-file'
+import { localFilePathFromHref, openReviewGitForPath } from '@renderer/lib/open-workspace-path'
+import { useUIStore } from '@renderer/stores/ui-store'
+import { ABSOLUTE_FILE_RE, openTimelineFile } from './open-timeline-file'
 import { PROSE_ABSOLUTE_PATH_RE } from './file-kind'
 import { FilePathLink } from './markdown-file-path'
 
@@ -15,22 +16,33 @@ function looksLikePath(segment: string): boolean {
   return segment.includes('/') || /\.[a-z0-9]{1,6}$/i.test(segment)
 }
 
+// Text documents in prose follow the same base directory as explicit Markdown links.
+// Keep raw attachments and script paths subject to the existing parent-segment check.
+function proseFilePath(path: string, baseDirectory?: string): string {
+  if (path.startsWith('/') || !/\.(?:mdx?|txt)$/i.test(path)) return path
+  const root = useUIStore.getState().currentWorkspace
+  if (!root || !ABSOLUTE_FILE_RE.test(baseDirectory ?? root)) return path
+  return localFilePathFromHref(path, baseDirectory ?? root) ?? path
+}
+
+type PathTextProps = { text: string; baseDirectory?: string }
+
 /** Absolute Windows paths in prose become file links; the text between them goes through the relative-path pass. */
-export const MarkdownPathText = memo(function MarkdownPathText({ text }: { text: string }) {
+export const MarkdownPathText = memo(function MarkdownPathText({ text, baseDirectory }: PathTextProps) {
   const parts: ReactNode[] = []
   let last = 0
   for (const match of text.matchAll(new RegExp(PROSE_ABSOLUTE_PATH_RE.source, PROSE_ABSOLUTE_PATH_RE.flags))) {
     const start = match.index ?? 0
-    if (start > last) parts.push(<RelativePathText key={`t${last}`} text={text.slice(last, start)} />)
+    if (start > last) parts.push(<RelativePathText key={`t${last}`} baseDirectory={baseDirectory} text={text.slice(last, start)} />)
     parts.push(<FilePathLink key={`p${start}`} path={match[0]} />)
     last = start + match[0].length
   }
-  if (last === 0) return <RelativePathText text={text} />
-  if (last < text.length) parts.push(<RelativePathText key={`t${last}`} text={text.slice(last)} />)
+  if (last === 0) return <RelativePathText baseDirectory={baseDirectory} text={text} />
+  if (last < text.length) parts.push(<RelativePathText key={`t${last}`} baseDirectory={baseDirectory} text={text.slice(last)} />)
   return <>{parts}</>
 })
 
-const RelativePathText = memo(function RelativePathText({ text }: { text: string }) {
+const RelativePathText = memo(function RelativePathText({ text, baseDirectory }: PathTextProps) {
   const { t } = useTranslation()
   const parts: ReactNode[] = []
   let last = 0
@@ -50,7 +62,7 @@ const RelativePathText = memo(function RelativePathText({ text }: { text: string
           onClick={(e) => {
             e.preventDefault()
             if (e.shiftKey) openReviewGitForPath(path)
-            else void openTimelineFile(path, suffix ? Number(suffix.split(':')[1]) : undefined)
+            else void openTimelineFile(proseFilePath(path, baseDirectory), suffix ? Number(suffix.split(':')[1]) : undefined)
           }}
           title={t('timeline:openPathHint')}
         >
