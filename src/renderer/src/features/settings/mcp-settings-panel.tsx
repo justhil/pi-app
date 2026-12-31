@@ -9,7 +9,7 @@ import { btnCompact, btnOutline, btnPrimary, inputCls, selectCls, textareaCls } 
 import { MCP_EXPOSURES, type McpExposure, type McpForm, describeTransport, emptyForm, fromForm, toForm } from './mcp-form'
 
 type Config = Record<string, unknown>
-type Row = { name: string; scope: 'global' | 'project'; config: Config; override?: Config; source: string }
+type Row = { name: string; scope: 'global' | 'project'; config: Config; definition?: Config; override?: Config; source: string }
 type View = {
   ok: boolean
   error?: string
@@ -207,7 +207,10 @@ export function McpSettingsPanel() {
                 projectTrusted={!!view?.projectTrusted}
                 busy={busy}
                 onPatch={patch}
-                onEdit={() => setEditing({ previousName: row.name, scope: row.scope, form: toForm(row.name, row.config), base: row.scope === 'global' ? stripOverride(row) : row.config })}
+                onEdit={() => {
+                  const base = row.definition ?? row.config
+                  setEditing({ previousName: row.name, scope: row.scope, form: toForm(row.name, base), base })
+                }}
                 onRemove={() => {
                   if (window.confirm(t('settings:mcp.removeConfirm', { name: row.name }))) {
                     void run(`remove:${row.name}`, () => ipcClient.invoke('mcp.server.remove', { scope: row.scope, name: row.name }))
@@ -235,14 +238,6 @@ export function McpSettingsPanel() {
       </SettingsSection>
     </div>
   )
-}
-
-/** A global server's own config: the effective one minus what the project override set. */
-function stripOverride(row: Row): Config {
-  if (!row.override) return row.config
-  const out = { ...row.config }
-  for (const key of Object.keys(row.override)) delete out[key]
-  return out
 }
 
 function ScopeSelect({ value, project, onChange }: { value: 'global' | 'project'; project: string | null; onChange: (v: 'global' | 'project') => void }) {

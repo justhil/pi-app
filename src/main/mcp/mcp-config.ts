@@ -15,6 +15,8 @@ export interface McpServerRow {
   scope: 'global' | 'project'
   /** The effective config (a project override merged over the global entry). */
   config: McpServerConfig
+  /** Unmerged global entry for editing when a project override masks its values. */
+  definition?: McpServerConfig
   /** Project file holding an override of this global server's enabled / exposure / toolExposure. */
   override?: McpServerConfig
   source: string
@@ -80,7 +82,7 @@ export function readMcpConfig(opts: { agentDir: string; project?: string | null;
     if (!isObj(config)) continue
     const global = rows.get(name)
     if (global && isOverrideEntry(config)) {
-      rows.set(name, { ...global, config: { ...global.config, ...config }, override: config })
+      rows.set(name, { ...global, definition: global.config, config: { ...global.config, ...config }, override: config })
     } else if (!isOverrideEntry(config)) {
       rows.set(name, { name, scope: 'project', config, source: projectPath! })
     }
