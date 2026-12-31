@@ -30,6 +30,15 @@ describe('mcp config', () => {
     expect(readMcpConfig({ agentDir, project, projectTrusted: false }).servers).toHaveLength(2)
   })
 
+  it('retains the original definition for editing when the project overrides global fields', () => {
+    const definition = { command: 'node', enabled: false, exposure: 'hidden', toolExposure: { search: 'deferred' } }
+    const override = { enabled: true, exposure: 'direct', toolExposure: { search: 'direct' } }
+    writeFileSync(join(agentDir, 'mcp.json'), JSON.stringify({ mcpServers: { docs: definition } }))
+    writeFileSync(join(project, '.pi', 'mcp.json'), JSON.stringify({ mcpServers: { docs: override } }))
+    const [row] = readMcpConfig({ agentDir, project, projectTrusted: true }).servers
+    expect(row).toMatchObject({ config: { ...definition, ...override }, definition, override })
+  })
+
   it('saves, renames and removes servers keeping other content', () => {
     const path = join(agentDir, 'mcp.json')
     writeFileSync(path, JSON.stringify({ mine: 1, mcpServers: { a: { command: 'x' } } }))
