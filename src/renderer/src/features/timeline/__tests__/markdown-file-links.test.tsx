@@ -113,6 +113,52 @@ describe('Markdown file links', () => {
     expect(useUIStore.getState().workspaceFileToOpen).toBeNull()
   })
 
+  it.each([
+    ['/home/user/project', '../reports/result.md', '/home/user/reports/result.md'],
+    ['/home/user/项目 #1/project', '../../reports/result.txt', '/home/user/reports/result.txt'],
+    [root, '../reports/result.md', '//wsl.localhost/Ubuntu/home/user/reports/result.md'],
+  ])('opens a parent-relative document in prose only on click from %s', async (workspace, path, expected) => {
+    useUIStore.setState({ currentWorkspace: workspace })
+    render(<MarkdownView>{`Saved to ${path}`}</MarkdownView>)
+    expect(ipcClient.invoke).not.toHaveBeenCalled()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: path })))
+    expect(ipcClient.invoke).toHaveBeenCalledExactlyOnceWith('shell.openPath', { path: expected })
+    expect(useUIStore.getState().workspaceFileToOpen).toBeNull()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('resolves prose links from the previewed Markdown directory and keeps in-workspace files in Files', () => {
+    useUIStore.setState({ currentWorkspace: '/home/user/project' })
+    render(<MarkdownView baseDirectory="/home/user/project/docs">{'See ../report.md:28'}</MarkdownView>)
+    fireEvent.click(screen.getByRole('button', { name: '../report.md:28' }))
+    expect(useUIStore.getState().workspaceFileToOpen).toEqual({ workspaceRoot: '/home/user/project', rel: 'report.md', line: 28 })
+    expect(ipcClient.invoke).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [null, '../report.md'],
+    ['/home/user/project', '../run.sh'],
+    ['/home/user/project', '../run.js'],
+    ['/home/user/project', '//other/share/report.md'],
+  ] as const)('does not launch unsafe or unresolvable prose paths from %s: %s', async (workspace, path) => {
+    useUIStore.setState({ currentWorkspace: workspace })
+    render(<MarkdownView>{`See ${path}`}</MarkdownView>)
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: path })))
+    expect(ipcClient.invoke).not.toHaveBeenCalled()
+    expect(useUIStore.getState().workspaceFileToOpen).toBeNull()
+    expect(toast.error).toHaveBeenCalledOnce()
+  })
+
+  it('keeps parent-relative raw attachments out of the prose link resolver', async () => {
+    useUIStore.setState({ currentWorkspace: '/home/user/project' })
+    render(<UserMessageBubble rawText="" segments={[
+      { type: 'file', attachment: { kind: 'doc', path: '../report.md', name: 'report.md' } },
+    ]} />)
+    await act(async () => fireEvent.click(screen.getByText('report.md')))
+    expect(ipcClient.invoke).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledOnce()
+  })
+
   it('previews and reveals a source citation on the first and repeated clicks without rereading', async () => {
     const sourcePath = '/home/user/project/plugins/schedule_service.py'
     const content = Array.from({ length: 150 }, (_, index) => `schedule_link_regression_${index + 1} = True`).join('\n')
