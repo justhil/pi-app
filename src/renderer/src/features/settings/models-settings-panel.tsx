@@ -285,6 +285,11 @@ export function ModelsSettingsPanel() {
   }
 
   const applyPresetToExisting = (providerId: string, preset: ProviderPreset) => {
+    // A built-in ID would send that vendor's saved login to the new address.
+    if (preset.requiresOwnKey && isBuiltInSdkProviderId(providerId, sdkManagedProviderIds)) {
+      toast.error(t('models.sdkCollisionWarning', { key: providerId }))
+      return
+    }
     patchDraft((c) => {
       const prev = c.providers[providerId]
       const templ = clonePresetConfig(preset)
@@ -295,6 +300,10 @@ export function ModelsSettingsPanel() {
         ...(templ.compat ? { compat: templ.compat } : {}),
         apiKey: prev.apiKey || templ.apiKey,
         models: prev.models ?? [],
+      }
+      if (preset.requiresOwnKey && prev.baseUrl !== templ.baseUrl) {
+        delete c.providers[providerId].apiKey
+        delete c.providers[providerId].headers
       }
     })
     toast.success(t('models.applyTemplateToast', { label: presetLabel(preset, t) }))
@@ -585,7 +594,10 @@ export function ModelsSettingsPanel() {
                   onApplyPreset={(pr) =>
                     setConfirmState({
                       title: t('models.applyTemplateTitle'),
-                      message: t('models.applyTemplateConfirm', { label: presetLabel(pr, t) }),
+                      message: t(
+                        pr.requiresOwnKey ? 'models.applyTemplateConfirmOwnKey' : 'models.applyTemplateConfirm',
+                        { label: presetLabel(pr, t) },
+                      ),
                       onConfirm: () => {
                         setConfirmState(null)
                         applyPresetToExisting(pid, pr)

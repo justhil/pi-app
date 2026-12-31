@@ -16,6 +16,7 @@ export type ProviderPresetId =
   | 'siliconflow'
   | 'groq'
   | 'atlascloud'
+  | 'aiapi-network'
   | 'ollama'
 
 export type ProviderPresetCategory = 'official' | 'relay' | 'local'
@@ -35,6 +36,8 @@ export type ProviderPreset = {
   apiKeyPlaceholder?: string
   baseUrlPlaceholder?: string
   accentClass: string
+  /** Drop the channel's old key and headers when this template replaces another address. */
+  requiresOwnKey?: boolean
   config: PiModelsProviderConfig
 }
 
@@ -324,6 +327,22 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     },
   },
   {
+    id: 'aiapi-network',
+    category: 'relay',
+    label: 'AI API (aiapi.network)',
+    tagline: 'OpenAI-compatible aggregator',
+    taglineKey: 'settings:models.presetTaglines.openrouter',
+    aliases: ['aiapi', 'aggregator'],
+    defaultKey: 'aiapi-network-custom',
+    apiKeyPlaceholder: '$AIAPI_NETWORK_API_KEY',
+    accentClass: 'bg-zinc-700',
+    requiresOwnKey: true,
+    config: {
+      baseUrl: 'https://api.aiapi.network/v1',
+      api: 'openai-completions',
+    },
+  },
+  {
     id: 'ollama',
     category: 'local',
     label: 'Ollama',
@@ -353,6 +372,7 @@ export function guessPresetForProvider(
   if (byKey && byKey.id !== 'custom-openai') return byKey
   const url = (config.baseUrl || '').toLowerCase()
   const api = config.api || ''
+  if (url.includes('aiapi.network')) return PROVIDER_PRESETS.find((p) => p.id === 'aiapi-network')
   if (url.includes('openai.com')) return PROVIDER_PRESETS.find((p) => p.id === 'openai')
   if (url.includes('anthropic')) return PROVIDER_PRESETS.find((p) => p.id === 'anthropic')
   if (url.includes('generativelanguage') || url.includes('google')) return PROVIDER_PRESETS.find((p) => p.id === 'gemini')

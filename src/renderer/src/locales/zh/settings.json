@@ -1088,6 +1088,7 @@
     "deleteProviderConfirm": "删除供应商「{{name}}」（{{id}}）？",
     "applyTemplate": "套用模板",
     "applyTemplateConfirm": "用 {{label}} 模板覆盖连接配置？\n保留当前 Key 与已添加模型。",
+    "applyTemplateConfirmOwnKey": "用 {{label}} 模板覆盖连接配置？\n保留已添加模型，并移除其他服务的 Key 与请求头。",
     "templateApplied": "已套用 {{label}} 模板",
     "added": "已添加「{{label}}」→ {{key}}",
     "fetchFailed": "拉取失败",

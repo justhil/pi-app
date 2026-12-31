@@ -1088,6 +1088,7 @@
     "deleteProviderConfirm": "Delete provider \"{{name}}\" ({{id}})?",
     "applyTemplate": "Apply template",
     "applyTemplateConfirm": "Overwrite connection config with the {{label}} template?\nKeeps current Key and added models.",
+    "applyTemplateConfirmOwnKey": "Overwrite connection config with the {{label}} template?\nKeeps added models. A Key or headers of another service are removed.",
     "templateApplied": "Applied {{label}} template",
     "added": "Added \"{{label}}\" → {{key}}",
     "fetchFailed": "Fetch failed",
