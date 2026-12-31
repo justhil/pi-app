@@ -1088,6 +1088,7 @@
     "deleteProviderConfirm": "プロバイダー「{{name}}」（{{id}}）を削除しますか？",
     "applyTemplate": "テンプレートを適用",
     "applyTemplateConfirm": "接続設定を {{label}} のテンプレートで上書きしますか？\n現在のキーと追加済みのモデルは保持されます。",
+    "applyTemplateConfirmOwnKey": "接続設定を {{label}} のテンプレートで上書きしますか？\n追加済みのモデルは保持され、別のサービスのキーとヘッダーは削除されます。",
     "templateApplied": "{{label}} のテンプレートを適用しました",
     "added": "「{{label}}」を追加しました → {{key}}",
     "fetchFailed": "取得に失敗しました",
